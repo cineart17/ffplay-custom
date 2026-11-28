@@ -1399,6 +1399,7 @@ static int ui_sf_tw = 100, ui_sf_th = 64;       /* v58: a tile of the strip (a t
 static int ui_sf_mode = 0;                      /* 1 = the Stripfilm layout (video items), 0 = the tiles of all */
 static double ui_sf_p = 0.0;                    /* 0 to 1: how far the view has moved into the Stripfilm layout */
 static double ui_sf_pos = 0.0, ui_sf_target = 0.0;      /* the strip: the queue number in the middle (the video that plays does not change) */
+static double ui_sf_sel = 0.0, ui_sf_vel = 0.0;         /* v69: the highlight (it glides from tile to tile) and the speed of the strip (it picks up speed) */
 static int64_t ui_sf_touch = 0;                 /* when the strip was last moved by hand */
 /* v60: the Stripfilm view and its transitions. Two springs instead of one level that has to pass through the middle: how far the view
    is open (0 = the full video, 1 = open) and which layout the open view has (0 = the tiles of all, 1 = the Stripfilm layout). A
@@ -2443,10 +2444,38 @@ static void ui_th_tick(VideoState *is)
 
 /* The preview for the fraction f of the video, above the time label (its top is at ybox), centered on cx. It takes the nearest
    one that is ready, so it never waits; a few more are ready every moment */
+/* v69: the frame of a preview picture of the seek bar: a dark halo and a fine light line. The Stripfilm view's highlight is this very frame. */
+static void ui_thumb_frame(const SDL_Rect *r, int a)
+{
+    SDL_Rect s;
+    SDL_BlendMode bm = SDL_BLENDMODE_BLEND;
+
+    a = av_clip(a, 0, 255);
+    SDL_GetRenderDrawBlendMode(renderer, &bm);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 90 * a / 255);
+    s.x = r->x - 3;
+    s.y = r->y - 3;
+    s.w = r->w + 6;
+    s.h = 3;
+    SDL_RenderFillRect(renderer, &s);                   /* above */
+    s.y = r->y + r->h;
+    SDL_RenderFillRect(renderer, &s);                   /* below */
+    s.y = r->y;
+    s.w = 3;
+    s.h = r->h;
+    SDL_RenderFillRect(renderer, &s);                   /* left */
+    s.x = r->x + r->w;
+    SDL_RenderFillRect(renderer, &s);                   /* right */
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 60 * a / 255);
+    SDL_RenderDrawRect(renderer, r);
+    SDL_SetRenderDrawBlendMode(renderer, bm);
+}
+
 static void ui_th_draw(VideoState *is, double f, int cx, int ybox)
 {
     int n = ui_th.n, idx, d, found = -1;
-    SDL_Rect r, sh;
+    SDL_Rect r;
     UiThumb *t;
     double sc;
 
@@ -2476,15 +2505,8 @@ static void ui_th_draw(VideoState *is, double f, int cx, int ybox)
     r.y = ybox - 6 - r.h;
     if (r.y < 34)
         return;                                 /* no room above the bar in a small window */
-    sh.x = r.x - 3;
-    sh.y = r.y - 3;
-    sh.w = r.w + 6;
-    sh.h = r.h + 6;
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 90);
-    SDL_RenderFillRect(renderer, &sh);
     SDL_RenderCopy(renderer, t->tex, NULL, &r);
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 60);
-    SDL_RenderDrawRect(renderer, &r);
+    ui_thumb_frame(&r, 255);                    /* v69: the same frame is the Stripfilm highlight */
 }
 
 /* A small label above the seek bar: the time under the mouse (or where you are dragging to),
@@ -2692,7 +2714,7 @@ static int ui_mouse(VideoState *is, SDL_Event *ev)
     if (ev->type == SDL_MOUSEBUTTONDOWN) {
         if (ev->button.button == SDL_BUTTON_LEFT && ui_flow_click(is, ev->button.x, ev->button.y))
             return 1;                       /* a click on a cover */
-        if (ev->button.button == SDL_BUTTON_LEFT && !ui_bar_y(is, ev->button.y) && ui_flow_snap_back(is))
+        if (ev->button.button == SDL_BUTTON_LEFT && !ui_pip && !ui_bar_y(is, ev->button.y) && ui_flow_snap_back(is))
             return 1;                       /* a tap outside the tiles: the row glides back to the playing item */
         if (ev->button.button != SDL_BUTTON_LEFT || !ui_bar_y(is, ev->button.y))
             return 0;
@@ -7798,6 +7820,8 @@ static int64_t ui_flow_touch = 0;       /* when the row was last swiped */
 static double ui_flow_free = 0.0;       /* v67: miniplayer: where the fingers have taken the row (between two items) */
 static int ui_flow_free_on = 0, ui_flow_free_q = -1;
 static int64_t ui_flow_free_t = 0;
+static int ui_flow_sd = 0;              /* v70: miniplayer: a finger or the mouse is dragging the row sideways */
+static double ui_flow_sd_x = 0.0, ui_flow_sd_f = 0.0, ui_flow_B = 0.0;
 static int64_t ui_flow_t = 0;
 static double ui_flow_ang = 0.0;        /* how far the disc has turned */
 static int ui_flow_moving = 0;
@@ -7816,6 +7840,7 @@ static struct {
 /* Is the queue view showing? Audio, or audio with a cover; a video file plays full screen instead. */
 static int ui_vflow = 0;                /* 1 = the queue view is shown over videos too (key L) */
 static int ui_flow_vmode = 0;           /* 1 while the queue view is drawn over a video: own-shape tiles, no disc */
+static double ui_flow_gap = 1.0;        /* v70: 0 to 1: how much room the row leaves for the disc (only where the playing item is in focus) */
 
 /* The picture of a video file in its own shape (rounded corners), or NULL if it is not a video or is still being read */
 static SDL_Texture *ui_cov_native(const char *path, int *w, int *h)
@@ -7940,7 +7965,7 @@ static double ui_flow_off(double B, double d)
 {
     double dc = av_clipd(d, -1.0, 1.0);
 
-    return B * ((ui_flow_vmode ? 0.74 : 0.86) * dc + 0.42 * (d - dc)) + (d > 0 && !ui_flow_vmode ? B * 0.40 * FFMIN(d, 1.0) : 0.0);    /* the right side leaves room for the disc (not for videos) */
+    return B * ((ui_flow_vmode ? 0.74 : 0.86) * dc + 0.42 * (d - dc)) + (d > 0 && !ui_flow_vmode ? B * 0.40 * FFMIN(d, 1.0) * ui_flow_gap : 0.0);    /* the right side leaves room for the disc (not for videos) */
 }
 
 /* The icon for a file with no picture, like the file manager's: a light page with an orange music note */
@@ -9447,7 +9472,7 @@ static void ui_tv_dims(VideoState *is, int *R, int *L)
 
 /* v66: which items of the queue are songs (by the ending of the file), so the tiles view can leave itself out for a queue of songs
    only, and put two songs in the room of one video. Kept up to date whenever the queue changes (its size or the order of its items). */
-#define UI_TV_NO_AUDIO_ONLY 1                   /* 1 = no tile view for a queue that has no video in it */
+#define UI_TV_NO_AUDIO_ONLY 0                   /* v71: the tile view is back for a queue of songs only (1 = no tile view for a queue that has no video in it) */
 static unsigned char *ui_tv_isaud = NULL;
 static int ui_tv_isaud_n = -1, ui_tv_isaud_cap = 0, ui_tv_nvid = 0, ui_tv_naud = 0;
 static uintptr_t ui_tv_isaud_sig = 0;
@@ -9549,7 +9574,8 @@ static void ui_tv_reset(VideoState *is, int64_t now)
     for (s = 0; s < 4; s++)
         ui_tv_sec_free(&ui_tv_sec[s]);
     ui_tv_focus = av_clip(q_pos, 0, q_count - 1);
-    ui_sf_pos = ui_sf_target = ui_tv_focus;     /* v57 */
+    ui_sf_pos = ui_sf_target = ui_sf_sel = ui_tv_focus;     /* v57 (v69: and the highlight) */
+    ui_sf_vel = 0.0;
     ui_sf_touch = 0;
     ui_tv_dims(is, &R, &L);
     ui_tv_pos = ui_tv_focus % L;
@@ -10471,7 +10497,7 @@ static void ui_tv_row_draw(VideoState *is, const UiTvRow *R, int hov_sec, int ho
         if (!path)
             continue;
         play = ui_tv_is_playing(path);
-        sc = 1.0 - 0.18 * (d < 1.0 ? d * d * (3.0 - 2.0 * d) : 1.0) - 0.03 * FFMIN(FFMAX(d - 1.0, 0.0), 4.0);     /* v67: the others shrink less */
+        sc = 1.0 - 0.07 * (d < 1.0 ? d * d * (3.0 - 2.0 * d) : 1.0) - 0.02 * FFMIN(FFMAX(d - 1.0, 0.0), 4.0);     /* v71: the one in focus is only a little larger than the others */
         bw = R->sw * sc;
         bh = R->sh * sc;
         aud = mix && ui_tv_aud(item);
@@ -10491,7 +10517,7 @@ static void ui_tv_row_draw(VideoState *is, const UiTvRow *R, int hov_sec, int ho
             nw = (int)bw;
             nh = (int)(bw / asp);
         }
-        x = R->cx + dc * pitch + (dc < 0 ? -1.0 : 1.0) * FFMIN(fabs(dc), 1.0) * pitch * 0.12;
+        x = R->cx + dc * pitch + (dc < 0 ? -1.0 : 1.0) * FFMIN(fabs(dc), 1.0) * pitch * 0.05;
         if (R->sec < 0 && R->rowd > 0.0) {      /* v39: the rows that are not in focus start at the far left, until the focus has gone far enough */
             double pmax = W / 2.0 / pitch - 0.6;
 
@@ -10567,8 +10593,8 @@ static void ui_tv_row_draw(VideoState *is, const UiTvRow *R, int hov_sec, int ho
             ui_tv_tile(path, &tile, al, md);
         }
         ui_tv_name(path, name, sizeof(name));
-        if (aud)
-            ui_tv_song(name);                   /* v66: only the title of the song */
+        if (aud || (R->sec < 0 && ui_tv_aud(item)))
+            ui_tv_song(name);                   /* v66: only the title of the song (v71: also in a queue of songs only) */
         px = aud ? (d < 0.6 ? (R->sm ? 13 : 16) : (R->sm ? 11 : 12)) : (d < 0.6 ? (R->sm ? 16 : 19) : (R->sm ? 12 : 14));
         tx = tile.x + tile.w / 2;
         ty = tile.y + tile.h + (d < 0.6 ? 20 : 16);
@@ -10692,7 +10718,7 @@ static int ui_sf_put(const char *path, int live, double cx, double cy, double bw
 }
 
 /* A rounded ring (thickness th) around a tile: the mark of the video that plays in the strip */
-static void ui_sf_ring(const SDL_Rect *t, int rr, int th)
+static av_unused void ui_sf_ring(const SDL_Rect *t, int rr, int th)
 {
     int row;
 
@@ -10757,7 +10783,8 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
 {
     int W = is->width, H = is->height, band_h, y0, y1, c0, k0, k1, K, dd, dn, tw, th, margin = 14;
     double fa = ui_sf_p * ep, aw, ah, asp, bwid, bhgt, pitch, sy, cy, half, cmin, cmax, bm = av_clipd(1.0 - ui_sf_p, 0.0, 1.0);
-    SDL_Rect bt, r, band;
+    SDL_Rect bt, r, band, sfr[96];
+    int sfi[96], sfn = 0;
     char name[320];
 
     th = H < 460 ? 60 : 92;                             /* the strip has one fixed height, whatever the window */
@@ -10792,16 +10819,32 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
         cmin = half;                                    /* a long one starts at the far left, even at its first item ... */
         cmax = q_count - 1 - half;                      /* ... and ends at the far right */
     }
-    ui_sf_target = av_clipd(ui_sf_target, cmin, cmax);
-    if (ui_sf_touch && now - ui_sf_touch > 180000) {    /* the hand has left: the strip settles on a whole tile */
-        ui_sf_target = av_clipd(floor(ui_sf_target + 0.5), cmin, cmax);
+    ui_sf_target = av_clipd(ui_sf_target, 0.0, FFMAX(q_count - 1, 0));      /* v69: the highlight can go to any tile */
+    if (ui_sf_touch && now - ui_sf_touch > 180000) {    /* the hand has left: the highlight settles on a whole tile */
+        ui_sf_target = av_clipd(floor(ui_sf_target + 0.5), 0.0, FFMAX(q_count - 1, 0));
         ui_sf_touch = 0;
     }
-    ui_sf_pos += (ui_sf_target - ui_sf_pos) * (1.0 - exp(-dt * 9.0));
-    if (fabs(ui_sf_target - ui_sf_pos) < 0.003)
-        ui_sf_pos = ui_sf_target;
-    else
-        ui_tv_moving = 1;
+    {                                           /* v69: the highlight glides along the tiles; the strip stays still until it nears an edge, then scrolls with a push that picks up speed */
+        double m = FFMAX(half - 1.2, 0.0), goal, hh = FFMIN(dt, 0.05) / 4.0;
+        int st;
+
+        ui_sf_sel += (ui_sf_target - ui_sf_sel) * (1.0 - exp(-dt * 16.0));
+        if (fabs(ui_sf_target - ui_sf_sel) < 0.003)
+            ui_sf_sel = ui_sf_target;
+        else
+            ui_tv_moving = 1;
+        goal = av_clipd(av_clipd(ui_sf_pos, ui_sf_sel - m, ui_sf_sel + m), cmin, cmax);
+        for (st = 0; st < 4; st++) {
+            ui_sf_vel += (150.0 * (goal - ui_sf_pos) - 22.0 * ui_sf_vel) * hh;
+            ui_sf_pos += ui_sf_vel * hh;
+        }
+        if (fabs(goal - ui_sf_pos) < 0.003 && fabs(ui_sf_vel) < 0.02) {
+            ui_sf_pos = goal;
+            ui_sf_vel = 0.0;
+        } else {
+            ui_tv_moving = 1;
+        }
+    }
     if (ui_sf_touch)
         ui_tv_moving = 1;
 
@@ -10837,8 +10880,11 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
     band.w = W;
     band.h = band_h;
     band.y = H - band_h + (int)((1.0 - fa) * band_h);
-    ui_glass_bar(&band);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);      /* v69: a flat dark band: the frosted glass was cut from the last picture, which had the strip in it, so every tile left its ghost behind it */
+    SDL_SetRenderDrawColor(renderer, 8, 10, 14, (int)(av_clip(165 + cfg_tint, 0, 235) * fa));
+    SDL_RenderFillRect(renderer, &band);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, (int)(26 * fa));
+    SDL_RenderDrawLine(renderer, 0, band.y, W - 1, band.y);
 
     /* the strip: no titles, every tile the same size. When the view goes on to the tiles of all, each tile glides into its place there. */
     sy = H - band_h / 2.0 + (1.0 - fa) * band_h;
@@ -10851,7 +10897,7 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
 
         for (sd = -1; sd <= 1; sd += 2) {
             int i = c0 + sd * dd, play, al, md, ti;
-            double x, tcx, tcy, tbw, tbh, goal, lf, sl = 1.0;
+            double x, tcx, tcy, tbw, tbh, goal, lf, selw, sl = 1.0;
             SDL_Rect slot;
 
             if ((dd == 0 && sd > 0) || i < k0 || i > k1)
@@ -10869,9 +10915,10 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
             else
                 ui_tv_moving = 1;
             ui_tv_lift[ti] = lf;
-            al = (int)((play ? 255 : 225) * ui_sf_p);
+            selw = av_clipd(1.0 - fabs(i - ui_sf_sel), 0.0, 1.0);        /* v69: the tile the highlight is on is the bright one */
+            al = (int)((205 + 50 * selw) * ui_sf_p);
             al += (int)((255 * ui_sf_p - al) * lf);
-            md = play ? 255 : 200 + (int)(55 * lf);
+            md = 175 + (int)(80 * FFMAX(selw, lf));
             if (ui_tv_drag && ui_tv_press == i && ui_tv_pressec == -1)
                 al = al / 3;                            /* the one that is being dragged leaves a faint place behind */
             tcx = x;
@@ -10897,12 +10944,19 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
                 continue;
             if (ui_sf_put(q_items[i], play, tcx, tcy, tbw, tbh, 0, 0.0, al, md, 0, &r))
                 ui_tv_moving = 1;
-            if (play) {                                 /* the mark of the video that plays: a white ring */
-                SDL_Rect rg = { r.x - 4, r.y - 4, r.w + 8, r.h + 8 };
+            if (sfn < 96) {
+                sfr[sfn] = r;
+                sfi[sfn] = i;
+                sfn++;
+            }
+            if (play) {                                 /* v69: the mark of the video that plays: a short bar under its tile (the frame is the highlight now) */
+                SDL_Rect mk = { r.x + r.w / 2 - r.w / 6, r.y + r.h + 4, r.w / 3, 3 };
+                int mr, mg, mb;
 
+                ui_tv_theme(&mr, &mg, &mb);
                 SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-                SDL_SetRenderDrawColor(renderer, 255, 255, 255, (int)(235 * ui_sf_p * sl));
-                ui_sf_ring(&rg, 0, 3);
+                SDL_SetRenderDrawColor(renderer, mr, mg, mb, (int)(235 * ui_sf_p * sl));
+                SDL_RenderFillRect(renderer, &mk);
             }
             if (ui_tvh_n < 128) {
                 ui_tvh[ui_tvh_n].r = r;
@@ -10910,6 +10964,29 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
                 ui_tvh[ui_tvh_n].item = i;
                 ui_tvh_n++;
             }
+        }
+    }
+    if (sfn > 0 && ui_sf_p > 0.02 && bm < 0.5) {        /* v69: the highlight: the frame of the seek bar's previews, on the tile of the selection, gliding between tiles */
+        int i0 = av_clip((int)floor(ui_sf_sel), 0, q_count - 1), i1 = FFMIN(i0 + 1, q_count - 1), a = -1, b = -1, k;
+        double f = av_clipd(ui_sf_sel - i0, 0.0, 1.0);
+        SDL_Rect rh;
+
+        for (k = 0; k < sfn; k++) {
+            if (sfi[k] == i0)
+                a = k;
+            if (sfi[k] == i1)
+                b = k;
+        }
+        if (a < 0)
+            a = b;
+        if (b < 0)
+            b = a;
+        if (a >= 0) {
+            rh.x = sfr[a].x + (int)((sfr[b].x - sfr[a].x) * f + 0.5);
+            rh.y = sfr[a].y + (int)((sfr[b].y - sfr[a].y) * f + 0.5);
+            rh.w = sfr[a].w + (int)((sfr[b].w - sfr[a].w) * f + 0.5);
+            rh.h = sfr[a].h + (int)((sfr[b].h - sfr[a].h) * f + 0.5);
+            ui_thumb_frame(&rh, (int)(255 * ui_sf_p * av_clipd(1.0 - 2.0 * bm, 0.0, 1.0)));
         }
     }
 }
@@ -11138,7 +11215,7 @@ static void ui_tv_draw(VideoState *is)
             row.cy = ctop + (int)(rp * (rr + 0.5)) - 8;
             row.sw = (int)(sh * 1.75);                              /* v66: a song takes half of this width itself (two songs, one video's room) */
             row.sh = (int)sh;
-            row.pitch = row.sw * 0.88;                              /* v67: was 1.08: the gap between tiles is about a twelfth of a tile */
+            row.pitch = ui_tv_has_video() ? row.sw * 1.0 : row.sh * 1.04;     /* v71: tight, but not crammed: about a tenth of a tile between two (songs only: square tiles) */
             row.rowd = fabs(rr - ui_tv_row);
             row.born = ui_tv_born;
             row.sm = sm;
@@ -11230,7 +11307,7 @@ static void ui_tv_draw(VideoState *is)
                     if (a > am)
                         am = a;
                 }
-                row.pitch = sh * (0.8 * av_clipd(am, 1.0, 1.78) + 0.17);
+                row.pitch = sh * (0.925 * av_clipd(am, 1.0, 1.78) + 0.11);
             }
             row.rowd = s == ui_tv_act ? 0.0 : 0.45;
             row.born = sec->born;
@@ -11668,7 +11745,7 @@ static void ui_flow_draw(VideoState *is)
     ui_flow_target = av_clip(ui_flow_target, 0, q_count - 1);
     if (ui_flow_free_on && q_pos != ui_flow_free_q)
         ui_flow_free_on = 0;                    /* v67: a new item started: the row glides to it */
-    if (ui_flow_free_on && now - ui_flow_free_t > 160000) {     /* v67: the fingers are off: the row settles on the nearest item */
+    if (ui_flow_free_on && !ui_flow_sd && now - ui_flow_free_t > 160000) {     /* v67: the fingers are off: the row settles on the nearest item */
         ui_flow_target = av_clip((int)floor(ui_flow_free + 0.5), 0, q_count - 1);
         ui_flow_free_on = 0;
     }
@@ -11687,6 +11764,15 @@ static void ui_flow_draw(VideoState *is)
         ui_flow_moving = 1;                     /* the video is still shrinking into its tile, or growing back: keep drawing */
     if (!is->paused)
         ui_flow_ang = fmod(ui_flow_ang + dt * 0.9, 6.28318531);        /* about one turn every 7 seconds */
+    {                                           /* v70: the room for the disc opens when the playing item is in focus, and closes when the row moves to another one: the tiles to the right glide */
+        double want = (!ui_flow_vmode && q_pos >= 0 && fabs(ui_flow_pos - q_pos) < 0.5) ? 1.0 : 0.0;
+
+        ui_flow_gap += (want - ui_flow_gap) * (1.0 - exp(-dt * 6.0));
+        if (fabs(want - ui_flow_gap) < 0.004)
+            ui_flow_gap = want;
+        else
+            ui_flow_moving = 1;
+    }
     lvl += ((is->paused ? 0.0f : av_clipf(is->level * 4.0f, 0.0f, 1.0f)) - lvl) * 0.25f;
     if (now - eq_at > 45000 || now < eq_at) {
         memmove(eq, eq + 1, sizeof(float) * (NEQ - 1));
@@ -11824,12 +11910,12 @@ static void ui_flow_draw(VideoState *is)
                     dcl.y = 0;
                     dcl.w = FFMAX(cut.x + cut.w - dcl.x, 0);
                     dcl.h = H;
-                    if (dcl.w > 0) {
+                    if (dcl.w > 0 && ui_flow_gap > 0.02) {
                         SDL_Color dcol;
                         SDL_Texture *dpic = ui_cov_tone(q_items[i], &dcol);
 
                         SDL_RenderSetClipRect(renderer, &dcl);
-                        ui_flow_disc(tile.x + s, cy, s * 0.42, ui_flow_ang, al, dpic, dcol);     /* centered on the cover's edge: a semicircle shows */
+                        ui_flow_disc(tile.x + s, cy, s * 0.42, ui_flow_ang, (int)(al * ui_flow_gap), dpic, dcol);     /* centered on the cover's edge: a semicircle shows */
                         SDL_RenderSetClipRect(renderer, &cut);
                     }
                 }
@@ -12032,6 +12118,7 @@ static void ui_flow_draw(VideoState *is)
             }
         }
     }
+    ui_flow_B = B;
     if (ui_flow_dragging && ui_flow_press >= 0 && ui_flow_press < q_count) {
         int best = -1, bd = 1 << 30, k, mid, before, p;
         SDL_Rect g;
@@ -12141,6 +12228,28 @@ static int ui_flow_motion(VideoState *is, int x, int y)
         return ui_tv_motion(is, x, y);
     if (ui_flow_press < 0)
         return 0;
+    if (ui_pip && !ui_flow_dragging && !ui_flow_sd && FFABS(x - ui_flow_px) >= 8 && FFABS(x - ui_flow_px) > FFABS(y - ui_flow_py)) {
+        ui_flow_sd = 1;                         /* v70: miniplayer: a sideways drag scrolls the row (a drag up or down still picks the tile up) */
+        ui_flow_sd_x = x;
+        ui_flow_sd_f = ui_flow_pos;
+        ui_flow_free = ui_flow_pos;
+        ui_flow_free_on = 1;
+        ui_flow_free_q = q_pos;
+        SDL_CaptureMouse(SDL_TRUE);
+    }
+    if (ui_flow_sd) {
+        double pitch = FFMAX(ui_flow_B * 0.86, 30.0);
+
+        ui_flow_free = av_clipd(ui_flow_sd_f - (x - ui_flow_sd_x) / pitch, 0.0, FFMAX(q_count - 1, 0));
+        ui_flow_free_t = av_gettime_relative();
+        ui_flow_free_q = q_pos;
+        ui_flow_target = av_clip((int)floor(ui_flow_free + 0.5), 0, FFMAX(q_count - 1, 0));
+        ui_flow_touch = ui_flow_free_t;
+        ui_flow_mx = x;
+        ui_flow_my = y;
+        is->force_refresh = 1;
+        return 1;
+    }
     if (!ui_flow_dragging && (FFABS(x - ui_flow_px) >= 8 || FFABS(y - ui_flow_py) >= 8)) {
         ui_flow_dragging = 1;
         ui_flow_drop = -1;
@@ -12163,6 +12272,14 @@ static int ui_flow_release(VideoState *is, int x, int y)
     if (idx < 0)
         return 0;
     ui_flow_press = -1;
+    if (ui_flow_sd) {                           /* v70: the hand is off: the row settles on the nearest item and stays there (no tap, no spring back) */
+        ui_flow_sd = 0;
+        SDL_CaptureMouse(SDL_FALSE);
+        ui_flow_free_t = av_gettime_relative();
+        ui_flow_touch = ui_flow_free_t;
+        is->force_refresh = 1;
+        return 1;
+    }
     if (ui_flow_dragging) {
         ui_flow_dragging = 0;
         SDL_CaptureMouse(SDL_FALSE);
@@ -21132,6 +21249,8 @@ int main(int argc, char **argv)
         q_user_ended = ui_user_skip;
         ui_user_skip = 0;
         next = queue_next();                    /* the next item */
+        if (next >= q_count && q_repeat == 1 && q_count > 0 && ui_played_any)
+            next = 0;                           /* v71: repeat the queue: back to the top, whatever else says the end was reached */
 
         if (q_hold && q_forced < 0) {           /* stopped by the sleep timer: wait for the user */
             ui_xf_abort();
