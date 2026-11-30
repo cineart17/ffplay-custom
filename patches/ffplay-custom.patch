@@ -174,7 +174,7 @@
          decoder_destroy(&is->auddec);
          swr_free(&is->swr_ctx);
          av_freep(&is->audio_buf1);
-@@ -1282,11 +1351,488 @@
+@@ -1282,11 +1351,491 @@
      av_free(is);
  }
  
@@ -192,6 +192,7 @@
 +{
 +    return av_clipd(cfg_round, 0, 100) / 100.0;
 +}
++static int     cfg_tv_size = 1;             /* v75: the size of the small tiles in the List view: 0 = smaller, 1 = small, 2 = large */
 +static int     cfg_tv_list = 0;             /* v74: the small tiles: 0 = Grid view (rows that scroll sideways), 1 = List view (scrolls up and down) */
 +static int     cfg_pk_grid = 0, cfg_pk_sort = 0, cfg_pk_desc = 0, cfg_pk_thumbs = 1;      /* picker view and order; all of them are saved between runs */
 +static int     cfg_picker = 1;              /* 1 = our own file picker, 0 = the system's dialog (zenity) (v44) */
@@ -348,6 +349,8 @@
 +            cfg_pk_thumbs = (n != 0);
 +        else if (sscanf(line, " tiles_view = %d", &n) == 1)
 +            cfg_tv_list = (n != 0);                 /* v74 */
++        else if (sscanf(line, " tiles_size = %d", &n) == 1)
++            cfg_tv_size = av_clip(n, 0, 2);         /* v75 */
 +        else if (sscanf(line, " crisp_text = %d", &n) == 1)
 +            cfg_crisp = (n != 0);
 +        else if (sscanf(line, " glass_tint = %d", &n) == 1)
@@ -408,7 +411,7 @@
 +    fprintf(f, "# 1 = in a file with close key frames the Left/Right keys step 1 second and land exactly on their time, 0 = ffplay's own seek (to a key frame) always\nexact_seek = %d\n\n", cfg_exact_seek);
 +    fprintf(f, "# 1 = Open File, Open Folder and Add to Queue use the player's own picker, 0 = the system's dialog (needs zenity)\npicker = %d\n\n", cfg_picker);
 +    fprintf(f, "# The file picker: 1 = grid view, 0 = list; sorted by 0 name, 1 modified, 2 size; 1 = the other way round\npicker_grid = %d\npicker_sort = %d\npicker_desc = %d\n# 1 = the grid view shows pictures from the videos, the covers of songs and a picture from inside each folder, 0 = icons only (Ctrl+T in the picker)\npicker_thumbs = %d\n\n", cfg_pk_grid, cfg_pk_sort, cfg_pk_desc, cfg_pk_thumbs);
-+    fprintf(f, "# The small tiles (tiled queue view): 0 = Grid view, 1 = List view (smaller tiles, scrolling up and down)\ntiles_view = %d\n\n", cfg_tv_list);
++    fprintf(f, "# The small tiles (tiled queue view): 0 = Grid view, 1 = List view (smaller tiles, scrolling up and down); the size of the tiles in the List view: 0 = smaller, 1 = small, 2 = large\ntiles_view = %d\ntiles_size = %d\n\n", cfg_tv_list, cfg_tv_size);
 +    fprintf(f, "# How strong the smoked veil under the glass is (0 to 100), and how round the corners are (0 = square, 100 = as before)\nglass_tint = %d\nroundness = %d\n\n", cfg_tint, cfg_round);
 +    fprintf(f, "# Color of the filled part of the bars: red green blue (0 to 255 each)\nbar_color = %d %d %d\n\n",
 +            cfg_bar_r, cfg_bar_g, cfg_bar_b);
@@ -663,7 +666,7 @@
      if (renderer)
          SDL_DestroyRenderer(renderer);
      if (window)
-@@ -1298,7 +1844,7 @@
+@@ -1298,7 +1847,7 @@
          printf("\n");
      SDL_Quit();
      av_log(NULL, AV_LOG_QUIET, "%s", "");
@@ -672,7 +675,7 @@
  }
  
  static void sigterm_handler(int sig)
-@@ -1318,6 +1864,119 @@
+@@ -1318,6 +1867,119 @@
      default_height = rect.h;
  }
  
@@ -792,7 +795,7 @@
  static int video_open(VideoState *is)
  {
      int w,h;
-@@ -1329,11 +1988,42 @@
+@@ -1329,11 +1991,42 @@
          window_title = input_filename;
      SDL_SetWindowTitle(window, window_title);
  
@@ -840,7 +843,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2031,11124 @@
+@@ -1341,19 +2034,11208 @@
      return 0;
  }
  
@@ -1424,7 +1427,7 @@
 +    if (!UI_ON(is) || !is->ic)
 +        return;
 +    ui_layout(is, &sk, &vo);
- 
++
 +    if (is->ic->duration > 0) {
 +        double pos = get_master_clock(is);
 +        static double ui_last_pos = 0.0;
@@ -2563,7 +2566,7 @@
 +    char path[512] = "";
 +    FILE *p;
 +    int i;
-+
+ 
 +    ui_ttf_state = -1;
 +    if (TTF_Init() != 0)
 +        return;
@@ -7755,7 +7758,9 @@
 +static SDL_Rect ui_tv_sbox;                     /* v65: where the search box was drawn last, for a tap on it */
 +static int ui_tv_sbox_ok = 0;                   /* v65: 1 = the box is on screen (not in the Stripfilm layout) */
 +static SDL_Rect ui_tv_pbtn;                     /* v74: the preferences icon next to the search box */
-+static int ui_tv_pbtn_ok = 0;                   /* v74: 1 = it is on screen */
++static int ui_tv_pbtn_ok = 0;                   /* v74: 1 = it is on screen (v75: it is the view button now) */
++static SDL_Rect ui_tv_zbtn;                     /* v75: the size button, right of the view button (List view only) */
++static int ui_tv_zbtn_ok = 0;                   /* v75: 1 = it is on screen */
 +static int ui_tvp_open = 0, ui_tvp_hover = -1;  /* v74: its menu is showing; the row under the mouse */
 +static int ui_tv_lcols[5];                      /* v74: List view: tiles in a row of each section (0 to 3) and of the queue (4): the arrow keys step by rows with it */
 +static double ui_tv_lbs = 0.0, ui_tv_lbt = 0.0; /* v74: List view, browsing: how far the page is scrolled (px): now, and where it is going */
@@ -7817,6 +7822,42 @@
 +    SDL_UnlockMutex(ui_tv_mu);
 +}
 +
++/* v75: a file the search may list. Empty files are left out, and a .ts or .m2ts file has to be an MPEG transport stream: it has
++   the sync byte 0x47 at the start of each 188 byte packet (m2ts: 192 byte packets with a 4 byte time stamp in front). A TypeScript
++   file is text, so it never passes. */
++static int ui_tv_media_ok(const char *path, const char *ext, off_t size)
++{
++    unsigned char b[400];
++    size_t n;
++    FILE *f;
++    int ts = !av_strcasecmp(ext, "ts"), m2 = !av_strcasecmp(ext, "m2ts");
++
++    if (size <= 0)
++        return 0;
++    if (!ts && !m2)
++        return 1;
++    f = fopen(path, "rb");
++    if (!f)
++        return 0;
++    n = fread(b, 1, sizeof(b), f);
++    fclose(f);
++    if (ts)
++        return n >= 377 && b[0] == 0x47 && b[188] == 0x47 && b[376] == 0x47;
++    return n >= 389 && b[4] == 0x47 && b[196] == 0x47 && b[388] == 0x47;
++}
++
++/* v75: folders full of program files, never looked into (hidden folders are left out anyway) */
++static int ui_tv_junk_dir(const char *name)
++{
++    static const char * const junk[] = { "node_modules", "__pycache__", "site-packages", "dist-packages", "venv", "snap", NULL };
++    int i;
++
++    for (i = 0; junk[i]; i++)
++        if (!strcmp(name, junk[i]))
++            return 1;
++    return 0;
++}
++
 +static void ui_tv_scan_dir(const char *dir, int kind, int depth, int *budget)
 +{
 +    DIR *d;
@@ -7839,6 +7880,8 @@
 +        if (stat(path, &st) != 0)
 +            continue;
 +        if (S_ISDIR(st.st_mode)) {
++            if (ui_tv_junk_dir(e->d_name))
++                continue;                       /* v75 */
 +            if (kind == 2 && (!strcmp(path, ui_tv_skip[0]) || !strcmp(path, ui_tv_skip[1])))
 +                continue;                       /* v63: Music and Videos have their own sections */
 +            ui_tv_scan_dir(path, kind, depth + 1, budget);
@@ -7850,8 +7893,10 @@
 +                    continue;
 +                for (k = 0; ui_tv_ext[row][k]; k++)
 +                    if (!av_strcasecmp(dot + 1, ui_tv_ext[row][k])) {
-+                        ui_tv_lib_add(kind, path);
-+                        (*budget)--;
++                        if (ui_tv_media_ok(path, dot + 1, st.st_size)) {        /* v75: only real videos and songs */
++                            ui_tv_lib_add(kind, path);
++                            (*budget)--;
++                        }
 +                        row = 2;                /* found: leave both loops */
 +                        break;
 +                    }
@@ -10086,6 +10131,23 @@
 +    is->force_refresh = 1;
 +}
 +
++/* v75: the size button: the next size (smaller > small > large > smaller). The page keeps the tile in focus in sight. */
++static void ui_tv_size_next(VideoState *is)
++{
++    int s;
++    int64_t now = av_gettime_relative();
++
++    cfg_tv_size = (cfg_tv_size + 1) % 3;
++    settings_save();
++    ui_tv_lb_init = 1;
++    ui_tv_lkey = -1;
++    ui_tv_born = now;                           /* the tiles spring in again at their new size */
++    for (s = 0; s < 4; s++)
++        ui_tv_sec[s].born = now;
++    ui_tv_moving = 1;
++    is->force_refresh = 1;
++}
++
 +typedef struct {
 +    int cols, tw, th, gx, gy, lab, cell, x0;
 +} UiTvLL;
@@ -10096,11 +10158,15 @@
 +{
 +    int margin = 28, avail = W - 2 * margin, used;
 +
-+    L->th = sm ? 44 : 62;
++    {                                           /* v75: three sizes (the middle one is what v74 had) */
++        static const int ths[2][3] = { { 46, 62, 80 }, { 34, 44, 56 } };
++
++        L->th = ths[sm ? 1 : 0][av_clip(cfg_tv_size, 0, 2)];
++    }
 +    L->tw = narrow ? (int)(L->th * 1.1) : (int)(L->th * 1.78);
 +    L->gx = sm ? 8 : 12;
 +    L->gy = sm ? 6 : 8;
-+    L->lab = sm ? 18 : 22;
++    L->lab = sm ? 18 : (cfg_tv_size == 2 ? 25 : 22);
 +    L->cols = FFMAX((avail + L->gx) / (L->tw + L->gx), 1);
 +    used = L->cols * L->tw + (L->cols - 1) * L->gx;
 +    L->x0 = center ? FFMAX((W - used) / 2, 4) : margin;
@@ -10111,7 +10177,7 @@
 +static void ui_tv_list_items(VideoState *is, int sec, int count, int ytop, const UiTvLL *L, int sel, int64_t born,
 +                             int hov_sec, int hov_item, double dt, int64_t now, double ep, int cy_lo, int cy_hi, int sm)
 +{
-+    int W = is->width, vm = ui_flow_vmode, c, px = sm ? 11 : 12;
++    int W = is->width, vm = ui_flow_vmode, c, px = sm ? 11 : (cfg_tv_size == 2 ? 13 : cfg_tv_size == 0 ? 11 : 12);
 +
 +    ui_tv_kinds();
 +    for (c = 0; c < count; c++) {
@@ -10526,16 +10592,19 @@
 +
 +    box.w = av_clip((int)(W * 0.6), 180, 560);          /* the search box */
 +    box.h = sm ? 30 : 38;
-+    box.w = FFMIN(box.w, W - 2 * (box.h + 18));         /* v74: room on each side for the preferences icon */
-+    box.x = (W - box.w) / 2;
++    box.w = FFMIN(box.w, W - 16 - (cfg_tv_list ? 2 : 1) * (box.h + 10));     /* v75: room for the buttons (the size button is only in the List view) */
++    box.x = (W - box.w - (cfg_tv_list ? 2 : 1) * (box.h + 10)) / 2;         /* the box and its buttons are centred together */
 +    box.y = sm ? 34 : 44;
 +    ui_tv_sbox = box;                           /* v65 */
 +    ui_tv_sbox_ok = !vm || ui_sf_p < 0.5;
-+    ui_tv_pbtn.x = box.x + box.w + 10;          /* v74: the preferences icon, a round button next to the box */
++    ui_tv_pbtn.x = box.x + box.w + 10;          /* v75: the view button (Grid view / List view), a round button next to the box */
 +    ui_tv_pbtn.y = box.y;
 +    ui_tv_pbtn.w = box.h;
 +    ui_tv_pbtn.h = box.h;
 +    ui_tv_pbtn_ok = ui_tv_sbox_ok;
++    ui_tv_zbtn = ui_tv_pbtn;                    /* v75: the size button: right of it, in the List view only */
++    ui_tv_zbtn.x = ui_tv_pbtn.x + box.h + 10;
++    ui_tv_zbtn_ok = ui_tv_sbox_ok && cfg_tv_list;
 +    {
 +        int r, g, b, ipx = sm ? 16 : 18, tpx = sm ? 15 : 18, ix = box.x + (sm ? 12 : 16), tx = ix + ipx + 10, cy = box.y + box.h / 2;
 +        int al = (int)(255 * ep * (vm ? 1.0 - ui_sf_p : 1.0)), fw = box.x + box.w - 18 - tx;      /* fw: the room the text has */
@@ -10550,20 +10619,33 @@
 +            ui_pill(&box);
 +        }
 +        ui_tv_theme(&r, &g, &b);
-+        if (ui_tv_pbtn_ok) {                    /* v74: the preferences icon: its own dark round background, the gear in the bar color while its menu is open */
-+            int hot = ui_hov_x >= ui_tv_pbtn.x && ui_hov_x < ui_tv_pbtn.x + ui_tv_pbtn.w && ui_hov_y >= ui_tv_pbtn.y &&
-+                      ui_hov_y < ui_tv_pbtn.y + ui_tv_pbtn.h, gs = sm ? 16 : 18;
++        if (ui_tv_pbtn_ok) {                    /* v75: the view button and the size button: each its own dark round background, like the search box */
++            int bk, gs = sm ? 16 : 18;
 +
-+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-+            SDL_SetRenderDrawColor(renderer, 16, 18, 24, al * 215 / 255);
-+            ui_pill(&ui_tv_pbtn);
-+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, al * (hot || ui_tvp_open ? 40 : 24) / 255);
-+            ui_pill(&ui_tv_pbtn);
-+            if (ui_tvp_open)
-+                ui_icon(UI_IC_GEAR, ui_tv_pbtn.x + (ui_tv_pbtn.w - gs) / 2, ui_tv_pbtn.y + ui_tv_pbtn.h / 2, gs, r, g, b, al);
-+            else
-+                ui_icon(UI_IC_GEAR, ui_tv_pbtn.x + (ui_tv_pbtn.w - gs) / 2, ui_tv_pbtn.y + ui_tv_pbtn.h / 2, gs, 210, 210, 210,
-+                        al * (hot ? 255 : 200) / 255);
++            for (bk = 0; bk < (ui_tv_zbtn_ok ? 2 : 1); bk++) {
++                const SDL_Rect *bt = bk ? &ui_tv_zbtn : &ui_tv_pbtn;
++                int hot = ui_hov_x >= bt->x && ui_hov_x < bt->x + bt->w && ui_hov_y >= bt->y && ui_hov_y < bt->y + bt->h;
++
++                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++                SDL_SetRenderDrawColor(renderer, 16, 18, 24, al * 215 / 255);
++                ui_pill(bt);
++                SDL_SetRenderDrawColor(renderer, 255, 255, 255, al * (hot ? 40 : 24) / 255);
++                ui_pill(bt);
++                if (!bk) {                      /* the icon shows the view a click goes to (as in the file picker) */
++                    ui_icon(cfg_tv_list ? UI_IC_GRID : UI_IC_LIST, bt->x + (bt->w - gs) / 2, bt->y + bt->h / 2, gs, 210, 210, 210,
++                            al * (hot ? 255 : 200) / 255);
++                } else {                        /* the size: four little dots that grow with the tiles */
++                    int sd = (sm ? 3 : 4) + cfg_tv_size * (sm ? 1 : 2), gp = 3, tot = 2 * sd + gp, ox = bt->x + (bt->w - tot) / 2,
++                        oy = bt->y + (bt->h - tot) / 2, dk;
++
++                    SDL_SetRenderDrawColor(renderer, 210, 210, 210, al * (hot ? 255 : 200) / 255);
++                    for (dk = 0; dk < 4; dk++) {
++                        SDL_Rect dot = { ox + (dk & 1) * (sd + gp), oy + (dk >> 1) * (sd + gp), sd, sd };
++
++                        ui_pill(&dot);
++                    }
++                }
++            }
 +        }
 +        ui_icon(UI_IC_SEARCH, ix, cy, ipx, 210, 210, 210, al);
 +        if (ui_tv_q[0]) {
@@ -10812,10 +10894,15 @@
 +{
 +    int sec, item;
 +
++    if (ui_tv_on(is) && ui_tv_cap(is) && !ui_sf_mode && ui_tv_zbtn_ok && !ui_tvc_open && !ui_tvp_open &&
++        x >= ui_tv_zbtn.x && x < ui_tv_zbtn.x + ui_tv_zbtn.w && y >= ui_tv_zbtn.y && y < ui_tv_zbtn.y + ui_tv_zbtn.h) {
++        ui_tv_size_next(is);                    /* v75: the size button */
++        ui_pv_request(NULL);
++        return 1;
++    }
 +    if (ui_tv_on(is) && ui_tv_cap(is) && !ui_sf_mode && ui_tv_pbtn_ok && !ui_tvc_open && !ui_tvp_open &&
 +        x >= ui_tv_pbtn.x && x < ui_tv_pbtn.x + ui_tv_pbtn.w && y >= ui_tv_pbtn.y && y < ui_tv_pbtn.y + ui_tv_pbtn.h) {
-+        ui_tvp_open = 1;                        /* v74: the preferences icon: its menu opens */
-+        ui_tvp_hover = -1;
++        ui_tvp_pick(is, cfg_tv_list ? 0 : 1);   /* v75: the view button: Grid view <-> List view */
 +        ui_pv_request(NULL);
 +        ui_tv_moving = 1;
 +        is->force_refresh = 1;
@@ -11971,7 +12058,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +13251,14 @@
+@@ -1456,9 +13338,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -11986,7 +12073,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1494,9 +13294,11 @@
+@@ -1494,9 +13381,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -12001,7 +12088,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1757,6 +13559,30 @@
+@@ -1757,6 +13646,30 @@
      return 0;
  }
  
@@ -12032,7 +12119,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +13598,11 @@
+@@ -1772,6 +13685,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -12044,7 +12131,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +13872,11 @@
+@@ -2041,6 +13959,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -12056,7 +12143,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2430,7 +14266,7 @@
+@@ -2430,7 +14353,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -12065,7 +12152,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2451,12 +14287,24 @@
+@@ -2451,12 +14374,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -12092,7 +12179,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2669,7 +14517,8 @@
+@@ -2669,7 +14604,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -12102,7 +12189,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +14583,14 @@
+@@ -2734,6 +14670,14 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -12117,7 +12204,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +14706,7 @@
+@@ -2849,6 +14793,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -12125,7 +12212,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +14804,10 @@
+@@ -2946,6 +14891,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -12136,7 +12223,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +14827,19 @@
+@@ -2965,6 +14914,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -12156,7 +12243,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +14875,14 @@
+@@ -3000,8 +14962,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -12173,7 +12260,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +14938,10 @@
+@@ -3057,6 +15025,10 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -12184,7 +12271,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +14996,10 @@
+@@ -3111,8 +15083,10 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -12196,7 +12283,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +15011,7 @@
+@@ -3124,7 +15098,7 @@
      return is;
  }
  
@@ -12205,7 +12292,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +15090,83 @@
+@@ -3203,13 +15177,83 @@
  }
  
  
@@ -12290,7 +12377,7 @@
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +15178,4999 @@
+@@ -3221,24 +15265,4999 @@
      }
  }
  
@@ -17293,7 +17380,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +20198,1041 @@
+@@ -3266,6 +20285,1041 @@
  }
  
  /* handle an event sent by the GUI */
@@ -18335,7 +18422,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +21241,104 @@
+@@ -3274,86 +21328,104 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -18490,7 +18577,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +21355,86 @@
+@@ -3370,40 +21442,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -18589,7 +18676,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +21471,23 @@
+@@ -3440,9 +21558,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -18613,7 +18700,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +21497,21 @@
+@@ -3452,9 +21584,21 @@
              }
              break;
          case SDL_QUIT:
@@ -18636,7 +18723,7 @@
          default:
              break;
          }
-@@ -3524,17 +21581,70 @@
+@@ -3524,17 +21668,70 @@
      return 0;
  }
  
@@ -18714,7 +18801,7 @@
  
      return 0;
  }
-@@ -3678,13 +21788,7 @@
+@@ -3678,13 +21875,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -18729,7 +18816,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,6 +21804,21 @@
+@@ -3700,6 +21891,21 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -18751,7 +18838,7 @@
      if (SDL_Init (flags)) {
          av_log(NULL, AV_LOG_FATAL, "Could not initialize SDL - %s\n", SDL_GetError());
          av_log(NULL, AV_LOG_FATAL, "(Did you set the DISPLAY variable?)\n");
-@@ -3717,10 +21836,9 @@
+@@ -3717,10 +21923,9 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
@@ -18763,7 +18850,7 @@
  
  #ifdef SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR
          SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
-@@ -3728,7 +21846,7 @@
+@@ -3728,7 +21933,7 @@
          window = SDL_CreateWindow(program_name, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, default_width, default_height, flags);
          SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
          if (window) {
@@ -18772,7 +18859,7 @@
              if (!renderer) {
                  av_log(NULL, AV_LOG_WARNING, "Failed to initialize a hardware accelerated renderer: %s\n", SDL_GetError());
                  renderer = SDL_CreateRenderer(window, -1, 0);
-@@ -3742,15 +21860,105 @@
+@@ -3742,15 +21947,105 @@
              av_log(NULL, AV_LOG_FATAL, "Failed to create window or renderer: %s", SDL_GetError());
              do_exit(NULL);
          }

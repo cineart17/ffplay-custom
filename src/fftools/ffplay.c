@@ -1365,6 +1365,7 @@ static double  ui_round_k(void)
 {
     return av_clipd(cfg_round, 0, 100) / 100.0;
 }
+static int     cfg_tv_size = 1;             /* v75: the size of the small tiles in the List view: 0 = smaller, 1 = small, 2 = large */
 static int     cfg_tv_list = 0;             /* v74: the small tiles: 0 = Grid view (rows that scroll sideways), 1 = List view (scrolls up and down) */
 static int     cfg_pk_grid = 0, cfg_pk_sort = 0, cfg_pk_desc = 0, cfg_pk_thumbs = 1;      /* picker view and order; all of them are saved between runs */
 static int     cfg_picker = 1;              /* 1 = our own file picker, 0 = the system's dialog (zenity) (v44) */
@@ -1521,6 +1522,8 @@ static void settings_load(void)
             cfg_pk_thumbs = (n != 0);
         else if (sscanf(line, " tiles_view = %d", &n) == 1)
             cfg_tv_list = (n != 0);                 /* v74 */
+        else if (sscanf(line, " tiles_size = %d", &n) == 1)
+            cfg_tv_size = av_clip(n, 0, 2);         /* v75 */
         else if (sscanf(line, " crisp_text = %d", &n) == 1)
             cfg_crisp = (n != 0);
         else if (sscanf(line, " glass_tint = %d", &n) == 1)
@@ -1581,7 +1584,7 @@ static void settings_save(void)
     fprintf(f, "# 1 = in a file with close key frames the Left/Right keys step 1 second and land exactly on their time, 0 = ffplay's own seek (to a key frame) always\nexact_seek = %d\n\n", cfg_exact_seek);
     fprintf(f, "# 1 = Open File, Open Folder and Add to Queue use the player's own picker, 0 = the system's dialog (needs zenity)\npicker = %d\n\n", cfg_picker);
     fprintf(f, "# The file picker: 1 = grid view, 0 = list; sorted by 0 name, 1 modified, 2 size; 1 = the other way round\npicker_grid = %d\npicker_sort = %d\npicker_desc = %d\n# 1 = the grid view shows pictures from the videos, the covers of songs and a picture from inside each folder, 0 = icons only (Ctrl+T in the picker)\npicker_thumbs = %d\n\n", cfg_pk_grid, cfg_pk_sort, cfg_pk_desc, cfg_pk_thumbs);
-    fprintf(f, "# The small tiles (tiled queue view): 0 = Grid view, 1 = List view (smaller tiles, scrolling up and down)\ntiles_view = %d\n\n", cfg_tv_list);
+    fprintf(f, "# The small tiles (tiled queue view): 0 = Grid view, 1 = List view (smaller tiles, scrolling up and down); the size of the tiles in the List view: 0 = smaller, 1 = small, 2 = large\ntiles_view = %d\ntiles_size = %d\n\n", cfg_tv_list, cfg_tv_size);
     fprintf(f, "# How strong the smoked veil under the glass is (0 to 100), and how round the corners are (0 = square, 100 = as before)\nglass_tint = %d\nroundness = %d\n\n", cfg_tint, cfg_round);
     fprintf(f, "# Color of the filled part of the bars: red green blue (0 to 255 each)\nbar_color = %d %d %d\n\n",
             cfg_bar_r, cfg_bar_g, cfg_bar_b);
@@ -8936,7 +8939,9 @@ static int ui_tv_searching = 0;                 /* the search box has been used 
 static SDL_Rect ui_tv_sbox;                     /* v65: where the search box was drawn last, for a tap on it */
 static int ui_tv_sbox_ok = 0;                   /* v65: 1 = the box is on screen (not in the Stripfilm layout) */
 static SDL_Rect ui_tv_pbtn;                     /* v74: the preferences icon next to the search box */
-static int ui_tv_pbtn_ok = 0;                   /* v74: 1 = it is on screen */
+static int ui_tv_pbtn_ok = 0;                   /* v74: 1 = it is on screen (v75: it is the view button now) */
+static SDL_Rect ui_tv_zbtn;                     /* v75: the size button, right of the view button (List view only) */
+static int ui_tv_zbtn_ok = 0;                   /* v75: 1 = it is on screen */
 static int ui_tvp_open = 0, ui_tvp_hover = -1;  /* v74: its menu is showing; the row under the mouse */
 static int ui_tv_lcols[5];                      /* v74: List view: tiles in a row of each section (0 to 3) and of the queue (4): the arrow keys step by rows with it */
 static double ui_tv_lbs = 0.0, ui_tv_lbt = 0.0; /* v74: List view, browsing: how far the page is scrolled (px): now, and where it is going */
@@ -8998,6 +9003,42 @@ static void ui_tv_lib_add(int kind, const char *path)
     SDL_UnlockMutex(ui_tv_mu);
 }
 
+/* v75: a file the search may list. Empty files are left out, and a .ts or .m2ts file has to be an MPEG transport stream: it has
+   the sync byte 0x47 at the start of each 188 byte packet (m2ts: 192 byte packets with a 4 byte time stamp in front). A TypeScript
+   file is text, so it never passes. */
+static int ui_tv_media_ok(const char *path, const char *ext, off_t size)
+{
+    unsigned char b[400];
+    size_t n;
+    FILE *f;
+    int ts = !av_strcasecmp(ext, "ts"), m2 = !av_strcasecmp(ext, "m2ts");
+
+    if (size <= 0)
+        return 0;
+    if (!ts && !m2)
+        return 1;
+    f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    n = fread(b, 1, sizeof(b), f);
+    fclose(f);
+    if (ts)
+        return n >= 377 && b[0] == 0x47 && b[188] == 0x47 && b[376] == 0x47;
+    return n >= 389 && b[4] == 0x47 && b[196] == 0x47 && b[388] == 0x47;
+}
+
+/* v75: folders full of program files, never looked into (hidden folders are left out anyway) */
+static int ui_tv_junk_dir(const char *name)
+{
+    static const char * const junk[] = { "node_modules", "__pycache__", "site-packages", "dist-packages", "venv", "snap", NULL };
+    int i;
+
+    for (i = 0; junk[i]; i++)
+        if (!strcmp(name, junk[i]))
+            return 1;
+    return 0;
+}
+
 static void ui_tv_scan_dir(const char *dir, int kind, int depth, int *budget)
 {
     DIR *d;
@@ -9020,6 +9061,8 @@ static void ui_tv_scan_dir(const char *dir, int kind, int depth, int *budget)
         if (stat(path, &st) != 0)
             continue;
         if (S_ISDIR(st.st_mode)) {
+            if (ui_tv_junk_dir(e->d_name))
+                continue;                       /* v75 */
             if (kind == 2 && (!strcmp(path, ui_tv_skip[0]) || !strcmp(path, ui_tv_skip[1])))
                 continue;                       /* v63: Music and Videos have their own sections */
             ui_tv_scan_dir(path, kind, depth + 1, budget);
@@ -9031,8 +9074,10 @@ static void ui_tv_scan_dir(const char *dir, int kind, int depth, int *budget)
                     continue;
                 for (k = 0; ui_tv_ext[row][k]; k++)
                     if (!av_strcasecmp(dot + 1, ui_tv_ext[row][k])) {
-                        ui_tv_lib_add(kind, path);
-                        (*budget)--;
+                        if (ui_tv_media_ok(path, dot + 1, st.st_size)) {        /* v75: only real videos and songs */
+                            ui_tv_lib_add(kind, path);
+                            (*budget)--;
+                        }
                         row = 2;                /* found: leave both loops */
                         break;
                     }
@@ -11267,6 +11312,23 @@ static void ui_tvp_pick(VideoState *is, int idx)
     is->force_refresh = 1;
 }
 
+/* v75: the size button: the next size (smaller > small > large > smaller). The page keeps the tile in focus in sight. */
+static void ui_tv_size_next(VideoState *is)
+{
+    int s;
+    int64_t now = av_gettime_relative();
+
+    cfg_tv_size = (cfg_tv_size + 1) % 3;
+    settings_save();
+    ui_tv_lb_init = 1;
+    ui_tv_lkey = -1;
+    ui_tv_born = now;                           /* the tiles spring in again at their new size */
+    for (s = 0; s < 4; s++)
+        ui_tv_sec[s].born = now;
+    ui_tv_moving = 1;
+    is->force_refresh = 1;
+}
+
 typedef struct {
     int cols, tw, th, gx, gy, lab, cell, x0;
 } UiTvLL;
@@ -11277,11 +11339,15 @@ static void ui_tv_ll(int W, int sm, int narrow, int center, UiTvLL *L)
 {
     int margin = 28, avail = W - 2 * margin, used;
 
-    L->th = sm ? 44 : 62;
+    {                                           /* v75: three sizes (the middle one is what v74 had) */
+        static const int ths[2][3] = { { 46, 62, 80 }, { 34, 44, 56 } };
+
+        L->th = ths[sm ? 1 : 0][av_clip(cfg_tv_size, 0, 2)];
+    }
     L->tw = narrow ? (int)(L->th * 1.1) : (int)(L->th * 1.78);
     L->gx = sm ? 8 : 12;
     L->gy = sm ? 6 : 8;
-    L->lab = sm ? 18 : 22;
+    L->lab = sm ? 18 : (cfg_tv_size == 2 ? 25 : 22);
     L->cols = FFMAX((avail + L->gx) / (L->tw + L->gx), 1);
     used = L->cols * L->tw + (L->cols - 1) * L->gx;
     L->x0 = center ? FFMAX((W - used) / 2, 4) : margin;
@@ -11292,7 +11358,7 @@ static void ui_tv_ll(int W, int sm, int narrow, int center, UiTvLL *L)
 static void ui_tv_list_items(VideoState *is, int sec, int count, int ytop, const UiTvLL *L, int sel, int64_t born,
                              int hov_sec, int hov_item, double dt, int64_t now, double ep, int cy_lo, int cy_hi, int sm)
 {
-    int W = is->width, vm = ui_flow_vmode, c, px = sm ? 11 : 12;
+    int W = is->width, vm = ui_flow_vmode, c, px = sm ? 11 : (cfg_tv_size == 2 ? 13 : cfg_tv_size == 0 ? 11 : 12);
 
     ui_tv_kinds();
     for (c = 0; c < count; c++) {
@@ -11707,16 +11773,19 @@ static void ui_tv_draw(VideoState *is)
 
     box.w = av_clip((int)(W * 0.6), 180, 560);          /* the search box */
     box.h = sm ? 30 : 38;
-    box.w = FFMIN(box.w, W - 2 * (box.h + 18));         /* v74: room on each side for the preferences icon */
-    box.x = (W - box.w) / 2;
+    box.w = FFMIN(box.w, W - 16 - (cfg_tv_list ? 2 : 1) * (box.h + 10));     /* v75: room for the buttons (the size button is only in the List view) */
+    box.x = (W - box.w - (cfg_tv_list ? 2 : 1) * (box.h + 10)) / 2;         /* the box and its buttons are centred together */
     box.y = sm ? 34 : 44;
     ui_tv_sbox = box;                           /* v65 */
     ui_tv_sbox_ok = !vm || ui_sf_p < 0.5;
-    ui_tv_pbtn.x = box.x + box.w + 10;          /* v74: the preferences icon, a round button next to the box */
+    ui_tv_pbtn.x = box.x + box.w + 10;          /* v75: the view button (Grid view / List view), a round button next to the box */
     ui_tv_pbtn.y = box.y;
     ui_tv_pbtn.w = box.h;
     ui_tv_pbtn.h = box.h;
     ui_tv_pbtn_ok = ui_tv_sbox_ok;
+    ui_tv_zbtn = ui_tv_pbtn;                    /* v75: the size button: right of it, in the List view only */
+    ui_tv_zbtn.x = ui_tv_pbtn.x + box.h + 10;
+    ui_tv_zbtn_ok = ui_tv_sbox_ok && cfg_tv_list;
     {
         int r, g, b, ipx = sm ? 16 : 18, tpx = sm ? 15 : 18, ix = box.x + (sm ? 12 : 16), tx = ix + ipx + 10, cy = box.y + box.h / 2;
         int al = (int)(255 * ep * (vm ? 1.0 - ui_sf_p : 1.0)), fw = box.x + box.w - 18 - tx;      /* fw: the room the text has */
@@ -11731,20 +11800,33 @@ static void ui_tv_draw(VideoState *is)
             ui_pill(&box);
         }
         ui_tv_theme(&r, &g, &b);
-        if (ui_tv_pbtn_ok) {                    /* v74: the preferences icon: its own dark round background, the gear in the bar color while its menu is open */
-            int hot = ui_hov_x >= ui_tv_pbtn.x && ui_hov_x < ui_tv_pbtn.x + ui_tv_pbtn.w && ui_hov_y >= ui_tv_pbtn.y &&
-                      ui_hov_y < ui_tv_pbtn.y + ui_tv_pbtn.h, gs = sm ? 16 : 18;
+        if (ui_tv_pbtn_ok) {                    /* v75: the view button and the size button: each its own dark round background, like the search box */
+            int bk, gs = sm ? 16 : 18;
 
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(renderer, 16, 18, 24, al * 215 / 255);
-            ui_pill(&ui_tv_pbtn);
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, al * (hot || ui_tvp_open ? 40 : 24) / 255);
-            ui_pill(&ui_tv_pbtn);
-            if (ui_tvp_open)
-                ui_icon(UI_IC_GEAR, ui_tv_pbtn.x + (ui_tv_pbtn.w - gs) / 2, ui_tv_pbtn.y + ui_tv_pbtn.h / 2, gs, r, g, b, al);
-            else
-                ui_icon(UI_IC_GEAR, ui_tv_pbtn.x + (ui_tv_pbtn.w - gs) / 2, ui_tv_pbtn.y + ui_tv_pbtn.h / 2, gs, 210, 210, 210,
-                        al * (hot ? 255 : 200) / 255);
+            for (bk = 0; bk < (ui_tv_zbtn_ok ? 2 : 1); bk++) {
+                const SDL_Rect *bt = bk ? &ui_tv_zbtn : &ui_tv_pbtn;
+                int hot = ui_hov_x >= bt->x && ui_hov_x < bt->x + bt->w && ui_hov_y >= bt->y && ui_hov_y < bt->y + bt->h;
+
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(renderer, 16, 18, 24, al * 215 / 255);
+                ui_pill(bt);
+                SDL_SetRenderDrawColor(renderer, 255, 255, 255, al * (hot ? 40 : 24) / 255);
+                ui_pill(bt);
+                if (!bk) {                      /* the icon shows the view a click goes to (as in the file picker) */
+                    ui_icon(cfg_tv_list ? UI_IC_GRID : UI_IC_LIST, bt->x + (bt->w - gs) / 2, bt->y + bt->h / 2, gs, 210, 210, 210,
+                            al * (hot ? 255 : 200) / 255);
+                } else {                        /* the size: four little dots that grow with the tiles */
+                    int sd = (sm ? 3 : 4) + cfg_tv_size * (sm ? 1 : 2), gp = 3, tot = 2 * sd + gp, ox = bt->x + (bt->w - tot) / 2,
+                        oy = bt->y + (bt->h - tot) / 2, dk;
+
+                    SDL_SetRenderDrawColor(renderer, 210, 210, 210, al * (hot ? 255 : 200) / 255);
+                    for (dk = 0; dk < 4; dk++) {
+                        SDL_Rect dot = { ox + (dk & 1) * (sd + gp), oy + (dk >> 1) * (sd + gp), sd, sd };
+
+                        ui_pill(&dot);
+                    }
+                }
+            }
         }
         ui_icon(UI_IC_SEARCH, ix, cy, ipx, 210, 210, 210, al);
         if (ui_tv_q[0]) {
@@ -11993,10 +12075,15 @@ static int ui_tv_click(VideoState *is, int x, int y)
 {
     int sec, item;
 
+    if (ui_tv_on(is) && ui_tv_cap(is) && !ui_sf_mode && ui_tv_zbtn_ok && !ui_tvc_open && !ui_tvp_open &&
+        x >= ui_tv_zbtn.x && x < ui_tv_zbtn.x + ui_tv_zbtn.w && y >= ui_tv_zbtn.y && y < ui_tv_zbtn.y + ui_tv_zbtn.h) {
+        ui_tv_size_next(is);                    /* v75: the size button */
+        ui_pv_request(NULL);
+        return 1;
+    }
     if (ui_tv_on(is) && ui_tv_cap(is) && !ui_sf_mode && ui_tv_pbtn_ok && !ui_tvc_open && !ui_tvp_open &&
         x >= ui_tv_pbtn.x && x < ui_tv_pbtn.x + ui_tv_pbtn.w && y >= ui_tv_pbtn.y && y < ui_tv_pbtn.y + ui_tv_pbtn.h) {
-        ui_tvp_open = 1;                        /* v74: the preferences icon: its menu opens */
-        ui_tvp_hover = -1;
+        ui_tvp_pick(is, cfg_tv_list ? 0 : 1);   /* v75: the view button: Grid view <-> List view */
         ui_pv_request(NULL);
         ui_tv_moving = 1;
         is->force_refresh = 1;

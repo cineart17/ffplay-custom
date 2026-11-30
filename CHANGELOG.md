@@ -6,6 +6,12 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - `assets/logo.png`: the ffplay-custom logo, so a fresh setup does not end up with the plain badge.
 - `scripts/install.sh` installs the player, the media-controls helper, the app-menu launcher and the logo.
 
+## v75
+
+- Small tiles: the gear and its menu are gone. A round view button next to the search box switches between Grid view and List view; its icon shows the view a click goes to.
+- List view: a new size button cycles through three tile sizes, Smaller, Small and Large (Small is the v74 size). The choice is saved in settings.conf as tiles_size.
+- Search: program folders (node_modules, __pycache__, site-packages, dist-packages, venv, snap) are no longer looked into, empty files are left out, and .ts and .m2ts files are listed only if they are real MPEG transport streams.
+
 ## v74
 
 - The small tiles have their own preferences menu: a gear icon next to the search box opens View > Grid view / List view (saved in settings.conf as tiles_view).
