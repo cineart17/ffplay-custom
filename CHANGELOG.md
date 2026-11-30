@@ -6,6 +6,13 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - `assets/logo.png`: the ffplay-custom logo, so a fresh setup does not end up with the plain badge.
 - `scripts/install.sh` installs the player, the media-controls helper, the app-menu launcher and the logo.
 
+## v79
+
+- List view: the two smallest tile sizes are gone. Three sizes are left, all with titles; a saved size that was removed becomes the smallest one left.
+- Video lengths on the two largest sizes now look like a phone's video grid: plain white text in the bottom left corner (00:29, 05:25), with no box. This fixes v78's label spilling out of its box.
+- Video lengths are read in the background, so the window no longer opens files while it draws.
+- Ctrl + and Ctrl - stop at the largest and smallest size. The size button still goes round.
+
 ## v78
 
 - List view: Ctrl + and Ctrl - change the tile size; the two smallest sizes have no title under a tile, and the two largest show each video's length on the tile.

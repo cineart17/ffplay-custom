@@ -192,7 +192,7 @@
 +{
 +    return av_clipd(cfg_round, 0, 100) / 100.0;
 +}
-+static int     cfg_tv_size = 1;             /* v75: the size of the small tiles in the List view: 0 = smaller, 1 = small, 2 = large, v77: 3 = larger, 4 = largest */
++static int     cfg_tv_size = 2;             /* v79: three sizes of the List view tiles: 2 = large (the smallest), 3 = larger, 4 = largest */
 +static int     cfg_tv_list = 0;             /* v74: the small tiles: 0 = Grid view (rows that scroll sideways), 1 = List view (scrolls up and down) */
 +static int     cfg_pk_grid = 0, cfg_pk_sort = 0, cfg_pk_desc = 0, cfg_pk_thumbs = 1;      /* picker view and order; all of them are saved between runs */
 +static int     cfg_picker = 1;              /* 1 = our own file picker, 0 = the system's dialog (zenity) (v44) */
@@ -350,7 +350,7 @@
 +        else if (sscanf(line, " tiles_view = %d", &n) == 1)
 +            cfg_tv_list = (n != 0);                 /* v74 */
 +        else if (sscanf(line, " tiles_size = %d", &n) == 1)
-+            cfg_tv_size = av_clip(n, 0, 4);         /* v75 (v77: five sizes) */
++            cfg_tv_size = av_clip(n, 2, 4);         /* v79: three sizes; a size that was removed becomes the smallest left */
 +        else if (sscanf(line, " crisp_text = %d", &n) == 1)
 +            cfg_crisp = (n != 0);
 +        else if (sscanf(line, " glass_tint = %d", &n) == 1)
@@ -411,7 +411,7 @@
 +    fprintf(f, "# 1 = in a file with close key frames the Left/Right keys step 1 second and land exactly on their time, 0 = ffplay's own seek (to a key frame) always\nexact_seek = %d\n\n", cfg_exact_seek);
 +    fprintf(f, "# 1 = Open File, Open Folder and Add to Queue use the player's own picker, 0 = the system's dialog (needs zenity)\npicker = %d\n\n", cfg_picker);
 +    fprintf(f, "# The file picker: 1 = grid view, 0 = list; sorted by 0 name, 1 modified, 2 size; 1 = the other way round\npicker_grid = %d\npicker_sort = %d\npicker_desc = %d\n# 1 = the grid view shows pictures from the videos, the covers of songs and a picture from inside each folder, 0 = icons only (Ctrl+T in the picker)\npicker_thumbs = %d\n\n", cfg_pk_grid, cfg_pk_sort, cfg_pk_desc, cfg_pk_thumbs);
-+    fprintf(f, "# The small tiles (tiled queue view): 0 = Grid view, 1 = List view (smaller tiles, scrolling up and down); the size of the tiles in the List view: 0 = smaller, 1 = small, 2 = large, 3 = larger, 4 = largest\ntiles_view = %d\ntiles_size = %d\n\n", cfg_tv_list, cfg_tv_size);
++    fprintf(f, "# The small tiles (tiled queue view): 0 = Grid view, 1 = List view (smaller tiles, scrolling up and down); the size of the tiles in the List view: 2 = large, 3 = larger, 4 = largest\ntiles_view = %d\ntiles_size = %d\n\n", cfg_tv_list, cfg_tv_size);
 +    fprintf(f, "# How strong the smoked veil under the glass is (0 to 100), and how round the corners are (0 = square, 100 = as before)\nglass_tint = %d\nroundness = %d\n\n", cfg_tint, cfg_round);
 +    fprintf(f, "# Color of the filled part of the bars: red green blue (0 to 255 each)\nbar_color = %d %d %d\n\n",
 +            cfg_bar_r, cfg_bar_g, cfg_bar_b);
@@ -843,7 +843,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2034,11413 @@
+@@ -1341,19 +2034,11407 @@
      return 0;
  }
  
@@ -1536,7 +1536,7 @@
 +static int ui_flow_release(VideoState *is, int x, int y);
 +static int ui_flow_snap_back(VideoState *is);
 +static int ui_ctrl_click(VideoState *is, int x);
-+
+ 
 +static int ui_mouse(VideoState *is, SDL_Event *ev)
 +{
 +    SDL_Rect sk, vo;
@@ -1693,6 +1693,7 @@
 +static SDL_mutex *q_dur_mu = NULL;
 +static SDL_cond *q_dur_cv = NULL;
 +static volatile int q_dur_gen = 0;          /* goes up every time a file length is found */
++static const char *q_busy = NULL;           /* v79: the file that is being looked at now (guarded by q_dur_mu) */
 +
 +static double queue_probe(const char *path)
 +{
@@ -1727,11 +1728,13 @@
 +        path = q_todo[q_todo_head++];
 +        if (q_todo_head >= q_todo_n)
 +            q_todo_head = q_todo_n = 0;
++        q_busy = path;                          /* v79 */
 +        SDL_UnlockMutex(q_dur_mu);
 +
 +        secs = queue_probe(path);
 +
 +        SDL_LockMutex(q_dur_mu);
++        q_busy = NULL;                          /* v79 */
 +        if (q_dur_n + 1 > q_dur_cap) {
 +            grown = av_realloc_array(q_dur, FFMAX(q_dur_cap * 2, 64), sizeof(*q_dur));
 +            if (grown) {
@@ -1774,6 +1777,8 @@
 +    if (!copy)
 +        return;
 +    SDL_LockMutex(q_dur_mu);
++    if (q_busy && !strcmp(q_busy, path))        /* v79: not twice */
++        goto skip;
 +    for (i = 0; i < q_dur_n; i++)
 +        if (!strcmp(q_dur[i].path, path))
 +            goto skip;
@@ -1794,6 +1799,27 @@
 +skip:
 +    SDL_UnlockMutex(q_dur_mu);
 +    av_free(copy);
++}
++
++/* v79: the length of one file in seconds (0 = it has none), or -1 while it is not known yet: then it is looked at in the
++   background */
++static double queue_len(const char *path)
++{
++    double s = -1.0;
++    int i;
++
++    if (q_dur_mu) {
++        SDL_LockMutex(q_dur_mu);
++        for (i = 0; i < q_dur_n; i++)
++            if (!strcmp(q_dur[i].path, path)) {
++                s = q_dur[i].secs;
++                break;
++            }
++        SDL_UnlockMutex(q_dur_mu);
++    }
++    if (s < 0.0)
++        queue_probe_add(path);
++    return s;
 +}
 +
 +/* Add up the queue. before = the items that played before the current one, total = all of them,
@@ -2589,7 +2615,7 @@
 +    snprintf(ui_font_path, sizeof(ui_font_path), "%s", path);
 +    ui_ttf_state = 1;
 +}
- 
++
 +/* The font at a given pixel height (opened once, then kept) */
 +static TTF_Font *ui_font(int px)
 +{
@@ -10245,13 +10271,16 @@
 +    is->force_refresh = 1;
 +}
 +
-+/* v75 (v78: also Ctrl + and Ctrl -): one step through the five sizes. The page keeps the tile in focus in sight. */
-+static void ui_tv_size_step(VideoState *is, int d)
++/* v75 (v79: three sizes): a new tile size. The page keeps the tile in focus in sight. */
++static void ui_tv_size_set(VideoState *is, int size)
 +{
 +    int s;
 +    int64_t now = av_gettime_relative();
 +
-+    cfg_tv_size = (cfg_tv_size + d + 5) % 5;    /* v77: five sizes; v78: one step either way */
++    size = av_clip(size, 2, 4);
++    if (size == cfg_tv_size)
++        return;                                 /* already the largest or the smallest */
++    cfg_tv_size = size;
 +    settings_save();
 +    ui_tv_lb_init = 1;
 +    ui_tv_lkey = -1;
@@ -10262,9 +10291,14 @@
 +    is->force_refresh = 1;
 +}
 +
-+static void ui_tv_size_next(VideoState *is)
++static void ui_tv_size_step(VideoState *is, int d)     /* Ctrl + and Ctrl -: they stop at the ends */
 +{
-+    ui_tv_size_step(is, 1);
++    ui_tv_size_set(is, cfg_tv_size + d);
++}
++
++static void ui_tv_size_next(VideoState *is)            /* the size button goes round */
++{
++    ui_tv_size_set(is, cfg_tv_size >= 4 ? 2 : cfg_tv_size + 1);
 +}
 +
 +typedef struct {
@@ -10304,57 +10338,34 @@
 +    L->cell = L->th + L->lab + L->gy;
 +}
 +
-+/* v78: the length of a video, for the badge on a tile of one of the two largest sizes. A few files are opened at a time,
-+   so a folder full of results does not stall the window; the answers are kept for the rest of the session. */
-+#define UI_TV_DUR_MAX 256
-+static struct { char path[256]; int64_t us; } ui_tv_dur[UI_TV_DUR_MAX];
-+static int ui_tv_dur_n = 0, ui_tv_dur_next = 0, ui_tv_dur_this_round = 0;
-+static int64_t ui_tv_dur_round = 0;
-+
-+static int64_t ui_tv_dur_us(VideoState *is, const char *path, int play)
++/* v79: the length of a video on its tile, as a phone's video grid shows it: plain white text in the bottom left corner,
++   00:29 or 05:25 (1:02:03 from an hour on), with a soft shadow so it reads on a bright picture too */
++static void ui_tv_len_draw(VideoState *is, const char *path, int play, const SDL_Rect *tile, int al, int sm)
 +{
-+    int64_t now = av_gettime_relative(), us = 0;
-+    AVFormatContext *ic = NULL;
-+    size_t i;
++    int px = sm ? (cfg_tv_size >= 4 ? 13 : 12) : (cfg_tv_size >= 4 ? 17 : 15), t, x, cy;
++    double secs;
++    char txt[24];
 +
-+    if (!path || !path[0] || strstr(path, "://"))
-+        return 0;
-+    if (play && is && is->ic && is->ic->duration > 0)
-+        return is->ic->duration;
-+    for (i = 0; i < (size_t)ui_tv_dur_n; i++)
-+        if (!strncmp(ui_tv_dur[i].path, path, sizeof(ui_tv_dur[i].path) - 1))
-+            return ui_tv_dur[i].us > 0 ? ui_tv_dur[i].us : 0;
-+    if (now - ui_tv_dur_round > 200000) {
-+        ui_tv_dur_round = now;
-+        ui_tv_dur_this_round = 0;
-+    }
-+    if (ui_tv_dur_this_round >= 2)
-+        return 0;                               /* the badge appears on the next frames */
-+    ui_tv_dur_this_round++;
-+    if (avformat_open_input(&ic, path, NULL, NULL) < 0)
-+        us = -1;                                /* a file that could not be read is not tried again every frame */
-+    else {
-+        us = ic->duration > 0 ? ic->duration : -1;
-+        avformat_close_input(&ic);
-+    }
-+    i = (size_t)ui_tv_dur_next;
-+    av_strlcpy(ui_tv_dur[i].path, path, sizeof(ui_tv_dur[i].path));
-+    ui_tv_dur[i].us = us;
-+    ui_tv_dur_next = (ui_tv_dur_next + 1) % UI_TV_DUR_MAX;
-+    if (ui_tv_dur_n < UI_TV_DUR_MAX)
-+        ui_tv_dur_n++;
-+    return us > 0 ? us : 0;
-+}
-+
-+static void ui_tv_dur_text(char *out, size_t size, int64_t us)
-+{
-+    int s = (int)((us + AV_TIME_BASE / 2) / AV_TIME_BASE), h = s / 3600, m = (s % 3600) / 60;
-+
-+    s %= 60;
-+    if (h > 0)
-+        snprintf(out, size, "%d:%02d:%02d", h, m, s);
++    if (play && is->ic && is->ic->duration > 0)
++        secs = is->ic->duration / (double)AV_TIME_BASE;
 +    else
-+        snprintf(out, size, "%d:%02d", m, s);
++        secs = queue_len(path);
++    if (secs < 0.0)
++        ui_tv_moving = 1;                       /* it is being read: draw again until it is known */
++    if (secs <= 0.0)
++        return;
++    t = FFMAX((int)(secs + 0.5), 1);
++    if (t >= 3600)
++        snprintf(txt, sizeof(txt), "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60);
++    else
++        snprintf(txt, sizeof(txt), "%02d:%02d", t / 60, t % 60);
++    x = tile->x + 8;
++    cy = tile->y + tile->h - 6 - px / 2 - 1;
++    if (ui_text_width(txt, px) > tile->w - 12)
++        return;                                 /* a very narrow picture: no room */
++    ui_label(x + 1, cy + 1, txt, px, 0, 0, 0, al * 200 / 255);
++    ui_label(x - 1, cy + 1, txt, px, 0, 0, 0, al * 90 / 255);
++    ui_label(x, cy, txt, px, 255, 255, 255, al);
 +}
 +
 +/* The tiles of one set (the queue, or the matches of a section) from the top y of the set. sel: the tile with the frame (or -1). */
@@ -10460,25 +10471,8 @@
 +                ui_tile_ring(&o, rr + 3, 2);
 +            }
 +        }
-+        if (!aud && cfg_tv_size >= 3) {                 /* v78: the length inside the tile, in the two largest List view sizes */
-+            int64_t dus = ui_tv_dur_us(is, path, play);
-+
-+            if (dus > 0) {
-+                char durb[16];
-+                SDL_Rect db;
-+                int dpx = sm ? 10 : 11;
-+
-+                ui_tv_dur_text(durb, sizeof(durb), dus);
-+                db.w = ui_text_width(durb, dpx) + 10;
-+                db.h = dpx + 8;
-+                db.x = tile.x + tile.w - db.w - 5;
-+                db.y = tile.y + tile.h - db.h - 5;
-+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-+                SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(150 * la / 255.0));
-+                ui_pill(&db);
-+                ui_label(db.x + db.w / 2, db.y + db.h / 2, durb, dpx, 255, 255, 255, (int)(235 * la / 255.0));
-+            }
-+        }
++        if (!aud && cfg_tv_size >= 3)                   /* v79: the length inside the tile, in the two largest sizes */
++            ui_tv_len_draw(is, path, play, &tile, la, sm);
 +        if (L->lab > 0) {                                       /* v78: the two smallest sizes have no title (and no dot) under a tile */
 +            ui_tv_name(path, name, sizeof(name));
 +            (void)aud;
@@ -12263,7 +12257,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +13543,14 @@
+@@ -1456,9 +13537,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -12278,7 +12272,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1494,9 +13586,11 @@
+@@ -1494,9 +13580,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -12293,7 +12287,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1757,6 +13851,30 @@
+@@ -1757,6 +13845,30 @@
      return 0;
  }
  
@@ -12324,7 +12318,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +13890,11 @@
+@@ -1772,6 +13884,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -12336,7 +12330,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +14164,11 @@
+@@ -2041,6 +14158,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -12348,7 +12342,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2430,7 +14558,7 @@
+@@ -2430,7 +14552,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -12357,7 +12351,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2451,12 +14579,24 @@
+@@ -2451,12 +14573,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -12384,7 +12378,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2669,7 +14809,8 @@
+@@ -2669,7 +14803,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -12394,7 +12388,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +14875,14 @@
+@@ -2734,6 +14869,14 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -12409,7 +12403,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +14998,7 @@
+@@ -2849,6 +14992,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -12417,7 +12411,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +15096,10 @@
+@@ -2946,6 +15090,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -12428,7 +12422,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +15119,19 @@
+@@ -2965,6 +15113,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -12448,7 +12442,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +15167,14 @@
+@@ -3000,8 +15161,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -12465,7 +12459,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +15230,10 @@
+@@ -3057,6 +15224,10 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -12476,7 +12470,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +15288,10 @@
+@@ -3111,8 +15282,10 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -12488,7 +12482,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +15303,7 @@
+@@ -3124,7 +15297,7 @@
      return is;
  }
  
@@ -12497,7 +12491,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +15382,83 @@
+@@ -3203,13 +15376,83 @@
  }
  
  
@@ -12582,7 +12576,7 @@
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +15470,4999 @@
+@@ -3221,24 +15464,4999 @@
      }
  }
  
@@ -17585,7 +17579,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +20490,1041 @@
+@@ -3266,6 +20484,1041 @@
  }
  
  /* handle an event sent by the GUI */
@@ -18627,7 +18621,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +21533,104 @@
+@@ -3274,86 +21527,104 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -18782,7 +18776,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +21647,86 @@
+@@ -3370,40 +21641,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -18881,7 +18875,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +21763,23 @@
+@@ -3440,9 +21757,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -18905,7 +18899,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +21789,21 @@
+@@ -3452,9 +21783,21 @@
              }
              break;
          case SDL_QUIT:
@@ -18928,7 +18922,7 @@
          default:
              break;
          }
-@@ -3524,17 +21873,70 @@
+@@ -3524,17 +21867,70 @@
      return 0;
  }
  
@@ -19006,7 +19000,7 @@
  
      return 0;
  }
-@@ -3678,13 +22080,7 @@
+@@ -3678,13 +22074,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -19021,7 +19015,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,6 +22096,21 @@
+@@ -3700,6 +22090,21 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -19043,7 +19037,7 @@
      if (SDL_Init (flags)) {
          av_log(NULL, AV_LOG_FATAL, "Could not initialize SDL - %s\n", SDL_GetError());
          av_log(NULL, AV_LOG_FATAL, "(Did you set the DISPLAY variable?)\n");
-@@ -3717,10 +22128,9 @@
+@@ -3717,10 +22122,9 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
@@ -19055,7 +19049,7 @@
  
  #ifdef SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR
          SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
-@@ -3728,7 +22138,7 @@
+@@ -3728,7 +22132,7 @@
          window = SDL_CreateWindow(program_name, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, default_width, default_height, flags);
          SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
          if (window) {
@@ -19064,7 +19058,7 @@
              if (!renderer) {
                  av_log(NULL, AV_LOG_WARNING, "Failed to initialize a hardware accelerated renderer: %s\n", SDL_GetError());
                  renderer = SDL_CreateRenderer(window, -1, 0);
-@@ -3742,15 +22152,105 @@
+@@ -3742,15 +22146,105 @@
              av_log(NULL, AV_LOG_FATAL, "Failed to create window or renderer: %s", SDL_GetError());
              do_exit(NULL);
          }

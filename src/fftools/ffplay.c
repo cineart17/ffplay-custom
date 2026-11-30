@@ -1365,7 +1365,7 @@ static double  ui_round_k(void)
 {
     return av_clipd(cfg_round, 0, 100) / 100.0;
 }
-static int     cfg_tv_size = 1;             /* v75: the size of the small tiles in the List view: 0 = smaller, 1 = small, 2 = large, v77: 3 = larger, 4 = largest */
+static int     cfg_tv_size = 2;             /* v79: three sizes of the List view tiles: 2 = large (the smallest), 3 = larger, 4 = largest */
 static int     cfg_tv_list = 0;             /* v74: the small tiles: 0 = Grid view (rows that scroll sideways), 1 = List view (scrolls up and down) */
 static int     cfg_pk_grid = 0, cfg_pk_sort = 0, cfg_pk_desc = 0, cfg_pk_thumbs = 1;      /* picker view and order; all of them are saved between runs */
 static int     cfg_picker = 1;              /* 1 = our own file picker, 0 = the system's dialog (zenity) (v44) */
@@ -1523,7 +1523,7 @@ static void settings_load(void)
         else if (sscanf(line, " tiles_view = %d", &n) == 1)
             cfg_tv_list = (n != 0);                 /* v74 */
         else if (sscanf(line, " tiles_size = %d", &n) == 1)
-            cfg_tv_size = av_clip(n, 0, 4);         /* v75 (v77: five sizes) */
+            cfg_tv_size = av_clip(n, 2, 4);         /* v79: three sizes; a size that was removed becomes the smallest left */
         else if (sscanf(line, " crisp_text = %d", &n) == 1)
             cfg_crisp = (n != 0);
         else if (sscanf(line, " glass_tint = %d", &n) == 1)
@@ -1584,7 +1584,7 @@ static void settings_save(void)
     fprintf(f, "# 1 = in a file with close key frames the Left/Right keys step 1 second and land exactly on their time, 0 = ffplay's own seek (to a key frame) always\nexact_seek = %d\n\n", cfg_exact_seek);
     fprintf(f, "# 1 = Open File, Open Folder and Add to Queue use the player's own picker, 0 = the system's dialog (needs zenity)\npicker = %d\n\n", cfg_picker);
     fprintf(f, "# The file picker: 1 = grid view, 0 = list; sorted by 0 name, 1 modified, 2 size; 1 = the other way round\npicker_grid = %d\npicker_sort = %d\npicker_desc = %d\n# 1 = the grid view shows pictures from the videos, the covers of songs and a picture from inside each folder, 0 = icons only (Ctrl+T in the picker)\npicker_thumbs = %d\n\n", cfg_pk_grid, cfg_pk_sort, cfg_pk_desc, cfg_pk_thumbs);
-    fprintf(f, "# The small tiles (tiled queue view): 0 = Grid view, 1 = List view (smaller tiles, scrolling up and down); the size of the tiles in the List view: 0 = smaller, 1 = small, 2 = large, 3 = larger, 4 = largest\ntiles_view = %d\ntiles_size = %d\n\n", cfg_tv_list, cfg_tv_size);
+    fprintf(f, "# The small tiles (tiled queue view): 0 = Grid view, 1 = List view (smaller tiles, scrolling up and down); the size of the tiles in the List view: 2 = large, 3 = larger, 4 = largest\ntiles_view = %d\ntiles_size = %d\n\n", cfg_tv_list, cfg_tv_size);
     fprintf(f, "# How strong the smoked veil under the glass is (0 to 100), and how round the corners are (0 = square, 100 = as before)\nglass_tint = %d\nroundness = %d\n\n", cfg_tint, cfg_round);
     fprintf(f, "# Color of the filled part of the bars: red green blue (0 to 255 each)\nbar_color = %d %d %d\n\n",
             cfg_bar_r, cfg_bar_g, cfg_bar_b);
@@ -2876,6 +2876,7 @@ static int q_todo_n = 0, q_todo_head = 0, q_todo_cap = 0;
 static SDL_mutex *q_dur_mu = NULL;
 static SDL_cond *q_dur_cv = NULL;
 static volatile int q_dur_gen = 0;          /* goes up every time a file length is found */
+static const char *q_busy = NULL;           /* v79: the file that is being looked at now (guarded by q_dur_mu) */
 
 static double queue_probe(const char *path)
 {
@@ -2910,11 +2911,13 @@ static int queue_probe_thread(void *arg)
         path = q_todo[q_todo_head++];
         if (q_todo_head >= q_todo_n)
             q_todo_head = q_todo_n = 0;
+        q_busy = path;                          /* v79 */
         SDL_UnlockMutex(q_dur_mu);
 
         secs = queue_probe(path);
 
         SDL_LockMutex(q_dur_mu);
+        q_busy = NULL;                          /* v79 */
         if (q_dur_n + 1 > q_dur_cap) {
             grown = av_realloc_array(q_dur, FFMAX(q_dur_cap * 2, 64), sizeof(*q_dur));
             if (grown) {
@@ -2957,6 +2960,8 @@ static void queue_probe_add(const char *path)
     if (!copy)
         return;
     SDL_LockMutex(q_dur_mu);
+    if (q_busy && !strcmp(q_busy, path))        /* v79: not twice */
+        goto skip;
     for (i = 0; i < q_dur_n; i++)
         if (!strcmp(q_dur[i].path, path))
             goto skip;
@@ -2977,6 +2982,27 @@ static void queue_probe_add(const char *path)
 skip:
     SDL_UnlockMutex(q_dur_mu);
     av_free(copy);
+}
+
+/* v79: the length of one file in seconds (0 = it has none), or -1 while it is not known yet: then it is looked at in the
+   background */
+static double queue_len(const char *path)
+{
+    double s = -1.0;
+    int i;
+
+    if (q_dur_mu) {
+        SDL_LockMutex(q_dur_mu);
+        for (i = 0; i < q_dur_n; i++)
+            if (!strcmp(q_dur[i].path, path)) {
+                s = q_dur[i].secs;
+                break;
+            }
+        SDL_UnlockMutex(q_dur_mu);
+    }
+    if (s < 0.0)
+        queue_probe_add(path);
+    return s;
 }
 
 /* Add up the queue. before = the items that played before the current one, total = all of them,
@@ -11426,13 +11452,16 @@ static void ui_tvp_pick(VideoState *is, int idx)
     is->force_refresh = 1;
 }
 
-/* v75 (v78: also Ctrl + and Ctrl -): one step through the five sizes. The page keeps the tile in focus in sight. */
-static void ui_tv_size_step(VideoState *is, int d)
+/* v75 (v79: three sizes): a new tile size. The page keeps the tile in focus in sight. */
+static void ui_tv_size_set(VideoState *is, int size)
 {
     int s;
     int64_t now = av_gettime_relative();
 
-    cfg_tv_size = (cfg_tv_size + d + 5) % 5;    /* v77: five sizes; v78: one step either way */
+    size = av_clip(size, 2, 4);
+    if (size == cfg_tv_size)
+        return;                                 /* already the largest or the smallest */
+    cfg_tv_size = size;
     settings_save();
     ui_tv_lb_init = 1;
     ui_tv_lkey = -1;
@@ -11443,9 +11472,14 @@ static void ui_tv_size_step(VideoState *is, int d)
     is->force_refresh = 1;
 }
 
-static void ui_tv_size_next(VideoState *is)
+static void ui_tv_size_step(VideoState *is, int d)     /* Ctrl + and Ctrl -: they stop at the ends */
 {
-    ui_tv_size_step(is, 1);
+    ui_tv_size_set(is, cfg_tv_size + d);
+}
+
+static void ui_tv_size_next(VideoState *is)            /* the size button goes round */
+{
+    ui_tv_size_set(is, cfg_tv_size >= 4 ? 2 : cfg_tv_size + 1);
 }
 
 typedef struct {
@@ -11485,57 +11519,34 @@ static void ui_tv_ll(int W, int sm, int narrow, int center, UiTvLL *L)
     L->cell = L->th + L->lab + L->gy;
 }
 
-/* v78: the length of a video, for the badge on a tile of one of the two largest sizes. A few files are opened at a time,
-   so a folder full of results does not stall the window; the answers are kept for the rest of the session. */
-#define UI_TV_DUR_MAX 256
-static struct { char path[256]; int64_t us; } ui_tv_dur[UI_TV_DUR_MAX];
-static int ui_tv_dur_n = 0, ui_tv_dur_next = 0, ui_tv_dur_this_round = 0;
-static int64_t ui_tv_dur_round = 0;
-
-static int64_t ui_tv_dur_us(VideoState *is, const char *path, int play)
+/* v79: the length of a video on its tile, as a phone's video grid shows it: plain white text in the bottom left corner,
+   00:29 or 05:25 (1:02:03 from an hour on), with a soft shadow so it reads on a bright picture too */
+static void ui_tv_len_draw(VideoState *is, const char *path, int play, const SDL_Rect *tile, int al, int sm)
 {
-    int64_t now = av_gettime_relative(), us = 0;
-    AVFormatContext *ic = NULL;
-    size_t i;
+    int px = sm ? (cfg_tv_size >= 4 ? 13 : 12) : (cfg_tv_size >= 4 ? 17 : 15), t, x, cy;
+    double secs;
+    char txt[24];
 
-    if (!path || !path[0] || strstr(path, "://"))
-        return 0;
-    if (play && is && is->ic && is->ic->duration > 0)
-        return is->ic->duration;
-    for (i = 0; i < (size_t)ui_tv_dur_n; i++)
-        if (!strncmp(ui_tv_dur[i].path, path, sizeof(ui_tv_dur[i].path) - 1))
-            return ui_tv_dur[i].us > 0 ? ui_tv_dur[i].us : 0;
-    if (now - ui_tv_dur_round > 200000) {
-        ui_tv_dur_round = now;
-        ui_tv_dur_this_round = 0;
-    }
-    if (ui_tv_dur_this_round >= 2)
-        return 0;                               /* the badge appears on the next frames */
-    ui_tv_dur_this_round++;
-    if (avformat_open_input(&ic, path, NULL, NULL) < 0)
-        us = -1;                                /* a file that could not be read is not tried again every frame */
-    else {
-        us = ic->duration > 0 ? ic->duration : -1;
-        avformat_close_input(&ic);
-    }
-    i = (size_t)ui_tv_dur_next;
-    av_strlcpy(ui_tv_dur[i].path, path, sizeof(ui_tv_dur[i].path));
-    ui_tv_dur[i].us = us;
-    ui_tv_dur_next = (ui_tv_dur_next + 1) % UI_TV_DUR_MAX;
-    if (ui_tv_dur_n < UI_TV_DUR_MAX)
-        ui_tv_dur_n++;
-    return us > 0 ? us : 0;
-}
-
-static void ui_tv_dur_text(char *out, size_t size, int64_t us)
-{
-    int s = (int)((us + AV_TIME_BASE / 2) / AV_TIME_BASE), h = s / 3600, m = (s % 3600) / 60;
-
-    s %= 60;
-    if (h > 0)
-        snprintf(out, size, "%d:%02d:%02d", h, m, s);
+    if (play && is->ic && is->ic->duration > 0)
+        secs = is->ic->duration / (double)AV_TIME_BASE;
     else
-        snprintf(out, size, "%d:%02d", m, s);
+        secs = queue_len(path);
+    if (secs < 0.0)
+        ui_tv_moving = 1;                       /* it is being read: draw again until it is known */
+    if (secs <= 0.0)
+        return;
+    t = FFMAX((int)(secs + 0.5), 1);
+    if (t >= 3600)
+        snprintf(txt, sizeof(txt), "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60);
+    else
+        snprintf(txt, sizeof(txt), "%02d:%02d", t / 60, t % 60);
+    x = tile->x + 8;
+    cy = tile->y + tile->h - 6 - px / 2 - 1;
+    if (ui_text_width(txt, px) > tile->w - 12)
+        return;                                 /* a very narrow picture: no room */
+    ui_label(x + 1, cy + 1, txt, px, 0, 0, 0, al * 200 / 255);
+    ui_label(x - 1, cy + 1, txt, px, 0, 0, 0, al * 90 / 255);
+    ui_label(x, cy, txt, px, 255, 255, 255, al);
 }
 
 /* The tiles of one set (the queue, or the matches of a section) from the top y of the set. sel: the tile with the frame (or -1). */
@@ -11641,25 +11652,8 @@ static void ui_tv_list_items(VideoState *is, int sec, int count, int ytop, const
                 ui_tile_ring(&o, rr + 3, 2);
             }
         }
-        if (!aud && cfg_tv_size >= 3) {                 /* v78: the length inside the tile, in the two largest List view sizes */
-            int64_t dus = ui_tv_dur_us(is, path, play);
-
-            if (dus > 0) {
-                char durb[16];
-                SDL_Rect db;
-                int dpx = sm ? 10 : 11;
-
-                ui_tv_dur_text(durb, sizeof(durb), dus);
-                db.w = ui_text_width(durb, dpx) + 10;
-                db.h = dpx + 8;
-                db.x = tile.x + tile.w - db.w - 5;
-                db.y = tile.y + tile.h - db.h - 5;
-                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-                SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(150 * la / 255.0));
-                ui_pill(&db);
-                ui_label(db.x + db.w / 2, db.y + db.h / 2, durb, dpx, 255, 255, 255, (int)(235 * la / 255.0));
-            }
-        }
+        if (!aud && cfg_tv_size >= 3)                   /* v79: the length inside the tile, in the two largest sizes */
+            ui_tv_len_draw(is, path, play, &tile, la, sm);
         if (L->lab > 0) {                                       /* v78: the two smallest sizes have no title (and no dot) under a tile */
             ui_tv_name(path, name, sizeof(name));
             (void)aud;
