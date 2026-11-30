@@ -346,3 +346,4 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - v69: Stripfilm view: the highlight is the frame of the seek bar's preview pictures and moves along the tiles; the strip scrolls only when the highlight nears an edge, and picks up speed; no more ghosts of the tiles in the band behind the strip
 - v70: music tiles: no room for the disc on a tile that does not play (the room opens smoothly, the tiles to the right glide); miniplayer: a sideways drag or swipe scrolls the music tiles and they stay where they are left
 - v71: tile view back for a queue of songs only (two rows, swipe up or Tab); tight spacing that is not crammed and the tile in focus only a little larger, for videos, songs and both; repeat the queue goes back to the top
+- v72: miniplayer: the music tiles scroll and stay where they are left (the row was put back on the playing item in every picture); the highlight frame is a little brighter and is on the small tiles too

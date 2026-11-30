@@ -2472,6 +2472,23 @@ static void ui_thumb_frame(const SDL_Rect *r, int a)
     SDL_SetRenderDrawBlendMode(renderer, bm);
 }
 
+/* v72: the same frame, with a brighter line (not white): the highlight of the Stripfilm strip and of the small tiles */
+static void ui_thumb_frame_hl(const SDL_Rect *r, int a)
+{
+    SDL_Rect o = { r->x - 1, r->y - 1, r->w + 2, r->h + 2 };
+    SDL_BlendMode bm = SDL_BLENDMODE_BLEND;
+
+    a = av_clip(a, 0, 255);
+    ui_thumb_frame(r, a);
+    SDL_GetRenderDrawBlendMode(renderer, &bm);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 95 * a / 255);
+    SDL_RenderDrawRect(renderer, r);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45 * a / 255);
+    SDL_RenderDrawRect(renderer, &o);
+    SDL_SetRenderDrawBlendMode(renderer, bm);
+}
+
 static void ui_th_draw(VideoState *is, double f, int cx, int ybox)
 {
     int n = ui_th.n, idx, d, found = -1;
@@ -10592,6 +10609,13 @@ static void ui_tv_row_draw(VideoState *is, const UiTvRow *R, int hov_sec, int ho
         } else {
             ui_tv_tile(path, &tile, al, md);
         }
+        {                                       /* v72: the frame of the Stripfilm highlight on the tile in focus and on the one under the mouse */
+            double fw = FFMAX((R->sec < 0 || R->sec == ui_tv_act) && d < 0.6 ? 1.0 - d / 0.6 : 0.0, lf);
+            int fa = (int)(255 * fw * (((vm && R->sec < 0 && play) ? al * ep * ep : al) / 255.0));
+
+            if (fa > 4)
+                ui_thumb_frame_hl(&tile, fa);
+        }
         ui_tv_name(path, name, sizeof(name));
         if (aud || (R->sec < 0 && ui_tv_aud(item)))
             ui_tv_song(name);                   /* v66: only the title of the song (v71: also in a queue of songs only) */
@@ -10986,7 +11010,7 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
             rh.y = sfr[a].y + (int)((sfr[b].y - sfr[a].y) * f + 0.5);
             rh.w = sfr[a].w + (int)((sfr[b].w - sfr[a].w) * f + 0.5);
             rh.h = sfr[a].h + (int)((sfr[b].h - sfr[a].h) * f + 0.5);
-            ui_thumb_frame(&rh, (int)(255 * ui_sf_p * av_clipd(1.0 - 2.0 * bm, 0.0, 1.0)));
+            ui_thumb_frame_hl(&rh, (int)(255 * ui_sf_p * av_clipd(1.0 - 2.0 * bm, 0.0, 1.0)));
         }
     }
 }
@@ -12460,7 +12484,7 @@ static void video_display(VideoState *is)
     }
 
     if (ui_too_small() && (ui_menu_open || ui_prefs_open || ui_q_open || ui_info_open || ui_ctx_open || ui_tvc_open ||
-                           ui_vflow || ui_tv_audio)) {
+                           (ui_vflow && ui_flow_video(is)) || ui_tv_audio)) {      /* v72: a song's tiles are always on (the row draws them with ui_vflow set): putting them away here put the row back on the playing item in every picture */
         ui_menu_open = ui_prefs_open = ui_q_open = ui_info_open = ui_ctx_open = ui_tvc_open = 0;       /* v41 */
         ui_tv_audio = 0;
         ui_vflow_auto = 0;
