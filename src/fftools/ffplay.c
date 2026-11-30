@@ -3908,6 +3908,7 @@ enum { UI_IC_OPEN, UI_IC_FOLDER, UI_IC_FILE, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR
        UI_IC_GRID, UI_IC_LIST, UI_IC_SEARCH, UI_IC_ARR_L, UI_IC_ARR_R, UI_IC_ARR_U, UI_IC_EJECT,
        UI_IC_ARW_L, UI_IC_ARW_R, UI_IC_ARW_U, UI_IC_ARW_D, UI_IC_PLAY,
        UI_IC_TRI_R, UI_IC_TRI_D, UI_IC_VIDEO, UI_IC_MUSIC, UI_IC_USB, UI_IC_DISK, UI_IC_PLAYLIST, UI_IC_PLNEW,      /* v54 */
+       UI_IC_TSIZE,                             /* v76 */
        UI_IC_N };
 #define UI_IC_MAXS 80
 typedef struct { float a, b, c, d, e, f; int arc; } UiStroke;       /* a line (a,b to c,d) or an arc (centre a,b, radius c, angles e to f) */
@@ -4062,6 +4063,10 @@ static void ui_icon_build(int id)
         break;
     case UI_IC_CHEV_U:
         ic_arc(12, 16.5f, 7, 210, 330);
+        break;
+    case UI_IC_TSIZE:                           /* v76: the tile size: a small square beside a large one, on one bottom line */
+        ic_rrect(3, 14, 5.5f, 5.5f, 1.4f);
+        ic_rrect(11, 9, 10.5f, 10.5f, 2.2f);
         break;
     case UI_IC_GRID:                            /* v50: four soft squares */
         ic_rrect(4, 4, 6.5f, 6.5f, 1.8f);
@@ -4856,13 +4861,19 @@ static av_unused void ui_blur_strip(int x, int y, int w, int h)
 #define UI_LG_RINGS 7
 #define UI_LG_NP (4 * UI_LG_B)          /* points on each ring */
 
+/* v76: set only while the floating controls of the small tiles are drawn; at these values every other panel is as it was */
+static SDL_Texture *ui_lg_src = NULL;           /* the blurred picture to show through (NULL = the usual one) */
+static double ui_lg_lens = 0.0;                 /* how many pixels the rim bends the picture */
+static double ui_lg_fade = 1.0;                 /* the whole panel fades with this */
+static int ui_lg_rim = 0;                       /* 1 = a thin bright edge */
+
 static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, int shadow)
 {
     static const double depth[UI_LG_RINGS] = { -0.6, 0.2, 2.0, 5.0, 9.0, 15.0, 24.0 };    /* a sharp edge */
     static SDL_Vertex vt[UI_LG_RINGS * UI_LG_NP + 1], vh[UI_LG_RINGS * UI_LG_NP + 1];
     static SDL_Vertex vs[UI_LG_RINGS * UI_LG_NP + 1], vr[UI_LG_RINGS * UI_LG_NP + 1];
     static int idx[(UI_LG_RINGS - 1) * UI_LG_NP * 6 + UI_LG_NP * 3];
-    SDL_Texture *bt = ui_blur_tex[1];           /* a light blur: the glass stays sharp */
+    SDL_Texture *bt = ui_lg_src ? ui_lg_src : ui_blur_tex[1];   /* a light blur: the glass stays sharp */
     double lim = FFMIN(t->w, t->h) / 2.0 - 1.0, D;
     int k, j, c, i, ni = 0, nrim, nv = UI_LG_RINGS * UI_LG_NP;
 
@@ -4878,7 +4889,8 @@ static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, 
     D = FFMIN(24.0, lim);
     for (k = 0; k < UI_LG_RINGS; k++) {
         double d = depth[k] < 0 ? depth[k] : depth[k] * D / 24.0;
-        double s = 0.0;                                 /* no lens: the picture behind is not bent at the edge */
+        double q = 1.0 - av_clipd(d / D, 0.0, 1.0);
+        double s = ui_lg_lens * q * q;                  /* no lens (0) for the panels; v76: the floating controls bend the picture at the edge */
         double x0 = t->x + d, y0 = t->y + d, x1 = t->x + t->w - d, y1 = t->y + t->h - d;
         double rk = FFMAX(r - d, 0.5);
         double P[UI_LG_NP][4];                          /* x, y, and where it points out */
@@ -4961,12 +4973,24 @@ static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, 
         idx[ni++] = (UI_LG_RINGS - 1) * UI_LG_NP + (j + 1) % UI_LG_NP;
         idx[ni++] = nv;
     }
+    if (ui_lg_fade < 1.0)
+        for (j = 0; j <= nv; j++) {             /* v76 */
+            vt[j].color.a = (Uint8)(vt[j].color.a * ui_lg_fade);
+            vh[j].color.a = (Uint8)(vh[j].color.a * ui_lg_fade);
+        }
     SDL_SetTextureBlendMode(bt, SDL_BLENDMODE_BLEND);
     SDL_RenderGeometry(renderer, bt, vt, nv + 1, idx, ni);     /* the bent, blurred picture */
     SDL_SetTextureBlendMode(bt, SDL_BLENDMODE_NONE);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     SDL_RenderGeometry(renderer, NULL, vh, nv + 1, idx, ni);   /* the haze */
-    (void)nrim;                                 /* no highlight and no bright rim: plain glass */
+    if (ui_lg_rim) {                            /* v76: the floating controls: a soft light on the upper half and a thin bright edge */
+        for (j = 0; j <= nv; j++) {
+            vs[j].color.a = (Uint8)(vs[j].color.a * 0.35 * ui_lg_fade);
+            vr[j].color.a = (Uint8)(vr[j].color.a * 0.55 * ui_lg_fade);
+        }
+        SDL_RenderGeometry(renderer, NULL, vs, nv + 1, idx, ni);
+        SDL_RenderGeometry(renderer, NULL, vr, nv + 1, idx, nrim);
+    }                                           /* the panels have no highlight and no bright rim: plain glass */
 }
 
 /* Light liquid glass: menus, panels and cards (dark text on them) */
@@ -4996,6 +5020,85 @@ static void ui_glass_bar(const SDL_Rect *t)
 
     ui_ink_dark = 0;
     ui_liquid(t, 0, 8, 10, 14, 75 + cfg_tint, 0);
+    ui_ink_dark = ink;
+}
+
+/* ----- v76: floating glass -----
+   The glass of the menus shows the picture of the frame before, which would include the control itself. The floating controls of
+   the small tiles need what is behind them now: the top strip of the picture drawn so far (the video and the tiles) is shrunk to
+   1/2 and then 1/4 size, which blurs it a little. Returns NULL when the frame is not drawn into a texture. */
+static SDL_Texture *ui_ft_tex[2];
+static int ui_ft_w = 0, ui_ft_h = 0;
+
+static SDL_Texture *ui_float_blur(int strip)
+{
+    SDL_Texture *scene = SDL_GetRenderTarget(renderer);
+    SDL_BlendMode bm = SDL_BLENDMODE_NONE;
+    SDL_Rect from, to;
+    int i;
+
+    if (!scene || scene != ui_scene_tex || ui_gw < 8 || ui_gh < 8)
+        return NULL;
+    if (ui_ft_w != ui_gw || ui_ft_h != ui_gh || !ui_ft_tex[0] || !ui_ft_tex[1]) {
+        for (i = 0; i < 2; i++) {
+            if (ui_ft_tex[i])
+                SDL_DestroyTexture(ui_ft_tex[i]);
+            ui_ft_tex[i] = ui_make_target(ui_gw >> (i + 1), ui_gh >> (i + 1));
+        }
+        ui_ft_w = ui_gw;
+        ui_ft_h = ui_gh;
+        if (!ui_ft_tex[0] || !ui_ft_tex[1])
+            return NULL;
+    }
+    strip = FFMIN((strip + 7) & ~7, ui_gh & ~7);
+    SDL_GetTextureBlendMode(scene, &bm);
+    SDL_SetTextureBlendMode(scene, SDL_BLENDMODE_NONE);
+    from.x = from.y = to.x = to.y = 0;
+    from.w = ui_gw;
+    from.h = strip;
+    for (i = 0; i < 2; i++) {
+        to.w = ui_gw >> (i + 1);
+        to.h = strip >> (i + 1);
+        SDL_SetTextureBlendMode(ui_ft_tex[i], SDL_BLENDMODE_NONE);
+        SDL_SetRenderTarget(renderer, ui_ft_tex[i]);
+        SDL_RenderCopy(renderer, i ? ui_ft_tex[0] : scene, &from, &to);
+        from = to;
+    }
+    SDL_SetRenderTarget(renderer, scene);
+    SDL_SetTextureBlendMode(scene, bm);
+    return ui_ft_tex[1];
+}
+
+/* One floating control (a pill or a round button). blur: from ui_float_blur; al: 0..255; hot: the mouse is on it */
+static void ui_float_glass(const SDL_Rect *t, SDL_Texture *blur, int al, int hot)
+{
+    int ink = ui_ink_dark, i;
+
+    if (al <= 0)
+        return;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    if (ui_shadows_on)
+        for (i = 3; i >= 1; i--) {
+            SDL_Rect e = { t->x - i * 2, t->y - i * 2 + 4, t->w + i * 4, t->h + i * 4 };
+
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 12 * al / 255);
+            ui_pill(&e);
+        }
+    if (!blur) {                                /* no picture to blur: a see-through pill */
+        SDL_SetRenderDrawColor(renderer, hot ? 70 : 16, hot ? 74 : 18, hot ? 84 : 24, al * 165 / 255);
+        ui_pill(t);
+        return;
+    }
+    ui_ink_dark = 0;
+    ui_lg_src = blur;
+    ui_lg_lens = 14.0;
+    ui_lg_fade = al / 255.0;
+    ui_lg_rim = 1;
+    ui_liquid(t, t->h / 2, hot ? 78 : 14, hot ? 82 : 16, hot ? 94 : 22, 112, 0);     /* a smoked veil: white text stays readable over a bright tile */
+    ui_lg_src = NULL;
+    ui_lg_lens = 0.0;
+    ui_lg_fade = 1.0;
+    ui_lg_rim = 0;
     ui_ink_dark = ink;
 }
 
@@ -10822,6 +10925,14 @@ static int ui_tv_hit_at(int x, int y, int *sec, int *item)
 {
     int i;
 
+    {                                           /* v76: the floating controls are over the tiles: nothing is hit through them */
+        const SDL_Rect *fr[3] = { &ui_tv_sbox, &ui_tv_pbtn, &ui_tv_zbtn };
+        const int on[3] = { ui_tv_sbox_ok, ui_tv_pbtn_ok, ui_tv_zbtn_ok };
+
+        for (i = 0; i < 3; i++)
+            if (on[i] && x >= fr[i]->x && x < fr[i]->x + fr[i]->w && y >= fr[i]->y && y < fr[i]->y + fr[i]->h)
+                return 0;
+    }
     for (i = ui_tvh_n - 1; i >= 0; i--) {       /* the last one drawn is the nearest */
         const SDL_Rect *r = &ui_tvh[i].r;
 
@@ -11567,13 +11678,13 @@ static void ui_tv_list_browse(VideoState *is, double dt, int64_t now, double ep,
         ui_tv_moving = 1;
     ui_tv_lbs = av_clipd(ui_tv_lbs, 0.0, maxs);
     pclip.x = 0;
-    pclip.y = ctop;
+    pclip.y = 0;                                /* v76: up behind the floating controls */
     pclip.w = W;
-    pclip.h = (int)avail;
+    pclip.h = cbot;
     SDL_RenderSetClipRect(renderer, &pclip);
-    ui_tv_list_items(is, -1, q_count, ctop + 6 - (int)ui_tv_lbs, &L, ui_tv_focus, ui_tv_born, hs, hi, dt, now, ep, ctop, cbot, sm);
+    ui_tv_list_items(is, -1, q_count, ctop + 6 - (int)ui_tv_lbs, &L, ui_tv_focus, ui_tv_born, hs, hi, dt, now, ep, 0, cbot, sm);
     SDL_RenderSetClipRect(renderer, NULL);
-    ui_tv_list_cull(h0, ctop, cbot);
+    ui_tv_list_cull(h0, 0, cbot);
     ui_tv_list_bar(W, ctop, avail, total, ui_tv_lbs, maxs);
     if (!sm && ep > 0.9 && W > 480)             /* a quiet hint under the page */
         ui_label_c(W / 2, is->height - 46, "Type to search     Enter plays     Esc closes", 13, 255, 255, 255,
@@ -11625,9 +11736,9 @@ static void ui_tv_list_search(VideoState *is, double dt, int64_t now, double ep,
         ui_tv_moving = 1;
     ui_tv_vs = av_clipd(ui_tv_vs, 0.0, maxs);
     pclip.x = 0;
-    pclip.y = ctop;
+    pclip.y = 0;                                /* v76 */
     pclip.w = W;
-    pclip.h = (int)avail;
+    pclip.h = cbot;
     SDL_RenderSetClipRect(renderer, &pclip);
     for (s = 0; s < 4; s++) {
         UiTvSec *sec = &ui_tv_sec[s];
@@ -11656,10 +11767,10 @@ static void ui_tv_list_search(VideoState *is, double dt, int64_t now, double ep,
             ui_label(34, top + 12 + 28, msg, 14, 255, 255, 255, 95);
             continue;
         }
-        ui_tv_list_items(is, s, sec->n, top + 36, &L[s], s == ui_tv_act ? sec->target : -1, sec->born, hs, hi, dt, now, ep, ctop, cbot, sm);
+        ui_tv_list_items(is, s, sec->n, top + 36, &L[s], s == ui_tv_act ? sec->target : -1, sec->born, hs, hi, dt, now, ep, 0, cbot, sm);
     }
     SDL_RenderSetClipRect(renderer, NULL);
-    ui_tv_list_cull(h0, ctop, cbot);            /* a tile that is scrolled out of sight cannot be hit */
+    ui_tv_list_cull(h0, 0, cbot);               /* a tile that is scrolled out of sight cannot be hit */
     ui_tv_list_bar(W, ctop, avail, total, ui_tv_vs, maxs);
     if (ui_tv_scan_state == 1)
         ui_tv_moving = 1;                       /* the folders are still being read: the lists grow */
@@ -11773,8 +11884,8 @@ static void ui_tv_draw(VideoState *is)
 
     box.w = av_clip((int)(W * 0.6), 180, 560);          /* the search box */
     box.h = sm ? 30 : 38;
-    box.w = FFMIN(box.w, W - 16 - (cfg_tv_list ? 2 : 1) * (box.h + 10));     /* v75: room for the buttons (the size button is only in the List view) */
-    box.x = (W - box.w - (cfg_tv_list ? 2 : 1) * (box.h + 10)) / 2;         /* the box and its buttons are centred together */
+    box.w = FFMIN(box.w, W - 16 - 2 * (box.h + 10));            /* v76: room for both buttons in both views, so nothing moves on a click */
+    box.x = (W - box.w - 2 * (box.h + 10)) / 2;
     box.y = sm ? 34 : 44;
     ui_tv_sbox = box;                           /* v65 */
     ui_tv_sbox_ok = !vm || ui_sf_p < 0.5;
@@ -11786,77 +11897,6 @@ static void ui_tv_draw(VideoState *is)
     ui_tv_zbtn = ui_tv_pbtn;                    /* v75: the size button: right of it, in the List view only */
     ui_tv_zbtn.x = ui_tv_pbtn.x + box.h + 10;
     ui_tv_zbtn_ok = ui_tv_sbox_ok && cfg_tv_list;
-    {
-        int r, g, b, ipx = sm ? 16 : 18, tpx = sm ? 15 : 18, ix = box.x + (sm ? 12 : 16), tx = ix + ipx + 10, cy = box.y + box.h / 2;
-        int al = (int)(255 * ep * (vm ? 1.0 - ui_sf_p : 1.0)), fw = box.x + box.w - 18 - tx;      /* fw: the room the text has */
-        char vis[128];
-        SDL_Rect caret;
-
-        if (!vm || ui_sf_p < 0.5) {             /* v57: no search box in the Stripfilm layout */
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(renderer, 16, 18, 24, al * 215 / 255);       /* v63: its own dark background: the picture behind never shows through */
-            ui_pill(&box);
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, al * 24 / 255);     /* and a light veil on it, so the box stays defined */
-            ui_pill(&box);
-        }
-        ui_tv_theme(&r, &g, &b);
-        if (ui_tv_pbtn_ok) {                    /* v75: the view button and the size button: each its own dark round background, like the search box */
-            int bk, gs = sm ? 16 : 18;
-
-            for (bk = 0; bk < (ui_tv_zbtn_ok ? 2 : 1); bk++) {
-                const SDL_Rect *bt = bk ? &ui_tv_zbtn : &ui_tv_pbtn;
-                int hot = ui_hov_x >= bt->x && ui_hov_x < bt->x + bt->w && ui_hov_y >= bt->y && ui_hov_y < bt->y + bt->h;
-
-                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-                SDL_SetRenderDrawColor(renderer, 16, 18, 24, al * 215 / 255);
-                ui_pill(bt);
-                SDL_SetRenderDrawColor(renderer, 255, 255, 255, al * (hot ? 40 : 24) / 255);
-                ui_pill(bt);
-                if (!bk) {                      /* the icon shows the view a click goes to (as in the file picker) */
-                    ui_icon(cfg_tv_list ? UI_IC_GRID : UI_IC_LIST, bt->x + (bt->w - gs) / 2, bt->y + bt->h / 2, gs, 210, 210, 210,
-                            al * (hot ? 255 : 200) / 255);
-                } else {                        /* the size: four little dots that grow with the tiles */
-                    int sd = (sm ? 3 : 4) + cfg_tv_size * (sm ? 1 : 2), gp = 3, tot = 2 * sd + gp, ox = bt->x + (bt->w - tot) / 2,
-                        oy = bt->y + (bt->h - tot) / 2, dk;
-
-                    SDL_SetRenderDrawColor(renderer, 210, 210, 210, al * (hot ? 255 : 200) / 255);
-                    for (dk = 0; dk < 4; dk++) {
-                        SDL_Rect dot = { ox + (dk & 1) * (sd + gp), oy + (dk >> 1) * (sd + gp), sd, sd };
-
-                        ui_pill(&dot);
-                    }
-                }
-            }
-        }
-        ui_icon(UI_IC_SEARCH, ix, cy, ipx, 210, 210, 210, al);
-        if (ui_tv_q[0]) {
-            snprintf(vis, sizeof(vis), "%s", ui_tv_q);
-            while (vis[0] && ui_text_width(vis, tpx) > fw) {    /* too long for the box: the end of it stays in sight, with the caret */
-                int n = 1;
-
-                while ((vis[n] & 0xC0) == 0x80)
-                    n++;                        /* a whole character at a time */
-                memmove(vis, vis + n, strlen(vis + n) + 1);
-            }
-            ui_label(tx, cy, vis, tpx, 255, 255, 255, al);
-            caret.x = tx + ui_text_width(vis, tpx) + 2;
-        } else {
-            snprintf(vis, sizeof(vis), "%s", "Search the queue, your videos and your music");
-            ui_fit_text(vis, tpx, fw);          /* cut with ... when the box is narrow */
-            ui_label(tx, cy, vis, tpx, 255, 255, 255, al * 68 / 100);
-            caret.x = tx - 2;
-        }
-        if (ui_tv_searching || ui_tv_q[0]) {    /* a caret in the bar color that blinks */
-            if (fmod(t, 1.0) < 0.6) {
-                caret.y = cy - (sm ? 9 : 11);
-                caret.w = 2;
-                caret.h = sm ? 18 : 22;
-                SDL_SetRenderDrawColor(renderer, r, g, b, al);
-                SDL_RenderFillRect(renderer, &caret);
-            }
-            ui_tv_moving = 1;
-        }
-    }
     ctop = box.y + box.h + (sm ? 10 : 18);
     cbot = H - (sm ? 40 : 58);
 
@@ -11931,10 +11971,10 @@ static void ui_tv_draw(VideoState *is)
         else
             ui_tv_moving = 1;
         ui_tv_vs = av_clipd(ui_tv_vs, 0.0, maxs);
-        pclip.x = 0;                            /* nothing of the page is drawn over the search box */
-        pclip.y = ctop;
+        pclip.x = 0;                            /* v76: the page goes up behind the floating controls */
+        pclip.y = 0;
         pclip.w = W;
-        pclip.h = (int)avail;
+        pclip.h = cbot;
         SDL_RenderSetClipRect(renderer, &pclip);
         for (s = 0; s < 4; s++) {
             UiTvSec *sec = &ui_tv_sec[s];
@@ -11998,11 +12038,70 @@ static void ui_tv_draw(VideoState *is)
         }
         SDL_RenderSetClipRect(renderer, NULL);
         for (hk = 0; hk < ui_tvh_n; hk++)       /* a tile that is scrolled out of sight cannot be hit */
-            if (ui_tvh[hk].r.y + ui_tvh[hk].r.h / 2 >= ctop && ui_tvh[hk].r.y + ui_tvh[hk].r.h / 2 < cbot)
+            if (ui_tvh[hk].r.y + ui_tvh[hk].r.h / 2 >= 0 && ui_tvh[hk].r.y + ui_tvh[hk].r.h / 2 < cbot)
                 ui_tvh[hn++] = ui_tvh[hk];
         ui_tvh_n = hn;
         if (ui_tv_scan_state == 1)
             ui_tv_moving = 1;                   /* the folders are still being read: the lists grow */
+    }
+    SDL_RenderSetClipRect(renderer, NULL);
+    /* v76: floating glass: the search box and its buttons are drawn after the tiles, which scroll behind them */
+    {
+        int r, g, b, ipx = sm ? 16 : 18, tpx = sm ? 15 : 18, ix = box.x + (sm ? 12 : 16), tx = ix + ipx + 10, cy = box.y + box.h / 2;
+        int al = (int)(255 * ep * (vm ? 1.0 - ui_sf_p : 1.0)), fw = box.x + box.w - 18 - tx;      /* fw: the room the text has */
+        char vis[128];
+        SDL_Rect caret;
+
+        SDL_Texture *fb = ui_tv_sbox_ok ? ui_float_blur(box.y + box.h + 24) : NULL;     /* v76: floating glass: what is behind the controls now */
+
+        if (!vm || ui_sf_p < 0.5)               /* v57: no search box in the Stripfilm layout */
+            ui_float_glass(&box, fb, al, 0);
+        ui_tv_theme(&r, &g, &b);
+        if (ui_tv_pbtn_ok) {                    /* v75: the view button and the size button: each its own dark round background, like the search box */
+            int bk, gs = sm ? 16 : 18;
+
+            for (bk = 0; bk < (ui_tv_zbtn_ok ? 2 : 1); bk++) {
+                const SDL_Rect *bt = bk ? &ui_tv_zbtn : &ui_tv_pbtn;
+                int hot = ui_hov_x >= bt->x && ui_hov_x < bt->x + bt->w && ui_hov_y >= bt->y && ui_hov_y < bt->y + bt->h;
+
+                ui_float_glass(bt, fb, al, hot);        /* v76 */
+                if (!bk) {                      /* the icon shows the view a click goes to (as in the file picker) */
+                    ui_icon(cfg_tv_list ? UI_IC_GRID : UI_IC_LIST, bt->x + (bt->w - gs) / 2, bt->y + bt->h / 2, gs, 210, 210, 210,
+                            al * (hot ? 255 : 200) / 255);
+                } else {                        /* v76: the size: its own icon */
+                    ui_icon(UI_IC_TSIZE, bt->x + (bt->w - gs) / 2, bt->y + bt->h / 2, gs, 210, 210, 210,
+                            al * (hot ? 255 : 200) / 255);
+                }
+            }
+        }
+        ui_icon(UI_IC_SEARCH, ix, cy, ipx, 210, 210, 210, al);
+        if (ui_tv_q[0]) {
+            snprintf(vis, sizeof(vis), "%s", ui_tv_q);
+            while (vis[0] && ui_text_width(vis, tpx) > fw) {    /* too long for the box: the end of it stays in sight, with the caret */
+                int n = 1;
+
+                while ((vis[n] & 0xC0) == 0x80)
+                    n++;                        /* a whole character at a time */
+                memmove(vis, vis + n, strlen(vis + n) + 1);
+            }
+            ui_label(tx, cy, vis, tpx, 255, 255, 255, al);
+            caret.x = tx + ui_text_width(vis, tpx) + 2;
+        } else {
+            snprintf(vis, sizeof(vis), "%s", "Search the queue, your videos and your music");
+            ui_fit_text(vis, tpx, fw);          /* cut with ... when the box is narrow */
+            ui_label(tx, cy, vis, tpx, 255, 255, 255, al * 82 / 100);
+            caret.x = tx - 2;
+        }
+        if (ui_tv_searching || ui_tv_q[0]) {    /* a caret in the bar color that blinks */
+            if (fmod(t, 1.0) < 0.6) {
+                caret.y = cy - (sm ? 9 : 11);
+                caret.w = 2;
+                caret.h = sm ? 18 : 22;
+                SDL_SetRenderDrawColor(renderer, r, g, b, al);
+                SDL_RenderFillRect(renderer, &caret);
+            }
+            ui_tv_moving = 1;
+        }
     }
     if (ui_tv_drag && ui_tv_press >= 0 && ui_tv_pressec == -1 && ui_tv_press < q_count) {       /* the tile that is being dragged, under the mouse */
         SDL_Rect g;
@@ -13187,7 +13286,7 @@ static void video_display(VideoState *is)
     }
 
     {                                           /* the glass of the bars and the soft blur need the picture as a texture */
-        int ww, wh, scene = (UI_ON(is) && is->ic && !cursor_hidden) || ui_wblur > 0.01;
+        int ww, wh, scene = (UI_ON(is) && is->ic && !cursor_hidden) || ui_wblur > 0.01 || ui_tv_on(is);      /* v76: the floating glass needs the picture as a texture */
 
         SDL_GetWindowSize(window, &ww, &wh);
         if (scene) {

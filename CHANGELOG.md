@@ -6,6 +6,13 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - `assets/logo.png`: the ffplay-custom logo, so a fresh setup does not end up with the plain badge.
 - `scripts/install.sh` installs the player, the media-controls helper, the app-menu launcher and the logo.
 
+## v76
+
+- Small tiles: the search box and its buttons float as liquid glass. The tiles scroll up behind them and show through, blurred a little and bent at the rim, with a thin bright edge.
+- A tile behind the box or a button can't be hovered, tapped or right-clicked through it.
+- The view button no longer moves when you switch between Grid and List view.
+- The tile size button has a new icon (a small square beside a large one), so it no longer looks like the view button.
+
 ## v75
 
 - Small tiles: the gear and its menu are gone. A round view button next to the search box switches between Grid view and List view; its icon shows the view a click goes to.
