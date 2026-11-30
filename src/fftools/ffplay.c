@@ -10126,6 +10126,59 @@ static void ui_tv_label(const char *name, const unsigned char *hl, int px, int c
     }
 }
 
+/* v73: a rounded ring that fills the edge of t (rr = the radius of its outer corner, th = its width) */
+static void ui_tile_ring(const SDL_Rect *t, int rr, int th)
+{
+    int row;
+
+    rr = av_clip(rr, 0, FFMIN(t->w, t->h) / 2);
+    for (row = 0; row < t->h; row++) {
+        double e = FFMIN(row + 0.5, t->h - row - 0.5);
+        int io = e < rr ? (int)(rr - sqrt((double)rr * rr - (rr - e) * (rr - e)) + 0.5) : 0, ii = th;
+        SDL_Rect a;
+
+        a.y = t->y + row;
+        a.h = 1;
+        if (row < th || row >= t->h - th) {
+            a.x = t->x + io;
+            a.w = t->w - 2 * io;
+            if (a.w > 0)
+                SDL_RenderFillRect(renderer, &a);
+            continue;
+        }
+        if (rr - th > 0 && e - th < rr - th)
+            ii = th + (int)((rr - th) - sqrt((double)(rr - th) * (rr - th) - ((rr - th) - (e - th)) * ((rr - th) - (e - th))) + 0.5);
+        if (ii <= io)
+            ii = io + 1;
+        a.x = t->x + io;
+        a.w = ii - io;
+        if (a.w > 0)
+            SDL_RenderFillRect(renderer, &a);
+        a.x = t->x + t->w - ii;
+        SDL_RenderFillRect(renderer, &a);
+    }
+}
+
+/* v73: the highlight of a small tile: a thick light frame with a dark halo, just outside the tile, with the tile's own corners
+   (the radius is the one ui_tv_tile gives the picture, so it follows the roundness setting) */
+static void ui_tile_frame(const SDL_Rect *tile, int a)
+{
+    int rr = (int)(av_clip(FFMIN(tile->w, tile->h) / 11, 0, FFMIN(tile->w, tile->h) / 2) * ui_round_k() + 0.5);
+    int th = av_clip(FFMIN(tile->w, tile->h) / 80, 3, 5), g = 2, hl = 3;
+    SDL_Rect o = { tile->x - g - th, tile->y - g - th, tile->w + 2 * (g + th), tile->h + 2 * (g + th) };
+    SDL_Rect h = { o.x - hl, o.y - hl, o.w + 2 * hl, o.h + 2 * hl };
+    SDL_BlendMode bm = SDL_BLENDMODE_BLEND;
+
+    a = av_clip(a, 0, 255);
+    SDL_GetRenderDrawBlendMode(renderer, &bm);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 90 * a / 255);
+    ui_tile_ring(&h, rr + g + th + hl, hl);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 150 * a / 255);
+    ui_tile_ring(&o, rr + g + th, th);
+    SDL_SetRenderDrawBlendMode(renderer, bm);
+}
+
 /* The tile of a file (a picture of its own shape, or the file icon), flat with rounded corners and a soft shadow */
 static void ui_tv_tile(const char *path, const SDL_Rect *t, int al, int md)
 {
@@ -10609,12 +10662,12 @@ static void ui_tv_row_draw(VideoState *is, const UiTvRow *R, int hov_sec, int ho
         } else {
             ui_tv_tile(path, &tile, al, md);
         }
-        {                                       /* v72: the frame of the Stripfilm highlight on the tile in focus and on the one under the mouse */
-            double fw = FFMAX((R->sec < 0 || R->sec == ui_tv_act) && d < 0.6 ? 1.0 - d / 0.6 : 0.0, lf);
+        {                                       /* v73: the frame on the tile in focus only (not on the one under the mouse), thick, with the tile's own corners */
+            double fw = (R->sec < 0 || R->sec == ui_tv_act) && d < 0.6 ? 1.0 - d / 0.6 : 0.0;
             int fa = (int)(255 * fw * (((vm && R->sec < 0 && play) ? al * ep * ep : al) / 255.0));
 
             if (fa > 4)
-                ui_thumb_frame_hl(&tile, fa);
+                ui_tile_frame(&tile, fa);
         }
         ui_tv_name(path, name, sizeof(name));
         if (aud || (R->sec < 0 && ui_tv_aud(item)))
