@@ -6,6 +6,13 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - `assets/logo.png`: the ffplay-custom logo, so a fresh setup does not end up with the plain badge.
 - `scripts/install.sh` installs the player, the media-controls helper, the app-menu launcher and the logo.
 
+## v78
+
+- List view: Ctrl + and Ctrl - change the tile size; the two smallest sizes have no title under a tile, and the two largest show each video's length on the tile.
+- Stripfilm: Up and Down step along the strip instead of opening all the tiles; the wheel still seeks or changes volume over the seek and volume bars.
+- The tile being dragged no longer fades out in its place.
+- Build workflow: patch_queue_v78.py also keeps ~/Documents/ffplay-current.c up to date.
+
 ## v77
 
 - List view small tiles: only the title under a tile (videos too); five tile sizes (two larger ones); the tile being dragged follows the size setting (8% larger than the tiles, not a fixed large size).

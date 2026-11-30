@@ -10005,9 +10005,9 @@ static void ui_tv_list_step(int dcol, int drow)
 static void ui_tv_step(VideoState *is, int dcol, int drow)
 {
     ui_tv_moving = 1;
-    if (ui_sf_active(is)) {                     /* v57: in the Stripfilm view the arrow keys move the strip */
-        if (dcol)
-            ui_sf_scroll(is, dcol);
+    if (ui_sf_active(is)) {                     /* v57: in the Stripfilm view the arrow keys move the strip (v78: Up and Down too) */
+        if (dcol || drow)
+            ui_sf_scroll(is, dcol ? dcol : drow);
         return;
     }
     if (cfg_tv_list) {                          /* v74: the List view has its own steps */
@@ -10041,6 +10041,8 @@ static void ui_tv_step(VideoState *is, int dcol, int drow)
     is->force_refresh = 1;
 }
 
+static void ui_tv_size_step(VideoState *is, int d);   /* v78: Ctrl + / Ctrl - in the List view */
+
 static int ui_tv_key(VideoState *is, SDL_Event *ev)
 {
     SDL_Keycode k = ev->key.keysym.sym;
@@ -10048,6 +10050,17 @@ static int ui_tv_key(VideoState *is, SDL_Event *ev)
 
     if (!ui_tv_cap(is) || ui_menu_open || ui_prefs_open || ui_q_open || ui_info_open || ui_ctx_open)
         return 0;
+    if (cfg_tv_list && !ui_sf_active(is) && (ev->key.keysym.mod & KMOD_CTRL) &&
+        !(ev->key.keysym.mod & (KMOD_ALT | KMOD_GUI))) {       /* v78: Ctrl + / Ctrl - set the size of the List view tiles */
+        int d = (k == SDLK_PLUS || k == SDLK_KP_PLUS || k == SDLK_EQUALS) ? 1 :
+                (k == SDLK_MINUS || k == SDLK_KP_MINUS || k == SDLK_UNDERSCORE) ? -1 : 0;
+
+        if (d) {
+            ui_wake();
+            ui_tv_size_step(is, d);
+            return 1;
+        }
+    }
     if ((ev->key.keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)) || (k >= SDLK_F1 && k <= SDLK_F12))
         return 0;
     ui_wake();
@@ -10101,16 +10114,10 @@ static int ui_tv_key(VideoState *is, SDL_Event *ev)
         ui_tv_step(is, 1, 0);
         return 1;
     case SDLK_UP:
-        if (ui_sf_active(is)) {                 /* v57: up from the strip opens the tiles of all */
-            ui_sf_level(is, 2);
-            return 1;
-        }
-        ui_tv_step(is, 0, -1);
+        ui_tv_step(is, 0, -1);                 /* v78: in the strip Up steps to the previous tile; it no longer opens the tiles of all */
         return 1;
     case SDLK_DOWN:
-        if (ui_sf_active(is))                   /* v68: down moves nothing in the strip: it is the player's key */
-            return 0;
-        ui_tv_step(is, 0, 1);
+        ui_tv_step(is, 0, 1);                   /* v78: in the strip Down steps to the next tile */
         return 1;
     case SDLK_HOME:
         ui_tv_step(is, -100000, 0);
@@ -10855,8 +10862,6 @@ static void ui_tv_row_draw(VideoState *is, const UiTvRow *R, int hov_sec, int ho
             ui_tv_slot_r[ui_tv_slot_n] = tile;
             ui_tv_slot_n++;
         }
-        if (ui_tv_drag && ui_tv_press == item && ui_tv_pressec == R->sec)
-            al = al / 3;                        /* the one that is being dragged leaves a faint place behind */
         if (d < 0.6)                            /* a soft glow in the bar color behind the tile in focus, like the reference */
             ui_tv_glow(tile.x + tile.w / 2.0, tile.y + tile.h / 2.0, tile.w * 0.95, tile.h * 0.95,
                        (int)(120 * (1.0 - d / 0.6) * (((vm && R->sec < 0 && play) ? al * ep * ep : al) / 255.0)));
@@ -11223,8 +11228,6 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
             al = (int)((205 + 50 * selw) * ui_sf_p);
             al += (int)((255 * ui_sf_p - al) * lf);
             md = 175 + (int)(80 * FFMAX(selw, lf));
-            if (ui_tv_drag && ui_tv_press == i && ui_tv_pressec == -1)
-                al = al / 3;                            /* the one that is being dragged leaves a faint place behind */
             tcx = x;
             tcy = sy;
             tbw = tw;
@@ -11423,13 +11426,13 @@ static void ui_tvp_pick(VideoState *is, int idx)
     is->force_refresh = 1;
 }
 
-/* v75: the size button: the next size (smaller > small > large > smaller). The page keeps the tile in focus in sight. */
-static void ui_tv_size_next(VideoState *is)
+/* v75 (v78: also Ctrl + and Ctrl -): one step through the five sizes. The page keeps the tile in focus in sight. */
+static void ui_tv_size_step(VideoState *is, int d)
 {
     int s;
     int64_t now = av_gettime_relative();
 
-    cfg_tv_size = (cfg_tv_size + 1) % 5;        /* v77: five sizes */
+    cfg_tv_size = (cfg_tv_size + d + 5) % 5;    /* v77: five sizes; v78: one step either way */
     settings_save();
     ui_tv_lb_init = 1;
     ui_tv_lkey = -1;
@@ -11438,6 +11441,11 @@ static void ui_tv_size_next(VideoState *is)
         ui_tv_sec[s].born = now;
     ui_tv_moving = 1;
     is->force_refresh = 1;
+}
+
+static void ui_tv_size_next(VideoState *is)
+{
+    ui_tv_size_step(is, 1);
 }
 
 typedef struct {
@@ -11467,7 +11475,7 @@ static void ui_tv_ll(int W, int sm, int narrow, int center, UiTvLL *L)
     L->gx = sm ? 8 : 12;
     L->gy = sm ? 6 : 8;
     {                                           /* v77: the room for the title grows with the tiles */
-        static const int labs[2][5] = { { 22, 22, 25, 28, 31 }, { 18, 18, 18, 20, 22 } };
+        static const int labs[2][5] = { { 0, 0, 25, 28, 31 }, { 0, 0, 18, 20, 22 } };   /* v78: no title under the two smallest sizes */
 
         L->lab = labs[sm ? 1 : 0][av_clip(cfg_tv_size, 0, 4)];
     }
@@ -11475,6 +11483,59 @@ static void ui_tv_ll(int W, int sm, int narrow, int center, UiTvLL *L)
     used = L->cols * L->tw + (L->cols - 1) * L->gx;
     L->x0 = center ? FFMAX((W - used) / 2, 4) : margin;
     L->cell = L->th + L->lab + L->gy;
+}
+
+/* v78: the length of a video, for the badge on a tile of one of the two largest sizes. A few files are opened at a time,
+   so a folder full of results does not stall the window; the answers are kept for the rest of the session. */
+#define UI_TV_DUR_MAX 256
+static struct { char path[256]; int64_t us; } ui_tv_dur[UI_TV_DUR_MAX];
+static int ui_tv_dur_n = 0, ui_tv_dur_next = 0, ui_tv_dur_this_round = 0;
+static int64_t ui_tv_dur_round = 0;
+
+static int64_t ui_tv_dur_us(VideoState *is, const char *path, int play)
+{
+    int64_t now = av_gettime_relative(), us = 0;
+    AVFormatContext *ic = NULL;
+    size_t i;
+
+    if (!path || !path[0] || strstr(path, "://"))
+        return 0;
+    if (play && is && is->ic && is->ic->duration > 0)
+        return is->ic->duration;
+    for (i = 0; i < (size_t)ui_tv_dur_n; i++)
+        if (!strncmp(ui_tv_dur[i].path, path, sizeof(ui_tv_dur[i].path) - 1))
+            return ui_tv_dur[i].us > 0 ? ui_tv_dur[i].us : 0;
+    if (now - ui_tv_dur_round > 200000) {
+        ui_tv_dur_round = now;
+        ui_tv_dur_this_round = 0;
+    }
+    if (ui_tv_dur_this_round >= 2)
+        return 0;                               /* the badge appears on the next frames */
+    ui_tv_dur_this_round++;
+    if (avformat_open_input(&ic, path, NULL, NULL) < 0)
+        us = -1;                                /* a file that could not be read is not tried again every frame */
+    else {
+        us = ic->duration > 0 ? ic->duration : -1;
+        avformat_close_input(&ic);
+    }
+    i = (size_t)ui_tv_dur_next;
+    av_strlcpy(ui_tv_dur[i].path, path, sizeof(ui_tv_dur[i].path));
+    ui_tv_dur[i].us = us;
+    ui_tv_dur_next = (ui_tv_dur_next + 1) % UI_TV_DUR_MAX;
+    if (ui_tv_dur_n < UI_TV_DUR_MAX)
+        ui_tv_dur_n++;
+    return us > 0 ? us : 0;
+}
+
+static void ui_tv_dur_text(char *out, size_t size, int64_t us)
+{
+    int s = (int)((us + AV_TIME_BASE / 2) / AV_TIME_BASE), h = s / 3600, m = (s % 3600) / 60;
+
+    s %= 60;
+    if (h > 0)
+        snprintf(out, size, "%d:%02d:%02d", h, m, s);
+    else
+        snprintf(out, size, "%d:%02d", m, s);
 }
 
 /* The tiles of one set (the queue, or the matches of a section) from the top y of the set. sel: the tile with the frame (or -1). */
@@ -11541,8 +11602,6 @@ static void ui_tv_list_items(VideoState *is, int sec, int count, int ytop, const
         tile.h = nh;
         tile.x = cx0 + L->tw / 2 - nw / 2;
         tile.y = cy0 + L->th - nh + (int)((1.0 - ease) * 24.0) + (vm ? (int)((1.0 - ui_tile_p) * 24.0) : 0) - (int)(3 * lf);   /* on one bottom line: the titles line up */
-        if (ui_tv_drag && ui_tv_press == c && ui_tv_pressec == sec)
-            al = al / 3;                                        /* the one that is dragged leaves a faint place behind */
         if (sec < 0 && ui_tv_slot_n < 96) {                     /* where this tile is: the tiles of the strip glide into these places */
             ui_tv_slot_i[ui_tv_slot_n] = c;
             ui_tv_slot_r[ui_tv_slot_n] = tile;
@@ -11582,35 +11641,56 @@ static void ui_tv_list_items(VideoState *is, int sec, int count, int ytop, const
                 ui_tile_ring(&o, rr + 3, 2);
             }
         }
-        ui_tv_name(path, name, sizeof(name));
-        (void)aud;
-        {                                                       /* v77: only the title, of a video too; the matched letters move with it */
-            int ol = (int)strlen(name), sft, k, nl;
+        if (!aud && cfg_tv_size >= 3) {                 /* v78: the length inside the tile, in the two largest List view sizes */
+            int64_t dus = ui_tv_dur_us(is, path, play);
 
-            ui_tv_song(name);
-            nl = (int)strlen(name);
-            sft = ol - nl;
-            if (hl && sft > 0) {
-                memset(hb, 0, sizeof(hb));
-                for (k = 0; k < nl && k + sft < UI_TV_HL; k++)
-                    hb[k] = hl[k + sft];
-                hl = hb;
+            if (dus > 0) {
+                char durb[16];
+                SDL_Rect db;
+                int dpx = sm ? 10 : 11;
+
+                ui_tv_dur_text(durb, sizeof(durb), dus);
+                db.w = ui_text_width(durb, dpx) + 10;
+                db.h = dpx + 8;
+                db.x = tile.x + tile.w - db.w - 5;
+                db.y = tile.y + tile.h - db.h - 5;
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(150 * la / 255.0));
+                ui_pill(&db);
+                ui_label(db.x + db.w / 2, db.y + db.h / 2, durb, dpx, 255, 255, 255, (int)(235 * la / 255.0));
             }
         }
-        tx = cx0 + L->tw / 2;
-        ty = cy0 + L->th + L->lab / 2 + 2;
-        mw = L->tw + L->gx - 6;
-        if (play) {                                             /* the dot of the item that plays, before its title */
-            SDL_Rect pdot = { 0, ty - 2, 5, 5 };
-            int tw = FFMIN(ui_text_width(name, px), mw);
+        if (L->lab > 0) {                                       /* v78: the two smallest sizes have no title (and no dot) under a tile */
+            ui_tv_name(path, name, sizeof(name));
+            (void)aud;
+            {                                                   /* v77: only the title, of a video too; the matched letters move with it */
+                int ol = (int)strlen(name), sft, k, nl;
 
-            pdot.x = FFMAX(tx - tw / 2 - 9, cx0 - 4);
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255),
-                                   av_clip(cfg_bar_b + 40, 0, 255), (int)(235 * la / 255.0));
-            ui_pill(&pdot);
+                ui_tv_song(name);
+                nl = (int)strlen(name);
+                sft = ol - nl;
+                if (hl && sft > 0) {
+                    memset(hb, 0, sizeof(hb));
+                    for (k = 0; k < nl && k + sft < UI_TV_HL; k++)
+                        hb[k] = hl[k + sft];
+                    hl = hb;
+                }
+            }
+            tx = cx0 + L->tw / 2;
+            ty = cy0 + L->th + L->lab / 2 + 2;
+            mw = L->tw + L->gx - 6;
+            if (play) {                                         /* the dot of the item that plays, before its title */
+                SDL_Rect pdot = { 0, ty - 2, 5, 5 };
+                int tw = FFMIN(ui_text_width(name, px), mw);
+
+                pdot.x = FFMAX(tx - tw / 2 - 9, cx0 - 4);
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255),
+                                       av_clip(cfg_bar_b + 40, 0, 255), (int)(235 * la / 255.0));
+                ui_pill(&pdot);
+            }
+            ui_tv_label(name, hl, px, tx, ty, mw, (int)(la * (sel_c ? 1.0 : 0.78 + 0.22 * lf)));
         }
-        ui_tv_label(name, hl, px, tx, ty, mw, (int)(la * (sel_c ? 1.0 : 0.78 + 0.22 * lf)));
         if (ui_tvh_n < UI_TVH_MAX) {
             ui_tvh[ui_tvh_n].r.x = cx0;
             ui_tvh[ui_tvh_n].r.y = cy0;
@@ -21414,7 +21494,7 @@ static void ui_wheel_action(VideoState *is, SDL_Event *ev)
         return;
     }
     act = zone == 1 ? 0 : zone == 2 ? 1 : cfg_wheel;            /* 0 = seek, 1 = volume, 2 = navigation */
-    if (act == 2 || (!zone && ui_tv_on(is))) {                  /* with the view open, a swipe down closes it */
+    if (!zone && (act == 2 || ui_tv_on(is))) {                  /* v78: over a seek or volume bar the wheel still seeks or changes volume, even in a view */
         if (ui_sf_video(is)) {                  /* v57: over a video the swipes go closed > Stripfilm > all tiles */
             ui_sf_swipe(is, ay);
             is->force_refresh = 1;
