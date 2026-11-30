@@ -6,6 +6,13 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - `assets/logo.png`: the ffplay-custom logo, so a fresh setup does not end up with the plain badge.
 - `scripts/install.sh` installs the player, the media-controls helper, the app-menu launcher and the logo.
 
+## v74
+
+- The small tiles have their own preferences menu: a gear icon next to the search box opens View > Grid view / List view (saved in settings.conf as tiles_view).
+- Grid view is the small tiles as they were (rows that scroll sideways).
+- List view: smaller small tiles with only the title under them, close together, packed into the window and scrolling up and down. The page scrolls with the wheel and two-finger swipes (a swipe down from the top still closes the view), and the arrow keys move by tile and by row.
+- Searching keeps the sections (In this queue, In Videos, In Music, Elsewhere) in both views; in List view they are stacked on one page, each as its own block of small tiles.
+
 ## v62
 
 - The "may be truncated" compiler warnings are gone: the file picker now joins and copies paths with FFmpeg's av_strlcpy and av_strlcat, which cut an over-long path at the same place as before. Nothing the player does changes.

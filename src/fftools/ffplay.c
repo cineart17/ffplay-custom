@@ -1365,6 +1365,7 @@ static double  ui_round_k(void)
 {
     return av_clipd(cfg_round, 0, 100) / 100.0;
 }
+static int     cfg_tv_list = 0;             /* v74: the small tiles: 0 = Grid view (rows that scroll sideways), 1 = List view (scrolls up and down) */
 static int     cfg_pk_grid = 0, cfg_pk_sort = 0, cfg_pk_desc = 0, cfg_pk_thumbs = 1;      /* picker view and order; all of them are saved between runs */
 static int     cfg_picker = 1;              /* 1 = our own file picker, 0 = the system's dialog (zenity) (v44) */
 static int     cfg_exact_seek = 1;          /* 1 = in a file with close key frames the Left/Right steps land exactly on their time (v41) */
@@ -1518,6 +1519,8 @@ static void settings_load(void)
             cfg_pk_desc = (n != 0);
         else if (sscanf(line, " picker_thumbs = %d", &n) == 1)
             cfg_pk_thumbs = (n != 0);
+        else if (sscanf(line, " tiles_view = %d", &n) == 1)
+            cfg_tv_list = (n != 0);                 /* v74 */
         else if (sscanf(line, " crisp_text = %d", &n) == 1)
             cfg_crisp = (n != 0);
         else if (sscanf(line, " glass_tint = %d", &n) == 1)
@@ -1578,6 +1581,7 @@ static void settings_save(void)
     fprintf(f, "# 1 = in a file with close key frames the Left/Right keys step 1 second and land exactly on their time, 0 = ffplay's own seek (to a key frame) always\nexact_seek = %d\n\n", cfg_exact_seek);
     fprintf(f, "# 1 = Open File, Open Folder and Add to Queue use the player's own picker, 0 = the system's dialog (needs zenity)\npicker = %d\n\n", cfg_picker);
     fprintf(f, "# The file picker: 1 = grid view, 0 = list; sorted by 0 name, 1 modified, 2 size; 1 = the other way round\npicker_grid = %d\npicker_sort = %d\npicker_desc = %d\n# 1 = the grid view shows pictures from the videos, the covers of songs and a picture from inside each folder, 0 = icons only (Ctrl+T in the picker)\npicker_thumbs = %d\n\n", cfg_pk_grid, cfg_pk_sort, cfg_pk_desc, cfg_pk_thumbs);
+    fprintf(f, "# The small tiles (tiled queue view): 0 = Grid view, 1 = List view (smaller tiles, scrolling up and down)\ntiles_view = %d\n\n", cfg_tv_list);
     fprintf(f, "# How strong the smoked veil under the glass is (0 to 100), and how round the corners are (0 = square, 100 = as before)\nglass_tint = %d\nroundness = %d\n\n", cfg_tint, cfg_round);
     fprintf(f, "# Color of the filled part of the bars: red green blue (0 to 255 each)\nbar_color = %d %d %d\n\n",
             cfg_bar_r, cfg_bar_g, cfg_bar_b);
@@ -8931,12 +8935,20 @@ static char ui_tv_q[96];                        /* what was typed */
 static int ui_tv_searching = 0;                 /* the search box has been used (it shows a caret) */
 static SDL_Rect ui_tv_sbox;                     /* v65: where the search box was drawn last, for a tap on it */
 static int ui_tv_sbox_ok = 0;                   /* v65: 1 = the box is on screen (not in the Stripfilm layout) */
+static SDL_Rect ui_tv_pbtn;                     /* v74: the preferences icon next to the search box */
+static int ui_tv_pbtn_ok = 0;                   /* v74: 1 = it is on screen */
+static int ui_tvp_open = 0, ui_tvp_hover = -1;  /* v74: its menu is showing; the row under the mouse */
+static int ui_tv_lcols[5];                      /* v74: List view: tiles in a row of each section (0 to 3) and of the queue (4): the arrow keys step by rows with it */
+static double ui_tv_lbs = 0.0, ui_tv_lbt = 0.0; /* v74: List view, browsing: how far the page is scrolled (px): now, and where it is going */
+static double ui_tv_lbmax = 0.0, ui_tv_vmax = 0.0;  /* v74: how far the page can scroll, browsing and searching */
+static int ui_tv_lb_init = 1, ui_tv_lkey = -1;  /* v74: 1 = the page jumps to the tile in focus (the view has just opened); the tile that was last brought into sight */
 static int ui_tv_focus = 0;                     /* browsing: the queue number in focus */
 static double ui_tv_pos = 0.0, ui_tv_row = 0.0; /* browsing: the column and the row that glide to the focus */
 static UiTvSec ui_tv_sec[4];
 static int ui_tv_act = 0;                       /* searching: the section the keys move */
 static int64_t ui_tv_t = 0, ui_tv_born = 0, ui_tv_seen = 0;
-static UiTvHitRect ui_tvh[128];
+#define UI_TVH_MAX 512                          /* v74: the List view has many more tiles in sight */
+static UiTvHitRect ui_tvh[UI_TVH_MAX];
 static int ui_tvh_n = 0;
 static double ui_tv_lift[4096];
 static int ui_tv_press = -1, ui_tv_pressec = -2, ui_tv_drag = 0, ui_tv_px = 0, ui_tv_py = 0;   /* the tile the mouse went down on */
@@ -9588,6 +9600,9 @@ static void ui_tv_reset(VideoState *is, int64_t now)
 
     ui_tv_q[0] = 0;
     ui_tv_searching = 0;
+    ui_tvp_open = 0;                            /* v74 */
+    ui_tv_lb_init = 1;                          /* v74: the List view opens with the playing tile in sight */
+    ui_tv_lkey = -1;
     for (s = 0; s < 4; s++)
         ui_tv_sec_free(&ui_tv_sec[s]);
     ui_tv_focus = av_clip(q_pos, 0, q_count - 1);
@@ -9639,6 +9654,7 @@ static void ui_tv_exit(VideoState *is)
     for (s = 0; s < 4; s++)
         ui_tv_sec_free(&ui_tv_sec[s]);
     ui_tvc_open = 0;
+    ui_tvp_open = 0;                            /* v74 */
     ui_pv_request(NULL);
     if (ui_flow_video(is) && ui_vflow) {
         ui_vflow_auto = 0;
@@ -9790,12 +9806,65 @@ static const char *ui_tv_sel_path(void)
     return (sec->n > 0 && sec->target >= 0 && sec->target < sec->n) ? sec->h[sec->target].path : NULL;
 }
 
+/* v74: the arrow keys in the List view: left and right move by one tile, up and down by one row of the page (and from the last
+   row of a section on to the next section that has something) */
+static void ui_tv_list_step(int dcol, int drow)
+{
+    if (ui_tv_q[0]) {
+        UiTvSec *sec = &ui_tv_sec[ui_tv_act];
+        int cols = FFMAX(ui_tv_lcols[ui_tv_act], 1), s;
+
+        if (sec->n <= 0)
+            return;
+        if (dcol)
+            sec->target = av_clip(sec->target + dcol, 0, sec->n - 1);
+        if (drow) {
+            int nt = sec->target + drow * cols, col = sec->target % cols;
+
+            if (nt >= 0 && nt < sec->n) {
+                sec->target = nt;
+            } else if (drow > 0 && sec->target / cols < (sec->n - 1) / cols) {
+                sec->target = sec->n - 1;       /* a short last row: its last tile */
+            } else {
+                for (s = ui_tv_act + drow; s >= 0 && s < 4; s += drow)
+                    if (ui_tv_sec[s].n > 0) {
+                        UiTvSec *o = &ui_tv_sec[s];
+                        int oc = FFMAX(ui_tv_lcols[s], 1);
+
+                        ui_tv_act = s;
+                        o->target = drow > 0 ? FFMIN(col, o->n - 1) : FFMIN(((o->n - 1) / oc) * oc + col, o->n - 1);
+                        break;
+                    }
+            }
+        }
+    } else {
+        int cols = FFMAX(ui_tv_lcols[4], 1), nf = ui_tv_focus;
+
+        if (dcol)
+            nf = av_clip(ui_tv_focus + dcol, 0, q_count - 1);
+        if (drow) {
+            int t = ui_tv_focus + drow * cols;
+
+            if (t >= 0 && t < q_count)
+                nf = t;
+            else if (drow > 0 && ui_tv_focus / cols < (q_count - 1) / cols)
+                nf = q_count - 1;
+        }
+        ui_tv_focus = nf;
+    }
+}
+
 static void ui_tv_step(VideoState *is, int dcol, int drow)
 {
     ui_tv_moving = 1;
     if (ui_sf_active(is)) {                     /* v57: in the Stripfilm view the arrow keys move the strip */
         if (dcol)
             ui_sf_scroll(is, dcol);
+        return;
+    }
+    if (cfg_tv_list) {                          /* v74: the List view has its own steps */
+        ui_tv_list_step(dcol, drow);
+        is->force_refresh = 1;
         return;
     }
     if (ui_tv_q[0]) {                           /* searching: along a section, or to the next section that has something */
@@ -9834,8 +9903,9 @@ static int ui_tv_key(VideoState *is, SDL_Event *ev)
     if ((ev->key.keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)) || (k >= SDLK_F1 && k <= SDLK_F12))
         return 0;
     ui_wake();
-    if (ui_tvc_open) {                          /* v39: the menu of a tile: any key closes it, Esc is used up by that */
+    if (ui_tvc_open || ui_tvp_open) {           /* v39: the menu of a tile: any key closes it, Esc is used up by that (v74: also the menu of the small tiles) */
         ui_tvc_open = 0;
+        ui_tvp_open = 0;
         if (k == SDLK_ESCAPE)
             return 1;
     }
@@ -9921,6 +9991,7 @@ static int ui_tv_text(VideoState *is, const char *t)
         return 0;
     if (ui_sf_active(is))
         return 0;                               /* v68: typing in the Stripfilm view is no search (the tiles of all have it) */
+    ui_tvp_open = 0;                            /* v74 */
     if (!n && t[0] == ' ')
         return 1;                               /* v65: the Space key pauses (that is done by the key); its typed space is not a search, so the view stays */
     if (ui_sf_mode)
@@ -10690,7 +10761,7 @@ static void ui_tv_row_draw(VideoState *is, const UiTvRow *R, int hov_sec, int ho
         }
         ui_tv_label(name, hl, px, tx, ty, aud ? (int)(pitch * 0.47) : mix ? (int)(pitch * 0.98) : (int)(pitch * (d < 0.6 ? 1.9 : 0.96)),
                     (int)(la * (d < 0.6 ? 1.0 : 0.75 + 0.25 * lf)));
-        if (ui_tvh_n < 128) {
+        if (ui_tvh_n < UI_TVH_MAX) {
             ui_tvh[ui_tvh_n].r.x = tile.x;
             ui_tvh[ui_tvh_n].r.y = tile.y;
             ui_tvh[ui_tvh_n].r.w = tile.w;
@@ -10933,14 +11004,14 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
             continue;
         if (ui_sf_put(q_items[ni], 0, W / 2.0, cy, bt.w * 0.84, bt.h * 0.84, dn, 0.59 * bt.w, (int)(190 * fa), 165, 1, &r))
             ui_tv_moving = 1;
-        if (ui_tvh_n < 128) {
+        if (ui_tvh_n < UI_TVH_MAX) {
             ui_tvh[ui_tvh_n].r = r;
             ui_tvh[ui_tvh_n].sec = -1;
             ui_tvh[ui_tvh_n].item = ni;
             ui_tvh_n++;
         }
     }
-    if (ui_tvh_n < 128) {                               /* a tap on the large tile */
+    if (ui_tvh_n < UI_TVH_MAX) {                               /* a tap on the large tile */
         ui_tvh[ui_tvh_n].r = bt;
         ui_tvh[ui_tvh_n].sec = -1;
         ui_tvh[ui_tvh_n].item = q_pos;
@@ -11035,7 +11106,7 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
                 SDL_SetRenderDrawColor(renderer, mr, mg, mb, (int)(235 * ui_sf_p * sl));
                 SDL_RenderFillRect(renderer, &mk);
             }
-            if (ui_tvh_n < 128) {
+            if (ui_tvh_n < UI_TVH_MAX) {
                 ui_tvh[ui_tvh_n].r = r;
                 ui_tvh[ui_tvh_n].sec = -1;
                 ui_tvh[ui_tvh_n].item = i;
@@ -11119,6 +11190,433 @@ static void ui_sf_draw_big(VideoState *is, double ep, int64_t now)
     ui_sf_box.h = (int)(lr.h + (H - lr.h) * bm);
 }
 
+static int ui_tv_ext_is(const char *path, int kind);      /* v74: defined further down */
+
+/* ======================= v74: the preferences of the small tiles, and the List view =======================
+   The preferences icon sits next to the search box. Its menu has one choice for now: how the small tiles are laid out.
+   Grid view = the rows that scroll sideways (as they were). List view = the same small tiles, smaller, with only the title under
+   them, close together and packed into the window; the page scrolls up and down. Searching keeps the sections in both. */
+#define UI_TVP_ROW 38
+#define UI_TVP_HEAD 30
+static const char * const ui_tvp_label[2] = { "Grid view", "List view" };
+
+static SDL_Rect ui_tvp_rect(int ww, int wh)
+{
+    SDL_Rect r;
+    int w = FFMAX(ui_text_width(ui_tvp_label[0], 18), ui_text_width(ui_tvp_label[1], 18));
+
+    r.w = w + 96;
+    r.h = UI_TVP_HEAD + 2 * UI_TVP_ROW + 12;
+    r.x = av_clip(ui_tv_pbtn.x + ui_tv_pbtn.w - r.w, 8, FFMAX(ww - r.w - 8, 8));
+    r.y = av_clip(ui_tv_pbtn.y + ui_tv_pbtn.h + 8, 8, FFMAX(wh - r.h - 8, 8));
+    return r;
+}
+
+static int ui_tvp_hit(const SDL_Rect *r, int x, int y)
+{
+    int y0 = r->y + UI_TVP_HEAD;
+
+    if (x < r->x || x >= r->x + r->w || y < y0 || y >= y0 + 2 * UI_TVP_ROW)
+        return -1;
+    return (y - y0) / UI_TVP_ROW;
+}
+
+static void ui_tvp_draw(VideoState *is)
+{
+    SDL_Rect r = ui_tvp_rect(is->width, is->height);
+    int i, ry, tr, tg, tb;
+
+    ui_tv_theme(&tr, &tg, &tb);
+    ui_glass(&r, 16);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    ui_label(r.x + 30, r.y + 8 + 10, "View", 13, 240, 240, 240, 120);
+    for (i = 0; i < 2; i++) {
+        int on = (i == 1) == (cfg_tv_list != 0), hot = i == ui_tvp_hover;
+
+        ry = r.y + UI_TVP_HEAD + i * UI_TVP_ROW;
+        ui_icon(i ? UI_IC_LIST : UI_IC_GRID, r.x + 30, ry + UI_TVP_ROW / 2, 18, 240, 240, 240, hot || on ? 255 : 190);
+        ui_label(r.x + 58, ry + UI_TVP_ROW / 2, ui_tvp_label[i], 18, 240, 240, 240, hot ? 255 : on ? 235 : 190);
+        if (on) {                               /* the choice that is on: a dot in the bar color */
+            SDL_Rect dot = { r.x + 13, ry + UI_TVP_ROW / 2 - 3, 6, 6 };
+
+            SDL_SetRenderDrawColor(renderer, tr, tg, tb, 235);
+            ui_pill(&dot);
+        }
+    }
+    ui_tv_moving = 1;
+}
+
+static void ui_tvp_pick(VideoState *is, int idx)
+{
+    int now_list = idx == 1, s;
+    int64_t now = av_gettime_relative();
+
+    ui_tvp_open = 0;
+    ui_tvp_hover = -1;
+    if (now_list != (cfg_tv_list != 0)) {
+        cfg_tv_list = now_list;
+        settings_save();
+        ui_tv_lb_init = 1;                      /* the page starts at the tile in focus (browsing) or at the top (searching) */
+        ui_tv_lkey = -1;
+        ui_tv_vs = ui_tv_vt = 0.0;
+        ui_tv_born = now;                       /* and the tiles spring in */
+        for (s = 0; s < 4; s++)
+            ui_tv_sec[s].born = now;
+    }
+    ui_tv_moving = 1;
+    is->force_refresh = 1;
+}
+
+typedef struct {
+    int cols, tw, th, gx, gy, lab, cell, x0;
+} UiTvLL;
+
+/* The size of a small tile in the List view and how many fit in a row. narrow: covers (square), not videos. center: the block of
+   tiles is centred (browsing); otherwise it starts at the left margin, under the title of its section. */
+static void ui_tv_ll(int W, int sm, int narrow, int center, UiTvLL *L)
+{
+    int margin = 28, avail = W - 2 * margin, used;
+
+    L->th = sm ? 44 : 62;
+    L->tw = narrow ? (int)(L->th * 1.1) : (int)(L->th * 1.78);
+    L->gx = sm ? 8 : 12;
+    L->gy = sm ? 6 : 8;
+    L->lab = sm ? 18 : 22;
+    L->cols = FFMAX((avail + L->gx) / (L->tw + L->gx), 1);
+    used = L->cols * L->tw + (L->cols - 1) * L->gx;
+    L->x0 = center ? FFMAX((W - used) / 2, 4) : margin;
+    L->cell = L->th + L->lab + L->gy;
+}
+
+/* The tiles of one set (the queue, or the matches of a section) from the top y of the set. sel: the tile with the frame (or -1). */
+static void ui_tv_list_items(VideoState *is, int sec, int count, int ytop, const UiTvLL *L, int sel, int64_t born,
+                             int hov_sec, int hov_item, double dt, int64_t now, double ep, int cy_lo, int cy_hi, int sm)
+{
+    int W = is->width, vm = ui_flow_vmode, c, px = sm ? 11 : 12;
+
+    ui_tv_kinds();
+    for (c = 0; c < count; c++) {
+        int row = c / L->cols, col = c % L->cols, cx0 = L->x0 + col * (L->tw + L->gx), cy0 = ytop + row * L->cell;
+        const char *path = sec < 0 ? q_items[c] : ui_tv_sec[sec].h[c].path;
+        const unsigned char *hl = sec >= 0 ? ui_tv_sec[sec].h[c].hl : NULL;
+        unsigned char hb[UI_TV_HL];
+        SDL_Texture *ptex;
+        SDL_Rect tile;
+        char name[320];
+        double asp, bw = L->tw, bh = L->th, en, x1, ease, lf, goal;
+        int play, aud, al, md, nw, nh, pw = 0, ph = 0, ti, sel_c = c == sel, la, tx, ty, mw;
+
+        if (!path || cy0 + L->cell < cy_lo - 12 || cy0 > cy_hi + 12)
+            continue;
+        play = ui_tv_is_playing(path);
+        aud = sec < 0 ? ui_tv_aud(c) : ui_tv_ext_is(path, 0);
+        asp = (play && vm && ui_live_ok && ui_live_rect.h > 0) ? (double)ui_live_rect.w / ui_live_rect.h : ui_cov_aspect(path);
+        ptex = play ? NULL : ui_pv_get(path, &pw, &ph);         /* the picture that plays under the mouse */
+        if (ptex && asp <= 0.0)
+            asp = (double)pw / ph;
+        if (asp <= 0.0) {
+            nw = nh = (int)FFMIN(bw, bh);                       /* a cover or a file icon is square */
+        } else if (bw / bh > asp) {
+            nh = (int)bh;
+            nw = (int)(bh * asp);
+        } else {
+            nw = (int)bw;
+            nh = (int)(bw / asp);
+        }
+        en = (sec < 0 && vm) ? 1.0 : av_clipd(((now - born) / 1000000.0 - col * 0.025 - row * 0.04) / 0.4, 0.0, 1.0);
+        if (en < 1.0)
+            ui_tv_moving = 1;
+        x1 = en - 1.0;
+        ease = 1.0 + 2.70158 * x1 * x1 * x1 + 1.70158 * x1 * x1;
+        al = sel_c ? 255 : 228;
+        md = sel_c ? 255 : 218;
+        if (vm && sec < 0 && !play)
+            al = (int)(al * ep);                                /* over a video the other tiles fade in while it shrinks */
+        al = (int)(al * en);
+        if (vm)
+            al = (int)(al * ui_tile_p);
+        ti = (int)(((sec + 1) * 1031 + c) % 4093);
+        goal = (hov_sec == sec && hov_item == c) ? 1.0 : 0.0;
+        lf = ui_tv_lift[ti];
+        lf += (goal - lf) * (1.0 - exp(-dt * 14.0));
+        if (fabs(goal - lf) < 0.004)
+            lf = goal;
+        else
+            ui_tv_moving = 1;
+        ui_tv_lift[ti] = lf;
+        al += (int)((255 - al) * lf);                           /* the tile under the mouse brightens like the one that plays */
+        md += (int)((255 - md) * lf);
+        nw += (int)(nw * 0.05 * lf);
+        nh += (int)(nh * 0.05 * lf);
+        tile.w = nw;
+        tile.h = nh;
+        tile.x = cx0 + L->tw / 2 - nw / 2;
+        tile.y = cy0 + L->th - nh + (int)((1.0 - ease) * 24.0) + (vm ? (int)((1.0 - ui_tile_p) * 24.0) : 0) - (int)(3 * lf);   /* on one bottom line: the titles line up */
+        if (ui_tv_drag && ui_tv_press == c && ui_tv_pressec == sec)
+            al = al / 3;                                        /* the one that is dragged leaves a faint place behind */
+        if (sec < 0 && ui_tv_slot_n < 96) {                     /* where this tile is: the tiles of the strip glide into these places */
+            ui_tv_slot_i[ui_tv_slot_n] = c;
+            ui_tv_slot_r[ui_tv_slot_n] = tile;
+            ui_tv_slot_n++;
+        }
+        if (play && vm && ui_live_ok) {                         /* the video that plays now keeps playing in its tile */
+            SDL_Rect lr = tile;
+
+            if (ep < 1.0) {
+                lr.x = ui_live_rect.x + (int)((tile.x - ui_live_rect.x) * ep);
+                lr.y = ui_live_rect.y + (int)((tile.y - ui_live_rect.y) * ep);
+                lr.w = ui_live_rect.w + (int)((tile.w - ui_live_rect.w) * ep);
+                lr.h = ui_live_rect.h + (int)((tile.h - ui_live_rect.h) * ep);
+            }
+            if (sec < 0) {
+                ui_tv_play_rect = tile;                         /* the large tile of the Stripfilm view moves into this one */
+                ui_tv_play_w = W;
+                ui_tv_play_h = is->height;
+                ui_tv_play_at = now;
+            }
+            if (ui_sf_p <= 0.004)
+                ui_flow_quad_round(ui_live_tex, &lr, al, md, 0.0, (int)(FFMIN(lr.w, lr.h) / 11.0 * ep));
+        } else if (ptex) {
+            ui_flow_quad_round(ptex, &tile, al, md, 0.0, FFMIN(tile.w, tile.h) / 11);
+            ui_tv_moving = 1;
+        } else {
+            ui_tv_tile(path, &tile, al, md);
+        }
+        la = (vm && sec < 0 && play) ? (int)(al * ep * ep) : al;
+        if (sel_c) {                                            /* a thin light frame (the grid's is too thick for tiles this close) */
+            int fa = (int)(255 * (la / 255.0)), rr = (int)(av_clip(FFMIN(tile.w, tile.h) / 11, 0, FFMIN(tile.w, tile.h) / 2) * ui_round_k() + 0.5);
+            SDL_Rect o = { tile.x - 3, tile.y - 3, tile.w + 6, tile.h + 6 };
+
+            if (fa > 4) {
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(renderer, 255, 255, 255, 150 * fa / 255);
+                ui_tile_ring(&o, rr + 3, 2);
+            }
+        }
+        ui_tv_name(path, name, sizeof(name));
+        if (aud) {                                              /* only the title of a song; the matched letters move with it */
+            int ol = (int)strlen(name), sft, k, nl;
+
+            ui_tv_song(name);
+            nl = (int)strlen(name);
+            sft = ol - nl;
+            if (hl && sft > 0) {
+                memset(hb, 0, sizeof(hb));
+                for (k = 0; k < nl && k + sft < UI_TV_HL; k++)
+                    hb[k] = hl[k + sft];
+                hl = hb;
+            }
+        }
+        tx = cx0 + L->tw / 2;
+        ty = cy0 + L->th + L->lab / 2 + 2;
+        mw = L->tw + L->gx - 6;
+        if (play) {                                             /* the dot of the item that plays, before its title */
+            SDL_Rect pdot = { 0, ty - 2, 5, 5 };
+            int tw = FFMIN(ui_text_width(name, px), mw);
+
+            pdot.x = FFMAX(tx - tw / 2 - 9, cx0 - 4);
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255),
+                                   av_clip(cfg_bar_b + 40, 0, 255), (int)(235 * la / 255.0));
+            ui_pill(&pdot);
+        }
+        ui_tv_label(name, hl, px, tx, ty, mw, (int)(la * (sel_c ? 1.0 : 0.78 + 0.22 * lf)));
+        if (ui_tvh_n < UI_TVH_MAX) {
+            ui_tvh[ui_tvh_n].r.x = cx0;
+            ui_tvh[ui_tvh_n].r.y = cy0;
+            ui_tvh[ui_tvh_n].r.w = L->tw;
+            ui_tvh[ui_tvh_n].r.h = L->th + L->lab;
+            ui_tvh[ui_tvh_n].sec = sec;
+            ui_tvh[ui_tvh_n].item = c;
+            ui_tvh_n++;
+        }
+    }
+}
+
+/* a thin bar at the right edge shows how far the page is scrolled (only where it can scroll) */
+static void ui_tv_list_bar(int W, int ctop, double avail, double total, double pos, double maxs)
+{
+    SDL_Rect b;
+    double frac;
+
+    if (maxs < 1.0)
+        return;
+    frac = av_clipd(avail / total, 0.08, 1.0);
+    b.w = 3;
+    b.x = W - 9;
+    b.h = FFMAX((int)(avail * frac), 24);
+    b.y = ctop + (int)((avail - b.h) * av_clipd(pos / maxs, 0.0, 1.0));
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 70);
+    ui_pill(&b);
+}
+
+/* keeps only the hit rectangles from index h0 on whose middle is inside the page */
+static void ui_tv_list_cull(int h0, int ctop, int cbot)
+{
+    int hk, hn = h0;
+
+    for (hk = h0; hk < ui_tvh_n; hk++)
+        if (ui_tvh[hk].r.y + ui_tvh[hk].r.h / 2 >= ctop && ui_tvh[hk].r.y + ui_tvh[hk].r.h / 2 < cbot)
+            ui_tvh[hn++] = ui_tvh[hk];
+    ui_tvh_n = hn;
+}
+
+/* The List view, browsing: the whole queue as small tiles in rows, the page scrolls up and down */
+static void ui_tv_list_browse(VideoState *is, double dt, int64_t now, double ep, int hs, int hi, int ctop, int cbot, int sm)
+{
+    int W = is->width, rows, row, h0 = ui_tvh_n;
+    double avail = cbot - ctop, total, maxs;
+    UiTvLL L;
+    SDL_Rect pclip;
+
+    ui_tv_ll(W, sm, !ui_tv_has_video(), 1, &L);
+    ui_tv_lcols[4] = L.cols;
+    ui_tv_slot_n = 0;                           /* this frame's places of the tiles (the strip reads them in the next frame) */
+    ui_tv_slot_at = now;
+    rows = (q_count + L.cols - 1) / L.cols;
+    total = 12.0 + rows * L.cell;
+    maxs = FFMAX(total - avail, 0.0);
+    ui_tv_lbmax = maxs;
+    row = ui_tv_focus / L.cols;
+    if (ui_tv_lb_init) {                        /* the view has just opened: the tile in focus is in sight, in the middle if the page allows */
+        ui_tv_lb_init = 0;
+        ui_tv_lkey = ui_tv_focus;
+        ui_tv_lbt = av_clipd(row * L.cell + 6.0 - (avail - L.cell) / 2.0, 0.0, maxs);
+        ui_tv_lbs = ui_tv_lbt;
+    } else if (ui_tv_focus != ui_tv_lkey) {     /* the focus moved: its row comes into sight, and nothing is moved while it is already there */
+        double rt = row * L.cell + (row == 0 ? 0.0 : 6.0);
+
+        ui_tv_lkey = ui_tv_focus;
+        if (rt < ui_tv_lbt)
+            ui_tv_lbt = rt;
+        else if (rt + L.cell + 6.0 > ui_tv_lbt + avail)
+            ui_tv_lbt = rt + L.cell + 6.0 - avail;
+    }
+    ui_tv_lbt = av_clipd(ui_tv_lbt, 0.0, maxs);
+    ui_tv_lbs += (ui_tv_lbt - ui_tv_lbs) * (1.0 - exp(-dt * 12.0));
+    if (fabs(ui_tv_lbt - ui_tv_lbs) < 0.5)
+        ui_tv_lbs = ui_tv_lbt;
+    else
+        ui_tv_moving = 1;
+    ui_tv_lbs = av_clipd(ui_tv_lbs, 0.0, maxs);
+    pclip.x = 0;
+    pclip.y = ctop;
+    pclip.w = W;
+    pclip.h = (int)avail;
+    SDL_RenderSetClipRect(renderer, &pclip);
+    ui_tv_list_items(is, -1, q_count, ctop + 6 - (int)ui_tv_lbs, &L, ui_tv_focus, ui_tv_born, hs, hi, dt, now, ep, ctop, cbot, sm);
+    SDL_RenderSetClipRect(renderer, NULL);
+    ui_tv_list_cull(h0, ctop, cbot);
+    ui_tv_list_bar(W, ctop, avail, total, ui_tv_lbs, maxs);
+    if (!sm && ep > 0.9 && W > 480)             /* a quiet hint under the page */
+        ui_label_c(W / 2, is->height - 46, "Type to search     Enter plays     Esc closes", 13, 255, 255, 255,
+                   (int)(95 * ep * (ui_flow_vmode ? 1.0 - ui_sf_p : 1.0)));
+}
+
+/* The List view, searching: the sections one under the other on one page, each as small tiles in rows */
+static void ui_tv_list_search(VideoState *is, double dt, int64_t now, double ep, int hs, int hi, int ctop, int cbot, int sm)
+{
+    int W = is->width, s, tr, tg, tb, h0 = ui_tvh_n, key;
+    double avail = cbot - ctop, total = 0.0, maxs, topv[4], hv[4];
+    UiTvLL L[4];
+    SDL_Rect pclip;
+
+    ui_tv_theme(&tr, &tg, &tb);
+    for (s = 0; s < 4; s++) {                   /* where each section starts on the page */
+        int rows;
+
+        ui_tv_ll(W, sm, s == 2, 0, &L[s]);      /* Music is the third section: covers are square, so the tiles are narrower */
+        ui_tv_lcols[s] = L[s].cols;
+        rows = ui_tv_sec[s].n > 0 ? (ui_tv_sec[s].n + L[s].cols - 1) / L[s].cols : 0;
+        topv[s] = total;
+        hv[s] = ui_tv_sec[s].n > 0 ? 36.0 + rows * L[s].cell + 8.0 : 56.0;
+        total += hv[s];
+    }
+    maxs = FFMAX(total - avail, 0.0);
+    ui_tv_vmax = maxs;
+    ui_tv_sec[ui_tv_act].target = av_clip(ui_tv_sec[ui_tv_act].target, 0, FFMAX(ui_tv_sec[ui_tv_act].n - 1, 0));
+    key = ui_tv_act * 100000 + ui_tv_sec[ui_tv_act].target;
+    if (key != ui_tv_lkey) {                    /* the tile the keys moved to comes into sight (the wheel is left alone) */
+        UiTvSec *a = &ui_tv_sec[ui_tv_act];
+
+        ui_tv_lkey = key;
+        if (a->n > 0) {
+            int arow = a->target / L[ui_tv_act].cols;
+            double rt = arow == 0 ? topv[ui_tv_act] : topv[ui_tv_act] + 36.0 + arow * L[ui_tv_act].cell;
+
+            if (rt < ui_tv_vt)
+                ui_tv_vt = rt;
+            else if (rt + L[ui_tv_act].cell > ui_tv_vt + avail)
+                ui_tv_vt = rt + L[ui_tv_act].cell - avail;
+        }
+    }
+    ui_tv_vt = av_clipd(ui_tv_vt, 0.0, maxs);
+    ui_tv_vs += (ui_tv_vt - ui_tv_vs) * (1.0 - exp(-dt * 12.0));
+    if (fabs(ui_tv_vt - ui_tv_vs) < 0.5)
+        ui_tv_vs = ui_tv_vt;
+    else
+        ui_tv_moving = 1;
+    ui_tv_vs = av_clipd(ui_tv_vs, 0.0, maxs);
+    pclip.x = 0;
+    pclip.y = ctop;
+    pclip.w = W;
+    pclip.h = (int)avail;
+    SDL_RenderSetClipRect(renderer, &pclip);
+    for (s = 0; s < 4; s++) {
+        UiTvSec *sec = &ui_tv_sec[s];
+        int top = ctop + (int)(topv[s] - ui_tv_vs), hy = top + 12, a = s == ui_tv_act ? 235 : 150;
+        char head[96];
+        SDL_Rect mark = { 24, hy - 7, 3, 14 };
+
+        ui_tv_secy[s][0] = FFMAX(top, ctop);
+        ui_tv_secy[s][1] = FFMIN(top + (int)hv[s], ctop + (int)avail);
+        snprintf(head, sizeof(head), "%s", ui_tv_title[s]);
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(renderer, tr, tg, tb, a);
+        ui_pill(&mark);
+        ui_label(34, hy, head, sm ? 14 : 16, 255, 255, 255, a);
+        if (sec->n > 0) {
+            char cnt[24];
+
+            snprintf(cnt, sizeof(cnt), "%d", sec->n);
+            ui_label(34 + ui_text_width(head, sm ? 14 : 16) + 10, hy, cnt, sm ? 12 : 13, 255, 255, 255, 110);
+        }
+        sec->target = av_clip(sec->target, 0, FFMAX(sec->n - 1, 0));
+        sec->pos = sec->target;
+        if (sec->n == 0) {
+            const char *msg = (s > 0 && ui_tv_scan_state == 1) ? "Looking through your folders..." : "Nothing matches";
+
+            ui_label(34, top + 12 + 28, msg, 14, 255, 255, 255, 95);
+            continue;
+        }
+        ui_tv_list_items(is, s, sec->n, top + 36, &L[s], s == ui_tv_act ? sec->target : -1, sec->born, hs, hi, dt, now, ep, ctop, cbot, sm);
+    }
+    SDL_RenderSetClipRect(renderer, NULL);
+    ui_tv_list_cull(h0, ctop, cbot);            /* a tile that is scrolled out of sight cannot be hit */
+    ui_tv_list_bar(W, ctop, avail, total, ui_tv_vs, maxs);
+    if (ui_tv_scan_state == 1)
+        ui_tv_moving = 1;                       /* the folders are still being read: the lists grow */
+}
+
+/* Up and down swipes and the wheel in the List view scroll its page. Returns 1 if the swipe was used. Browsing, a swipe down that
+   starts with the page already at the top is not used: it goes on to close the view (or step back to the strip), as it always did. */
+static int ui_tv_list_wheel(double ay)
+{
+    static int64_t last = 0;
+    static int from_top = 0;
+    int64_t now = av_gettime_relative();
+    double *vt = ui_tv_q[0] ? &ui_tv_vt : &ui_tv_lbt, maxs = ui_tv_q[0] ? ui_tv_vmax : ui_tv_lbmax;
+
+    if (now - last > 250000)
+        from_top = *vt <= 0.5;                  /* where this swipe started */
+    last = now;
+    if (!ui_tv_q[0] && ay > 0.0 && from_top && *vt <= 0.5)
+        return 0;
+    *vt = av_clipd(*vt - ay * 60.0, 0.0, maxs); /* a wheel up (or fingers down) goes up the page */
+    return 1;
+}
+
 static void ui_tv_draw(VideoState *is)
 {
     int64_t now = av_gettime_relative();
@@ -11198,8 +11696,8 @@ static void ui_tv_draw(VideoState *is)
     if (ui_hov_x >= 0 && !ui_menu_open && !ui_prefs_open && !ui_tv_drag)
         if (!ui_tv_hit_at(ui_hov_x, ui_hov_y, &hs, &hi))
             hs = -2;
-    if (ui_tvc_open)
-        hs = -2;                                /* v39: no tile is under the mouse while its menu is open */
+    if (ui_tvc_open || ui_tvp_open)
+        hs = -2;                                /* v39: no tile is under the mouse while its menu is open (v74: also the preferences menu) */
     ui_tv_hover_preview(hs, hi, now);
     ui_tvh_n = 0;
 
@@ -11209,10 +11707,16 @@ static void ui_tv_draw(VideoState *is)
 
     box.w = av_clip((int)(W * 0.6), 180, 560);          /* the search box */
     box.h = sm ? 30 : 38;
+    box.w = FFMIN(box.w, W - 2 * (box.h + 18));         /* v74: room on each side for the preferences icon */
     box.x = (W - box.w) / 2;
     box.y = sm ? 34 : 44;
     ui_tv_sbox = box;                           /* v65 */
     ui_tv_sbox_ok = !vm || ui_sf_p < 0.5;
+    ui_tv_pbtn.x = box.x + box.w + 10;          /* v74: the preferences icon, a round button next to the box */
+    ui_tv_pbtn.y = box.y;
+    ui_tv_pbtn.w = box.h;
+    ui_tv_pbtn.h = box.h;
+    ui_tv_pbtn_ok = ui_tv_sbox_ok;
     {
         int r, g, b, ipx = sm ? 16 : 18, tpx = sm ? 15 : 18, ix = box.x + (sm ? 12 : 16), tx = ix + ipx + 10, cy = box.y + box.h / 2;
         int al = (int)(255 * ep * (vm ? 1.0 - ui_sf_p : 1.0)), fw = box.x + box.w - 18 - tx;      /* fw: the room the text has */
@@ -11227,6 +11731,21 @@ static void ui_tv_draw(VideoState *is)
             ui_pill(&box);
         }
         ui_tv_theme(&r, &g, &b);
+        if (ui_tv_pbtn_ok) {                    /* v74: the preferences icon: its own dark round background, the gear in the bar color while its menu is open */
+            int hot = ui_hov_x >= ui_tv_pbtn.x && ui_hov_x < ui_tv_pbtn.x + ui_tv_pbtn.w && ui_hov_y >= ui_tv_pbtn.y &&
+                      ui_hov_y < ui_tv_pbtn.y + ui_tv_pbtn.h, gs = sm ? 16 : 18;
+
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(renderer, 16, 18, 24, al * 215 / 255);
+            ui_pill(&ui_tv_pbtn);
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, al * (hot || ui_tvp_open ? 40 : 24) / 255);
+            ui_pill(&ui_tv_pbtn);
+            if (ui_tvp_open)
+                ui_icon(UI_IC_GEAR, ui_tv_pbtn.x + (ui_tv_pbtn.w - gs) / 2, ui_tv_pbtn.y + ui_tv_pbtn.h / 2, gs, r, g, b, al);
+            else
+                ui_icon(UI_IC_GEAR, ui_tv_pbtn.x + (ui_tv_pbtn.w - gs) / 2, ui_tv_pbtn.y + ui_tv_pbtn.h / 2, gs, 210, 210, 210,
+                        al * (hot ? 255 : 200) / 255);
+        }
         ui_icon(UI_IC_SEARCH, ix, cy, ipx, 210, 210, 210, al);
         if (ui_tv_q[0]) {
             snprintf(vis, sizeof(vis), "%s", ui_tv_q);
@@ -11261,7 +11780,9 @@ static void ui_tv_draw(VideoState *is)
 
     if (!ui_tv_q[0] && vm && ui_sf_p > 0.004)
         ui_sf_draw(is, dt, now, ep, hs, hi);    /* v57 */
-    if (!ui_tv_q[0] && !(vm && ui_sf_p > 0.996)) {      /* browsing: the queue in rows, the lower row continues the upper one */
+    if (!ui_tv_q[0] && !(vm && ui_sf_p > 0.996) && cfg_tv_list) {       /* v74: the List view, browsing */
+        ui_tv_list_browse(is, dt, now, ep, hs, hi, ctop, cbot, sm);
+    } else if (!ui_tv_q[0] && !(vm && ui_sf_p > 0.996)) {      /* browsing: the queue in rows, the lower row continues the upper one */
         UiTvRow row;
         double avail = cbot - ctop, rp = avail / R, sh, col = ui_tv_focus % L, rw = ui_tv_focus / L;
         int r;
@@ -11300,6 +11821,8 @@ static void ui_tv_draw(VideoState *is)
         }
         if (!sm && ep > 0.9 && W > 480)         /* a quiet hint under the rows */
             ui_label_c(W / 2, H - 46, "Type to search     Enter plays     Esc closes", 13, 255, 255, 255, (int)(95 * ep * (vm ? 1.0 - ui_sf_p : 1.0)));
+    } else if (ui_tv_q[0] && cfg_tv_list) {     /* v74: the List view, searching */
+        ui_tv_list_search(is, dt, now, ep, hs, hi, ctop, cbot, sm);
     } else if (ui_tv_q[0]) {                    /* searching: the sections one under the other on a page that scrolls (v64) */
         double avail = cbot - ctop, total = 0.0, maxs, topv[4], hv[4];
         int sh = (int)av_clipd(FFMIN(avail / 2.0 - 60.0, W * 0.2), 36.0, 260.0), tr, tg, tb, hk, hn = 0;      /* two sections fit a page */
@@ -11460,6 +11983,8 @@ static void ui_tv_draw(VideoState *is)
         ui_sf_draw_big(is, ep, now);            /* v60: the large tile, after the rows */
     if (ui_tvc_open)
         ui_tvc_draw(is);
+    if (ui_tvp_open)
+        ui_tvp_draw(is);                        /* v74 */
     SDL_RenderSetClipRect(renderer, NULL);
 }
 
@@ -11468,7 +11993,16 @@ static int ui_tv_click(VideoState *is, int x, int y)
 {
     int sec, item;
 
-    if (ui_tv_on(is) && ui_tv_cap(is) && !ui_sf_mode && ui_tv_sbox_ok && !ui_tvc_open &&
+    if (ui_tv_on(is) && ui_tv_cap(is) && !ui_sf_mode && ui_tv_pbtn_ok && !ui_tvc_open && !ui_tvp_open &&
+        x >= ui_tv_pbtn.x && x < ui_tv_pbtn.x + ui_tv_pbtn.w && y >= ui_tv_pbtn.y && y < ui_tv_pbtn.y + ui_tv_pbtn.h) {
+        ui_tvp_open = 1;                        /* v74: the preferences icon: its menu opens */
+        ui_tvp_hover = -1;
+        ui_pv_request(NULL);
+        ui_tv_moving = 1;
+        is->force_refresh = 1;
+        return 1;
+    }
+    if (ui_tv_on(is) && ui_tv_cap(is) && !ui_sf_mode && ui_tv_sbox_ok && !ui_tvc_open && !ui_tvp_open &&
         x >= ui_tv_sbox.x && x < ui_tv_sbox.x + ui_tv_sbox.w && y >= ui_tv_sbox.y && y < ui_tv_sbox.y + ui_tv_sbox.h) {
         ui_tv_searching = 1;                    /* v65: a tap on the box: the caret blinks and the keys type into it */
         SDL_StartTextInput();
@@ -11722,10 +12256,24 @@ static int ui_tv_ctx_mouse(VideoState *is, SDL_Event *ev)
         return 0;
     if (!ui_tv_on(is)) {
         ui_tvc_open = 0;
+        ui_tvp_open = 0;
         return 0;
     }
     x = ev->type == SDL_MOUSEMOTION ? ev->motion.x : ev->button.x;
     y = ev->type == SDL_MOUSEMOTION ? ev->motion.y : ev->button.y;
+    if (ui_tvp_open) {                          /* v74: the menu of the small tiles owns the mouse until it closes */
+        r = ui_tvp_rect(is->width, is->height);
+        hit = ui_tvp_hit(&r, x, y);
+        if (ev->type == SDL_MOUSEMOTION)
+            ui_tvp_hover = hit;
+        else if (ev->button.button == SDL_BUTTON_LEFT && hit >= 0)
+            ui_tvp_pick(is, hit);
+        else
+            ui_tvp_open = 0;                    /* a click anywhere else closes it */
+        ui_wake();
+        is->force_refresh = 1;
+        return 1;
+    }
     if (ui_tvc_open) {
         r = ui_tvc_rect(is->width, is->height);
         hit = ui_tvc_hit(&r, x, y);
@@ -12538,7 +13086,7 @@ static void video_display(VideoState *is)
 
     if (ui_too_small() && (ui_menu_open || ui_prefs_open || ui_q_open || ui_info_open || ui_ctx_open || ui_tvc_open ||
                            (ui_vflow && ui_flow_video(is)) || ui_tv_audio)) {      /* v72: a song's tiles are always on (the row draws them with ui_vflow set): putting them away here put the row back on the playing item in every picture */
-        ui_menu_open = ui_prefs_open = ui_q_open = ui_info_open = ui_ctx_open = ui_tvc_open = 0;       /* v41 */
+        ui_menu_open = ui_prefs_open = ui_q_open = ui_info_open = ui_ctx_open = ui_tvc_open = ui_tvp_open = 0;       /* v41 */
         ui_tv_audio = 0;
         ui_vflow_auto = 0;
         ui_vflow_set(is, 0);
@@ -20638,6 +21186,11 @@ static void ui_wheel_action(VideoState *is, SDL_Event *ev)
     zone = ui_wheel_zone(is);
     if (ui_pip && !zone && !ui_tv_on(is) && ui_flow_on(is) && q_count > 1) {    /* v63: the miniplayer's music tiles: a swipe over them moves through the queue */
         ui_flow_swipe(is, ev, 1);
+        is->force_refresh = 1;
+        return;
+    }
+    if (cfg_tv_list && ui_tv_on(is) && !zone && !ui_sf_active(is) && ui_tv_list_wheel(ay)) {      /* v74: the List view scrolls up and down */
+        ui_tv_moving = 1;
         is->force_refresh = 1;
         return;
     }
