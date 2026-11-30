@@ -6,6 +6,10 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - `assets/logo.png`: the ffplay-custom logo, so a fresh setup does not end up with the plain badge.
 - `scripts/install.sh` installs the player, the media-controls helper, the app-menu launcher and the logo.
 
+## v77
+
+- List view small tiles: only the title under a tile (videos too); five tile sizes (two larger ones); the tile being dragged follows the size setting (8% larger than the tiles, not a fixed large size).
+
 ## v76
 
 - Small tiles: the search box and its buttons float as liquid glass. The tiles scroll up behind them and show through, blurred a little and bent at the rim, with a thin bright edge.

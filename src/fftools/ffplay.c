@@ -1365,7 +1365,7 @@ static double  ui_round_k(void)
 {
     return av_clipd(cfg_round, 0, 100) / 100.0;
 }
-static int     cfg_tv_size = 1;             /* v75: the size of the small tiles in the List view: 0 = smaller, 1 = small, 2 = large */
+static int     cfg_tv_size = 1;             /* v75: the size of the small tiles in the List view: 0 = smaller, 1 = small, 2 = large, v77: 3 = larger, 4 = largest */
 static int     cfg_tv_list = 0;             /* v74: the small tiles: 0 = Grid view (rows that scroll sideways), 1 = List view (scrolls up and down) */
 static int     cfg_pk_grid = 0, cfg_pk_sort = 0, cfg_pk_desc = 0, cfg_pk_thumbs = 1;      /* picker view and order; all of them are saved between runs */
 static int     cfg_picker = 1;              /* 1 = our own file picker, 0 = the system's dialog (zenity) (v44) */
@@ -1523,7 +1523,7 @@ static void settings_load(void)
         else if (sscanf(line, " tiles_view = %d", &n) == 1)
             cfg_tv_list = (n != 0);                 /* v74 */
         else if (sscanf(line, " tiles_size = %d", &n) == 1)
-            cfg_tv_size = av_clip(n, 0, 2);         /* v75 */
+            cfg_tv_size = av_clip(n, 0, 4);         /* v75 (v77: five sizes) */
         else if (sscanf(line, " crisp_text = %d", &n) == 1)
             cfg_crisp = (n != 0);
         else if (sscanf(line, " glass_tint = %d", &n) == 1)
@@ -1584,7 +1584,7 @@ static void settings_save(void)
     fprintf(f, "# 1 = in a file with close key frames the Left/Right keys step 1 second and land exactly on their time, 0 = ffplay's own seek (to a key frame) always\nexact_seek = %d\n\n", cfg_exact_seek);
     fprintf(f, "# 1 = Open File, Open Folder and Add to Queue use the player's own picker, 0 = the system's dialog (needs zenity)\npicker = %d\n\n", cfg_picker);
     fprintf(f, "# The file picker: 1 = grid view, 0 = list; sorted by 0 name, 1 modified, 2 size; 1 = the other way round\npicker_grid = %d\npicker_sort = %d\npicker_desc = %d\n# 1 = the grid view shows pictures from the videos, the covers of songs and a picture from inside each folder, 0 = icons only (Ctrl+T in the picker)\npicker_thumbs = %d\n\n", cfg_pk_grid, cfg_pk_sort, cfg_pk_desc, cfg_pk_thumbs);
-    fprintf(f, "# The small tiles (tiled queue view): 0 = Grid view, 1 = List view (smaller tiles, scrolling up and down); the size of the tiles in the List view: 0 = smaller, 1 = small, 2 = large\ntiles_view = %d\ntiles_size = %d\n\n", cfg_tv_list, cfg_tv_size);
+    fprintf(f, "# The small tiles (tiled queue view): 0 = Grid view, 1 = List view (smaller tiles, scrolling up and down); the size of the tiles in the List view: 0 = smaller, 1 = small, 2 = large, 3 = larger, 4 = largest\ntiles_view = %d\ntiles_size = %d\n\n", cfg_tv_list, cfg_tv_size);
     fprintf(f, "# How strong the smoked veil under the glass is (0 to 100), and how round the corners are (0 = square, 100 = as before)\nglass_tint = %d\nroundness = %d\n\n", cfg_tint, cfg_round);
     fprintf(f, "# Color of the filled part of the bars: red green blue (0 to 255 each)\nbar_color = %d %d %d\n\n",
             cfg_bar_r, cfg_bar_g, cfg_bar_b);
@@ -11429,7 +11429,7 @@ static void ui_tv_size_next(VideoState *is)
     int s;
     int64_t now = av_gettime_relative();
 
-    cfg_tv_size = (cfg_tv_size + 1) % 3;
+    cfg_tv_size = (cfg_tv_size + 1) % 5;        /* v77: five sizes */
     settings_save();
     ui_tv_lb_init = 1;
     ui_tv_lkey = -1;
@@ -11444,6 +11444,14 @@ typedef struct {
     int cols, tw, th, gx, gy, lab, cell, x0;
 } UiTvLL;
 
+/* v77: the size of the title under a tile of the List view (it grows a little with the tiles) */
+static int ui_tv_lpx(int sm)
+{
+    static const int pxs[2][5] = { { 11, 12, 13, 14, 15 }, { 11, 11, 11, 12, 13 } };
+
+    return pxs[sm ? 1 : 0][av_clip(cfg_tv_size, 0, 4)];
+}
+
 /* The size of a small tile in the List view and how many fit in a row. narrow: covers (square), not videos. center: the block of
    tiles is centred (browsing); otherwise it starts at the left margin, under the title of its section. */
 static void ui_tv_ll(int W, int sm, int narrow, int center, UiTvLL *L)
@@ -11451,14 +11459,18 @@ static void ui_tv_ll(int W, int sm, int narrow, int center, UiTvLL *L)
     int margin = 28, avail = W - 2 * margin, used;
 
     {                                           /* v75: three sizes (the middle one is what v74 had) */
-        static const int ths[2][3] = { { 46, 62, 80 }, { 34, 44, 56 } };
+        static const int ths[2][5] = { { 46, 62, 80, 104, 130 }, { 34, 44, 56, 72, 90 } };     /* v77: five sizes */
 
-        L->th = ths[sm ? 1 : 0][av_clip(cfg_tv_size, 0, 2)];
+        L->th = ths[sm ? 1 : 0][av_clip(cfg_tv_size, 0, 4)];
     }
     L->tw = narrow ? (int)(L->th * 1.1) : (int)(L->th * 1.78);
     L->gx = sm ? 8 : 12;
     L->gy = sm ? 6 : 8;
-    L->lab = sm ? 18 : (cfg_tv_size == 2 ? 25 : 22);
+    {                                           /* v77: the room for the title grows with the tiles */
+        static const int labs[2][5] = { { 22, 22, 25, 28, 31 }, { 18, 18, 18, 20, 22 } };
+
+        L->lab = labs[sm ? 1 : 0][av_clip(cfg_tv_size, 0, 4)];
+    }
     L->cols = FFMAX((avail + L->gx) / (L->tw + L->gx), 1);
     used = L->cols * L->tw + (L->cols - 1) * L->gx;
     L->x0 = center ? FFMAX((W - used) / 2, 4) : margin;
@@ -11469,7 +11481,7 @@ static void ui_tv_ll(int W, int sm, int narrow, int center, UiTvLL *L)
 static void ui_tv_list_items(VideoState *is, int sec, int count, int ytop, const UiTvLL *L, int sel, int64_t born,
                              int hov_sec, int hov_item, double dt, int64_t now, double ep, int cy_lo, int cy_hi, int sm)
 {
-    int W = is->width, vm = ui_flow_vmode, c, px = sm ? 11 : (cfg_tv_size == 2 ? 13 : cfg_tv_size == 0 ? 11 : 12);
+    int W = is->width, vm = ui_flow_vmode, c, px = ui_tv_lpx(sm);
 
     ui_tv_kinds();
     for (c = 0; c < count; c++) {
@@ -11571,7 +11583,8 @@ static void ui_tv_list_items(VideoState *is, int sec, int count, int ytop, const
             }
         }
         ui_tv_name(path, name, sizeof(name));
-        if (aud) {                                              /* only the title of a song; the matched letters move with it */
+        (void)aud;
+        {                                                       /* v77: only the title, of a video too; the matched letters move with it */
             int ol = (int)strlen(name), sft, k, nl;
 
             ui_tv_song(name);
@@ -12141,6 +12154,19 @@ static void ui_tv_draw(VideoState *is)
         } else {
             g.h = (int)FFMIN(H * 0.2, 140);
             g.w = asp > 0.0 ? (int)(g.h * asp) : g.h;
+            if (cfg_tv_list) {                  /* v77: in the List view it is the size of the tiles (a touch larger) */
+                UiTvLL gl;
+                int maxw;
+
+                ui_tv_ll(W, sm, !ui_tv_has_video(), 1, &gl);
+                maxw = (int)(gl.tw * 1.08 + 0.5);
+                g.h = (int)(gl.th * 1.08 + 0.5);
+                g.w = asp > 0.0 ? (int)(g.h * asp) : g.h;
+                if (g.w > maxw) {               /* a very wide picture: the same fit as in its place in the list */
+                    g.w = maxw;
+                    g.h = (int)(g.w / asp);
+                }
+            }
             g.x = ui_hov_x - g.w / 2;
             g.y = ui_hov_y - g.h / 2;
             ui_tv_tile(p, &g, 215, 255);
