@@ -6,6 +6,11 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - `assets/logo.png`: the ffplay-custom logo, so a fresh setup does not end up with the plain badge.
 - `scripts/install.sh` installs the player, the media-controls helper, the app-menu launcher and the logo.
 
+## v80
+
+- Video lengths on the tiles now use the same text, size and brightness as the titles. In v79 they could fall back to the pixel font because the player held only 8 text sizes; it holds 32 now.
+- Search is tighter: every typed word has to be found, and letters scattered over a name no longer count. It still allows small typos, letters left out of a word (wzkd finds Wizkid), words typed together (burnaboy finds Burna Boy) and missing apostrophes (dont finds Don't).
+
 ## v79
 
 - List view: the two smallest tile sizes are gone. Three sizes are left, all with titles; a saved size that was removed becomes the smallest one left.

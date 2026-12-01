@@ -3759,7 +3759,7 @@ static void ui_logo(int cx, int cy, int size)
 #include <time.h>
 
 /* ----- sharp text ----- */
-#define UI_FONTS_MAX 8
+#define UI_FONTS_MAX 32     /* v80: was 8; a size past the limit was drawn with the pixel font */
 #define UI_TEXT_CACHE 320
 static int ui_ttf_state = 0;            /* 0 = not tried yet, 1 = working, -1 = not available */
 static char ui_font_path[512];
@@ -9461,38 +9461,87 @@ static int ui_tv_lc(int c)
     return (c >= 'A' && c <= 'Z') ? c + 32 : c;
 }
 
-/* How well a title fits what was typed. 0 = it does not. hl[] gets 1 for every byte of the title that matches (whole UTF-8
-   letters). Every word typed is looked for as it is (best where a word starts), else its letters in order. */
+/* v80: the length in bytes of an apostrophe at s (' or the curly ones), or 0 */
+static int ui_tv_apos(const char *s)
+{
+    const unsigned char *u = (const unsigned char *)s;
+
+    if (u[0] == '\'')
+        return 1;
+    return u[0] == 0xE2 && u[1] == 0x80 && (u[2] == 0x98 || u[2] == 0x99) ? 3 : 0;
+}
+
+/* v80: how many letters have to be changed, added, left out or swapped with their neighbour to turn a (m) into b (n).
+   Both are 33 bytes at most. */
+static int ui_tv_edits(const char *a, int m, const char *b, int n)
+{
+    int d[34][34], i, j;
+
+    for (i = 0; i <= m; i++)
+        d[i][0] = i;
+    for (j = 0; j <= n; j++)
+        d[0][j] = j;
+    for (i = 1; i <= m; i++)
+        for (j = 1; j <= n; j++) {
+            int v = d[i - 1][j - 1] + (a[i - 1] != b[j - 1]);
+
+            v = FFMIN3(v, d[i - 1][j] + 1, d[i][j - 1] + 1);
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1])
+                v = FFMIN(v, d[i - 2][j - 2] + 1);
+            d[i][j] = v;
+        }
+    return d[m][n];
+}
+
+/* v80: the search. How well a title fits what was typed. 0 = it does not. hl[] gets 1 for every byte of the title that
+   matches. Every word typed has to be found: as it is, across a space, with letters left out of a word, or with a typo. */
 static int ui_tv_match(const char *name, const char *query, unsigned char *hl)
 {
-    char ln[UI_TV_HL];
-    int n = (int)strlen(name), score = 0, matched = 0, total = 0, words = 0, i;
+    char f[UI_TV_HL];                           /* the title: small letters, no apostrophes, a space for every other sign */
+    int at[UI_TV_HL];                           /* where each of these bytes is in the title */
+    int len = (int)strlen(name), n = 0, score = 0, words = 0, i;
     const char *q = query;
 
-    if (n > UI_TV_HL - 1)
-        n = UI_TV_HL - 1;
-    for (i = 0; i < n; i++)
-        ln[i] = (char)ui_tv_lc((unsigned char)name[i]);
+    if (len > UI_TV_HL - 1)
+        len = UI_TV_HL - 1;
+    for (i = 0; i < len; i++) {
+        int ap = ui_tv_apos(name + i);
+
+        if (ap) {
+            i += ap - 1;
+            continue;
+        }
+        f[n] = ui_tv_word_c((unsigned char)name[i]) ? (char)ui_tv_lc((unsigned char)name[i]) : ' ';
+        at[n++] = i;
+    }
     memset(hl, 0, UI_TV_HL);
     while (*q) {
         char w[96];
-        int m = 0, best = -1, bests = -1, p, k, cur;
+        int hit[96];                            /* the places in f that matched this word */
+        int m = 0, nh = 0, ws = 0, best = -1, bests = -1, p, e, k, c;
 
-        while (*q == ' ')
-            q++;
-        while (*q && *q != ' ' && m < (int)sizeof(w) - 1)
+        while (*q && (ui_tv_apos(q) || !ui_tv_word_c((unsigned char)*q)))
+            q += FFMAX(ui_tv_apos(q), 1);
+        while (*q && m < (int)sizeof(w) - 1) {
+            int ap = ui_tv_apos(q);
+
+            if (ap) {
+                q += ap;
+                continue;
+            }
+            if (!ui_tv_word_c((unsigned char)*q))
+                break;
             w[m++] = (char)ui_tv_lc((unsigned char)*q++);
-        w[m] = 0;
+        }
         if (!m)
             break;
         words++;
-        total += m;
-        for (p = 0; p + m <= n; p++) {          /* the word as it is: the best place for it */
-            int s;
+        for (p = 0; p + m <= n; p++) {          /* 1: the word as it is: the best place for it */
+            int first = p == 0 || f[p - 1] == ' ', s;
 
-            if (memcmp(ln + p, w, m))
+            if (memcmp(f + p, w, m) || (m <= 2 && !first))
                 continue;
-            s = 10 + (p == 0 ? 6 : 0) + ((p > 0 && (ln[p - 1] == ' ' || ln[p - 1] == '-' || ln[p - 1] == '_' || ln[p - 1] == '.')) ? 5 : 0);
+            s = 10 + (p == 0 ? 6 : 0) + (first ? 5 : 0);
             if (s > bests) {
                 bests = s;
                 best = p;
@@ -9500,35 +9549,83 @@ static int ui_tv_match(const char *name, const char *query, unsigned char *hl)
         }
         if (best >= 0) {
             for (k = 0; k < m; k++)
-                hl[best + k] = 1;
-            matched += m;
-            score += m * 12 + bests * 3;
-            continue;
+                hit[nh++] = best + k;
+            ws = m * 12 + bests * 3;
         }
-        cur = 0;                                /* else its letters in order */
-        for (k = 0; k < m; k++) {
-            for (p = cur; p < n; p++) {
-                if (((unsigned char)ln[p] & 0xC0) == 0x80 || ln[p] != w[k])
+        for (p = 0; !nh && m >= 4 && p < n; p++) {      /* 2: across spaces and dashes */
+            if (f[p] != w[0] || (p > 0 && f[p - 1] != ' '))
+                continue;
+            for (e = p, k = 0, c = 0; e < n && k < m; e++) {
+                if (f[e] == ' ')
                     continue;
-                break;
+                if (f[e] != w[k])
+                    break;
+                hit[c++] = e;
+                k++;
             }
-            if (p >= n)
-                continue;                       /* this letter is not there: the word only matches in part */
-            score += 4 - FFMIN(p - cur, 3);
-            matched++;
-            hl[p] = 1;
-            p++;
-            while (p < n && ((unsigned char)ln[p] & 0xC0) == 0x80)
-                hl[p++] = 1;
-            cur = p;
+            if (k == m) {
+                nh = c;
+                ws = m * 10 + 20;
+            }
         }
+        for (p = 0; !nh && m >= 4 && p < n; p = e + 1) {       /* 3: letters left out of one word */
+            for (e = p; e < n && f[e] != ' '; e++)
+                ;
+            if (e - p <= m || e - p > m + 3 || f[p] != w[0])
+                continue;
+            for (i = p, k = 0, c = 0; i < e && k < m; i++)
+                if (f[i] == w[k]) {
+                    hit[c++] = i;
+                    k++;
+                }
+            if (k == m) {
+                nh = c;
+                ws = m * 7;
+            }
+        }
+        if (!nh && m >= 4 && m <= 31) {         /* 4: a typo */
+            int allow = m >= 8 ? 2 : 1, bd = allow + 1, bp = 0, bl = 0;
+
+            for (p = 0; p < n; p = e + 1) {
+                int wl, l, lo, hi;
+
+                for (e = p; e < n && f[e] != ' '; e++)
+                    ;
+                wl = e - p;
+                if (wl < 3 || f[p] != w[0])
+                    continue;
+                lo = m >= 5 ? m - 1 : wl;       /* from 5 letters the start of a longer word counts too (still typing it) */
+                hi = m >= 5 ? m + 1 : wl;
+                lo = FFMIN(lo, wl);
+                hi = FFMIN(hi, wl);
+                for (l = lo; l <= hi; l++) {
+                    int d;
+
+                    if (l < m - allow || l > m + allow)
+                        continue;
+                    d = ui_tv_edits(w, m, f + p, l);
+                    if (d < bd) {
+                        bd = d;
+                        bp = p;
+                        bl = l;
+                    }
+                }
+            }
+            if (bd <= allow) {
+                for (k = 0; k < bl; k++)
+                    hit[nh++] = bp + k;
+                ws = FFMAX(m * 6 - bd * 8, 1);
+            }
+        }
+        if (!nh)
+            return 0;                           /* every word typed has to be there */
+        for (k = 0; k < nh; k++)
+            hl[at[hit[k]]] = 1;
+        score += ws;
     }
-    if (!words || matched == 0)
+    if (!words)
         return 0;
-    if (total <= 2 ? matched < total : matched * 100 < 70 * total)
-        return 0;
-    score -= (total - matched) * 6;
-    score -= n / 10;
+    score -= len / 10;
     return score > 0 ? score : 1;
 }
 
@@ -11523,7 +11620,7 @@ static void ui_tv_ll(int W, int sm, int narrow, int center, UiTvLL *L)
    00:29 or 05:25 (1:02:03 from an hour on), with a soft shadow so it reads on a bright picture too */
 static void ui_tv_len_draw(VideoState *is, const char *path, int play, const SDL_Rect *tile, int al, int sm)
 {
-    int px = sm ? (cfg_tv_size >= 4 ? 13 : 12) : (cfg_tv_size >= 4 ? 17 : 15), t, x, cy;
+    int px = ui_tv_lpx(sm), t, x, cy;          /* v80: the size of the title under the tile */
     double secs;
     char txt[24];
 
@@ -11544,8 +11641,7 @@ static void ui_tv_len_draw(VideoState *is, const char *path, int play, const SDL
     cy = tile->y + tile->h - 6 - px / 2 - 1;
     if (ui_text_width(txt, px) > tile->w - 12)
         return;                                 /* a very narrow picture: no room */
-    ui_label(x + 1, cy + 1, txt, px, 0, 0, 0, al * 200 / 255);
-    ui_label(x - 1, cy + 1, txt, px, 0, 0, 0, al * 90 / 255);
+    ui_label(x + 1, cy + 1, txt, px, 0, 0, 0, al * 170 / 255);          /* v80: one soft shadow */
     ui_label(x, cy, txt, px, 255, 255, 255, al);
 }
 
@@ -11653,7 +11749,7 @@ static void ui_tv_list_items(VideoState *is, int sec, int count, int ytop, const
             }
         }
         if (!aud && cfg_tv_size >= 3)                   /* v79: the length inside the tile, in the two largest sizes */
-            ui_tv_len_draw(is, path, play, &tile, la, sm);
+            ui_tv_len_draw(is, path, play, &tile, (int)(la * (sel_c ? 1.0 : 0.78 + 0.22 * lf)) * 70 / 100, sm);    /* v80: as strong as the title */
         if (L->lab > 0) {                                       /* v78: the two smallest sizes have no title (and no dot) under a tile */
             ui_tv_name(path, name, sizeof(name));
             (void)aud;

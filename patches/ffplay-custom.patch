@@ -843,7 +843,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2034,11407 @@
+@@ -1341,19 +2034,11503 @@
      return 0;
  }
  
@@ -1536,7 +1536,7 @@
 +static int ui_flow_release(VideoState *is, int x, int y);
 +static int ui_flow_snap_back(VideoState *is);
 +static int ui_ctrl_click(VideoState *is, int x);
- 
++
 +static int ui_mouse(VideoState *is, SDL_Event *ev)
 +{
 +    SDL_Rect sk, vo;
@@ -2576,7 +2576,7 @@
 +#include <time.h>
 +
 +/* ----- sharp text ----- */
-+#define UI_FONTS_MAX 8
++#define UI_FONTS_MAX 32     /* v80: was 8; a size past the limit was drawn with the pixel font */
 +#define UI_TEXT_CACHE 320
 +static int ui_ttf_state = 0;            /* 0 = not tried yet, 1 = working, -1 = not available */
 +static char ui_font_path[512];
@@ -3317,9 +3317,8 @@
 +    if (!ui_bd_tex)
 +        return;
 +    SDL_SetRenderTarget(renderer, ui_bd_tex);
-     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-     SDL_RenderClear(renderer);
--    if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
++    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
++    SDL_RenderClear(renderer);
 +    SDL_RenderCopyEx(renderer, is->vid_texture, NULL, NULL, 0, NULL, flip ? SDL_FLIP_VERTICAL : 0);
 +    ok = SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_ARGB8888, px, TW * 4) == 0;
 +    SDL_SetRenderTarget(renderer, prev);
@@ -4182,7 +4181,7 @@
 +    const char *names[10];
 +    char store[10][20];
 +    int sel, n = ui_pref_choices(row, names, store, &sel), i, total = 0;
-+
+ 
 +    for (i = 0; i < n; i++)
 +        total += ui_text_width(names[i], 14) + 8 + 3;
 +    return 2 * ui_pr_mg + ui_text_width(ui_pref_name[row], ui_pr_px) + 26 + UI_PREF_ICW + total;
@@ -4655,8 +4654,9 @@
 +    /* Draw the picture into a texture first, so it can be blurred for the glass */
 +    if (ui_scene_tex)
 +        SDL_SetRenderTarget(renderer, ui_scene_tex);
-+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-+    SDL_RenderClear(renderer);
+     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+     SDL_RenderClear(renderer);
+-    if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
 +    ui_live_ok = 0;                             /* set again if a video frame is copied for its tile in this drawing */
 +    if (!is)
 +        ui_blobs();
@@ -8280,38 +8280,87 @@
 +    return (c >= 'A' && c <= 'Z') ? c + 32 : c;
 +}
 +
-+/* How well a title fits what was typed. 0 = it does not. hl[] gets 1 for every byte of the title that matches (whole UTF-8
-+   letters). Every word typed is looked for as it is (best where a word starts), else its letters in order. */
++/* v80: the length in bytes of an apostrophe at s (' or the curly ones), or 0 */
++static int ui_tv_apos(const char *s)
++{
++    const unsigned char *u = (const unsigned char *)s;
++
++    if (u[0] == '\'')
++        return 1;
++    return u[0] == 0xE2 && u[1] == 0x80 && (u[2] == 0x98 || u[2] == 0x99) ? 3 : 0;
++}
++
++/* v80: how many letters have to be changed, added, left out or swapped with their neighbour to turn a (m) into b (n).
++   Both are 33 bytes at most. */
++static int ui_tv_edits(const char *a, int m, const char *b, int n)
++{
++    int d[34][34], i, j;
++
++    for (i = 0; i <= m; i++)
++        d[i][0] = i;
++    for (j = 0; j <= n; j++)
++        d[0][j] = j;
++    for (i = 1; i <= m; i++)
++        for (j = 1; j <= n; j++) {
++            int v = d[i - 1][j - 1] + (a[i - 1] != b[j - 1]);
++
++            v = FFMIN3(v, d[i - 1][j] + 1, d[i][j - 1] + 1);
++            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1])
++                v = FFMIN(v, d[i - 2][j - 2] + 1);
++            d[i][j] = v;
++        }
++    return d[m][n];
++}
++
++/* v80: the search. How well a title fits what was typed. 0 = it does not. hl[] gets 1 for every byte of the title that
++   matches. Every word typed has to be found: as it is, across a space, with letters left out of a word, or with a typo. */
 +static int ui_tv_match(const char *name, const char *query, unsigned char *hl)
 +{
-+    char ln[UI_TV_HL];
-+    int n = (int)strlen(name), score = 0, matched = 0, total = 0, words = 0, i;
++    char f[UI_TV_HL];                           /* the title: small letters, no apostrophes, a space for every other sign */
++    int at[UI_TV_HL];                           /* where each of these bytes is in the title */
++    int len = (int)strlen(name), n = 0, score = 0, words = 0, i;
 +    const char *q = query;
 +
-+    if (n > UI_TV_HL - 1)
-+        n = UI_TV_HL - 1;
-+    for (i = 0; i < n; i++)
-+        ln[i] = (char)ui_tv_lc((unsigned char)name[i]);
++    if (len > UI_TV_HL - 1)
++        len = UI_TV_HL - 1;
++    for (i = 0; i < len; i++) {
++        int ap = ui_tv_apos(name + i);
++
++        if (ap) {
++            i += ap - 1;
++            continue;
++        }
++        f[n] = ui_tv_word_c((unsigned char)name[i]) ? (char)ui_tv_lc((unsigned char)name[i]) : ' ';
++        at[n++] = i;
++    }
 +    memset(hl, 0, UI_TV_HL);
 +    while (*q) {
 +        char w[96];
-+        int m = 0, best = -1, bests = -1, p, k, cur;
++        int hit[96];                            /* the places in f that matched this word */
++        int m = 0, nh = 0, ws = 0, best = -1, bests = -1, p, e, k, c;
 +
-+        while (*q == ' ')
-+            q++;
-+        while (*q && *q != ' ' && m < (int)sizeof(w) - 1)
++        while (*q && (ui_tv_apos(q) || !ui_tv_word_c((unsigned char)*q)))
++            q += FFMAX(ui_tv_apos(q), 1);
++        while (*q && m < (int)sizeof(w) - 1) {
++            int ap = ui_tv_apos(q);
++
++            if (ap) {
++                q += ap;
++                continue;
++            }
++            if (!ui_tv_word_c((unsigned char)*q))
++                break;
 +            w[m++] = (char)ui_tv_lc((unsigned char)*q++);
-+        w[m] = 0;
++        }
 +        if (!m)
 +            break;
 +        words++;
-+        total += m;
-+        for (p = 0; p + m <= n; p++) {          /* the word as it is: the best place for it */
-+            int s;
++        for (p = 0; p + m <= n; p++) {          /* 1: the word as it is: the best place for it */
++            int first = p == 0 || f[p - 1] == ' ', s;
 +
-+            if (memcmp(ln + p, w, m))
++            if (memcmp(f + p, w, m) || (m <= 2 && !first))
 +                continue;
-+            s = 10 + (p == 0 ? 6 : 0) + ((p > 0 && (ln[p - 1] == ' ' || ln[p - 1] == '-' || ln[p - 1] == '_' || ln[p - 1] == '.')) ? 5 : 0);
++            s = 10 + (p == 0 ? 6 : 0) + (first ? 5 : 0);
 +            if (s > bests) {
 +                bests = s;
 +                best = p;
@@ -8319,35 +8368,83 @@
 +        }
 +        if (best >= 0) {
 +            for (k = 0; k < m; k++)
-+                hl[best + k] = 1;
-+            matched += m;
-+            score += m * 12 + bests * 3;
-+            continue;
++                hit[nh++] = best + k;
++            ws = m * 12 + bests * 3;
 +        }
-+        cur = 0;                                /* else its letters in order */
-+        for (k = 0; k < m; k++) {
-+            for (p = cur; p < n; p++) {
-+                if (((unsigned char)ln[p] & 0xC0) == 0x80 || ln[p] != w[k])
++        for (p = 0; !nh && m >= 4 && p < n; p++) {      /* 2: across spaces and dashes */
++            if (f[p] != w[0] || (p > 0 && f[p - 1] != ' '))
++                continue;
++            for (e = p, k = 0, c = 0; e < n && k < m; e++) {
++                if (f[e] == ' ')
 +                    continue;
-+                break;
++                if (f[e] != w[k])
++                    break;
++                hit[c++] = e;
++                k++;
 +            }
-+            if (p >= n)
-+                continue;                       /* this letter is not there: the word only matches in part */
-+            score += 4 - FFMIN(p - cur, 3);
-+            matched++;
-+            hl[p] = 1;
-+            p++;
-+            while (p < n && ((unsigned char)ln[p] & 0xC0) == 0x80)
-+                hl[p++] = 1;
-+            cur = p;
++            if (k == m) {
++                nh = c;
++                ws = m * 10 + 20;
++            }
 +        }
++        for (p = 0; !nh && m >= 4 && p < n; p = e + 1) {       /* 3: letters left out of one word */
++            for (e = p; e < n && f[e] != ' '; e++)
++                ;
++            if (e - p <= m || e - p > m + 3 || f[p] != w[0])
++                continue;
++            for (i = p, k = 0, c = 0; i < e && k < m; i++)
++                if (f[i] == w[k]) {
++                    hit[c++] = i;
++                    k++;
++                }
++            if (k == m) {
++                nh = c;
++                ws = m * 7;
++            }
++        }
++        if (!nh && m >= 4 && m <= 31) {         /* 4: a typo */
++            int allow = m >= 8 ? 2 : 1, bd = allow + 1, bp = 0, bl = 0;
++
++            for (p = 0; p < n; p = e + 1) {
++                int wl, l, lo, hi;
++
++                for (e = p; e < n && f[e] != ' '; e++)
++                    ;
++                wl = e - p;
++                if (wl < 3 || f[p] != w[0])
++                    continue;
++                lo = m >= 5 ? m - 1 : wl;       /* from 5 letters the start of a longer word counts too (still typing it) */
++                hi = m >= 5 ? m + 1 : wl;
++                lo = FFMIN(lo, wl);
++                hi = FFMIN(hi, wl);
++                for (l = lo; l <= hi; l++) {
++                    int d;
++
++                    if (l < m - allow || l > m + allow)
++                        continue;
++                    d = ui_tv_edits(w, m, f + p, l);
++                    if (d < bd) {
++                        bd = d;
++                        bp = p;
++                        bl = l;
++                    }
++                }
++            }
++            if (bd <= allow) {
++                for (k = 0; k < bl; k++)
++                    hit[nh++] = bp + k;
++                ws = FFMAX(m * 6 - bd * 8, 1);
++            }
++        }
++        if (!nh)
++            return 0;                           /* every word typed has to be there */
++        for (k = 0; k < nh; k++)
++            hl[at[hit[k]]] = 1;
++        score += ws;
 +    }
-+    if (!words || matched == 0)
++    if (!words)
 +        return 0;
-+    if (total <= 2 ? matched < total : matched * 100 < 70 * total)
-+        return 0;
-+    score -= (total - matched) * 6;
-+    score -= n / 10;
++    score -= len / 10;
 +    return score > 0 ? score : 1;
 +}
 +
@@ -10342,7 +10439,7 @@
 +   00:29 or 05:25 (1:02:03 from an hour on), with a soft shadow so it reads on a bright picture too */
 +static void ui_tv_len_draw(VideoState *is, const char *path, int play, const SDL_Rect *tile, int al, int sm)
 +{
-+    int px = sm ? (cfg_tv_size >= 4 ? 13 : 12) : (cfg_tv_size >= 4 ? 17 : 15), t, x, cy;
++    int px = ui_tv_lpx(sm), t, x, cy;          /* v80: the size of the title under the tile */
 +    double secs;
 +    char txt[24];
 +
@@ -10363,8 +10460,7 @@
 +    cy = tile->y + tile->h - 6 - px / 2 - 1;
 +    if (ui_text_width(txt, px) > tile->w - 12)
 +        return;                                 /* a very narrow picture: no room */
-+    ui_label(x + 1, cy + 1, txt, px, 0, 0, 0, al * 200 / 255);
-+    ui_label(x - 1, cy + 1, txt, px, 0, 0, 0, al * 90 / 255);
++    ui_label(x + 1, cy + 1, txt, px, 0, 0, 0, al * 170 / 255);          /* v80: one soft shadow */
 +    ui_label(x, cy, txt, px, 255, 255, 255, al);
 +}
 +
@@ -10472,7 +10568,7 @@
 +            }
 +        }
 +        if (!aud && cfg_tv_size >= 3)                   /* v79: the length inside the tile, in the two largest sizes */
-+            ui_tv_len_draw(is, path, play, &tile, la, sm);
++            ui_tv_len_draw(is, path, play, &tile, (int)(la * (sel_c ? 1.0 : 0.78 + 0.22 * lf)) * 70 / 100, sm);    /* v80: as strong as the title */
 +        if (L->lab > 0) {                                       /* v78: the two smallest sizes have no title (and no dot) under a tile */
 +            ui_tv_name(path, name, sizeof(name));
 +            (void)aud;
@@ -12257,7 +12353,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +13537,14 @@
+@@ -1456,9 +13633,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -12272,7 +12368,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1494,9 +13580,11 @@
+@@ -1494,9 +13676,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -12287,7 +12383,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1757,6 +13845,30 @@
+@@ -1757,6 +13941,30 @@
      return 0;
  }
  
@@ -12318,7 +12414,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +13884,11 @@
+@@ -1772,6 +13980,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -12330,7 +12426,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +14158,11 @@
+@@ -2041,6 +14254,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -12342,7 +12438,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2430,7 +14552,7 @@
+@@ -2430,7 +14648,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -12351,7 +12447,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2451,12 +14573,24 @@
+@@ -2451,12 +14669,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -12378,7 +12474,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2669,7 +14803,8 @@
+@@ -2669,7 +14899,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -12388,7 +12484,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +14869,14 @@
+@@ -2734,6 +14965,14 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -12403,7 +12499,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +14992,7 @@
+@@ -2849,6 +15088,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -12411,7 +12507,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +15090,10 @@
+@@ -2946,6 +15186,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -12422,7 +12518,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +15113,19 @@
+@@ -2965,6 +15209,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -12442,7 +12538,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +15161,14 @@
+@@ -3000,8 +15257,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -12459,7 +12555,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +15224,10 @@
+@@ -3057,6 +15320,10 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -12470,7 +12566,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +15282,10 @@
+@@ -3111,8 +15378,10 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -12482,7 +12578,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +15297,7 @@
+@@ -3124,7 +15393,7 @@
      return is;
  }
  
@@ -12491,7 +12587,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +15376,83 @@
+@@ -3203,13 +15472,83 @@
  }
  
  
@@ -12547,8 +12643,9 @@
 +        ui_pip_left_fs();
 +    if (!is_full_screen && ui_maxed)
 +        ui_max_set(1);
-+}
-+
+ }
+ 
+-static void toggle_audio_display(VideoState *is)
 +/* A double tap in the picture: window or filled window -> complete full screen (no bars at all) -> the filled window,
 +   with the title bar and the panel of the window manager, where the corners can be dragged -> complete full screen... */
 +static void ui_fs_cycle(VideoState *is)
@@ -12569,14 +12666,13 @@
 +        is_full_screen = 1;
 +        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 +    }
- }
- 
--static void toggle_audio_display(VideoState *is)
++}
++
 +static av_unused void toggle_audio_display(VideoState *is)
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +15464,4999 @@
+@@ -3221,24 +15560,4999 @@
      }
  }
  
@@ -17579,7 +17675,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +20484,1041 @@
+@@ -3266,6 +20580,1041 @@
  }
  
  /* handle an event sent by the GUI */
@@ -18621,7 +18717,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +21527,104 @@
+@@ -3274,86 +21623,104 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -18776,7 +18872,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +21641,86 @@
+@@ -3370,40 +21737,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -18875,7 +18971,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +21757,23 @@
+@@ -3440,9 +21853,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -18899,7 +18995,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +21783,21 @@
+@@ -3452,9 +21879,21 @@
              }
              break;
          case SDL_QUIT:
@@ -18922,7 +19018,7 @@
          default:
              break;
          }
-@@ -3524,17 +21867,70 @@
+@@ -3524,17 +21963,70 @@
      return 0;
  }
  
@@ -19000,7 +19096,7 @@
  
      return 0;
  }
-@@ -3678,13 +22074,7 @@
+@@ -3678,13 +22170,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -19015,7 +19111,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,6 +22090,21 @@
+@@ -3700,6 +22186,21 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -19037,7 +19133,7 @@
      if (SDL_Init (flags)) {
          av_log(NULL, AV_LOG_FATAL, "Could not initialize SDL - %s\n", SDL_GetError());
          av_log(NULL, AV_LOG_FATAL, "(Did you set the DISPLAY variable?)\n");
-@@ -3717,10 +22122,9 @@
+@@ -3717,10 +22218,9 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
@@ -19049,7 +19145,7 @@
  
  #ifdef SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR
          SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
-@@ -3728,7 +22132,7 @@
+@@ -3728,7 +22228,7 @@
          window = SDL_CreateWindow(program_name, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, default_width, default_height, flags);
          SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
          if (window) {
@@ -19058,7 +19154,7 @@
              if (!renderer) {
                  av_log(NULL, AV_LOG_WARNING, "Failed to initialize a hardware accelerated renderer: %s\n", SDL_GetError());
                  renderer = SDL_CreateRenderer(window, -1, 0);
-@@ -3742,15 +22146,105 @@
+@@ -3742,15 +22242,105 @@
              av_log(NULL, AV_LOG_FATAL, "Failed to create window or renderer: %s", SDL_GetError());
              do_exit(NULL);
          }
