@@ -6,6 +6,7 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - `assets/logo.png`: the ffplay-custom logo, so a fresh setup does not end up with the plain badge.
 - `scripts/install.sh` installs the player, the media-controls helper, the app-menu launcher and the logo.
 
+## v81: the idle screen makes room in a small window: Open Media, Queue, Media Info and Preferences grow the window around its centre and put it back when they close; the idle menu always fits (Quit is no longer cut off); hovering Queue or Media Info in a small window no longer opens a cramped panel
 ## v80
 
 - Video lengths on the tiles now use the same text, size and brightness as the titles. In v79 they could fall back to the pixel font because the player held only 8 text sizes; it holds 32 now.
