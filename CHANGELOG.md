@@ -2,6 +2,11 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
+## Repository (after v82)
+- Settings table: every setting is one line in a table that loading, saving and resetting all read. Old settings files load as before; a folder path with a comma is no longer changed.
+- Split colours: new settings.conf lines seek_color, volume_color and glass_color (red green blue, or follow = the accent color); they follow the accent until set.
+- New colour presets (Accent color): Bubblegum, Hot Pink, Sakura, Orchid, Sunset, Mint, Electric Cyan, Gold, Teal, Gray, in place of Blue, Green, Red and Amber. A new settings file starts with Hot Pink; a saved bar_color is kept.
+
 ## Repository (after v22)
 - `assets/logo.png`: the ffplay-custom logo, so a fresh setup does not end up with the plain badge.
 - `scripts/install.sh` installs the player, the media-controls helper, the app-menu launcher and the logo.

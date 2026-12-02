@@ -1370,7 +1370,26 @@ static int     cfg_tv_list = 0;             /* v74: the small tiles: 0 = Grid vi
 static int     cfg_pk_grid = 0, cfg_pk_sort = 0, cfg_pk_desc = 0, cfg_pk_thumbs = 1;      /* picker view and order; all of them are saved between runs */
 static int     cfg_picker = 1;              /* 1 = our own file picker, 0 = the system's dialog (zenity) (v44) */
 static int     cfg_exact_seek = 1;          /* 1 = in a file with close key frames the Left/Right steps land exactly on their time (v41) */
-static int     cfg_bar_r = 84, cfg_bar_g = 120, cfg_bar_b = 168;   /* bar color */
+#define UI_ACCENT_DEF 0xE8488C          /* v82: the accent a new settings file starts with (Hot Pink); a saved bar_color is kept */
+static int     cfg_bar_r = 0xE8, cfg_bar_g = 0x48, cfg_bar_b = 0x8C;   /* the accent color (the bar_color line) */
+/* v82: the other colours. -1 = follows the accent, otherwise 0xRRGGBB */
+static int     cfg_seekc = -1;              /* the filled part of the seek bar */
+static int     cfg_volc = -1;               /* the filled part of the volume bar */
+static int     cfg_glassc = -1;             /* the tint under the glass of menus and panels (how strong it is: cfg_tint) */
+
+/* v82: the red, green and blue of one of those colours (the accent if it has none of its own) */
+static void ui_col_pick(int packed, int *r, int *g, int *b)
+{
+    if (packed < 0) {
+        *r = cfg_bar_r;
+        *g = cfg_bar_g;
+        *b = cfg_bar_b;
+    } else {
+        *r = (packed >> 16) & 255;
+        *g = (packed >> 8) & 255;
+        *b = packed & 255;
+    }
+}
 static int     cfg_remember_volume = 1;     /* 1 = remember the volume between runs */
 static int     cfg_quit_when_done = 0;      /* 1 = quit when the queue ends */
 static int     cfg_wheel = 2;               /* scroll action (wheel and two finger swipes): 0 = seek, 1 = volume, 2 = navigation */
@@ -1430,49 +1449,179 @@ static void ui_key_save(FILE *f);
 static void ui_key_load(void);
 static char    cfg_font[512] = "";          /* font file, empty = the system font */
 
-/* Text written to a new settings file, so there is something to edit */
-static const char *settings_default_text =
-    "# ffplay-custom settings. Lines starting with # are ignored.\n"
-    "# Change a value, save the file, and start ffplay-custom again.\n"
-    "\n"
-    "# Volume change for each Up/Down press (the scale is 0 to 128)\n"
-    "volume_step = 2\n"
-    "\n"
-    "# Seconds without mouse movement before the bars and cursor hide\n"
-    "hide_seconds = 4\n"
-    "\n"
-    "# 1 = always open fullscreen, 0 = open in a window\n"
-    "fullscreen = 1\n"
-    "\n"
-    "# Color of the filled part of the bars: red green blue (0 to 255 each)\n"
-    "bar_color = 84 120 168\n"
-    "\n"
-    "# 1 = remember the volume between runs, 0 = always start at full volume\n"
-    "remember_volume = 1\n"
-    "\n"
-    "# 1 = quit when the queue ends, 0 = show the idle screen\n"
-    "quit_when_done = 0\n"
-    "\n"
-    "# Scroll action (mouse wheel and two finger swipes up and down): 0 = seek by the seek step, 1 = volume, 2 = navigation (a swipe up opens the tiled view)\n"
-    "scroll_action = 2\n"
-    "\n"
-    "# File picker: 0 = name, 1 = modified, 2 = size; picker_desc = 1 for the other way round\n"
-    "picker_grid = 0\n"
-    "picker_sort = 0\n"
-    "picker_desc = 0\n"
-    "\n"
-    "# Font file for the text (leave empty to use the system font)\n"
-    "font =\n";
+/* ---- v82: the settings table. One line for each setting: its name in the file, its type, the variable, the default,
+   the range, how big the text is (for a text setting) and a note that is written above it in the file. Loading,
+   saving and putting back the default all read this table, so a new setting is one new line here.
+   A setting without a note is only read (an old setting that is not used any more). ---- */
+enum { ST_INT, ST_BOOL, ST_SECS, ST_ACCENT, ST_RGB, ST_STR };
+
+typedef struct {
+    const char *key;        /* the name in settings.conf */
+    int type;               /* ST_INT a number, ST_BOOL 0 or 1, ST_SECS seconds (kept in microseconds), ST_ACCENT the three cfg_bar
+                               numbers, ST_RGB a color that may follow the accent, ST_STR text */
+    void *ptr;              /* the variable (ST_ACCENT: not used) */
+    int def, lo, hi;        /* the default and the range. ST_SECS: milliseconds. ST_ACCENT and ST_RGB: def is 0xRRGGBB, -1 = follows the accent */
+    int size;               /* ST_STR: the size of the buffer */
+    const char *note;       /* written above the setting in the file */
+} Setting;
+
+static const Setting settings_table[] = {
+    { "volume_step", ST_INT, &cfg_vol_step, 2, 1, 32, 0,
+      "Volume change for each Up/Down press (the scale is 0 to 128)" },
+    { "hide_seconds", ST_SECS, &cfg_hide_delay, 4000, 500, 3600000, 0,
+      "Seconds without mouse movement before the bars and cursor hide" },
+    { "fullscreen", ST_BOOL, &cfg_fullscreen, 1, 0, 1, 0,
+      "1 = open in the conventional full screen (the window that fills the screen under the panel; a double tap goes to complete full screen), 0 = open in a normal window" },
+    { "exact_seek", ST_BOOL, &cfg_exact_seek, 1, 0, 1, 0,
+      "1 = in a file with close key frames the Left/Right keys step 1 second and land exactly on their time, 0 = ffplay's own seek (to a key frame) always" },
+    { "picker", ST_BOOL, &cfg_picker, 1, 0, 1, 0,
+      "1 = Open File, Open Folder and Add to Queue use the player's own picker, 0 = the system's dialog (needs zenity)" },
+    { "picker_grid", ST_BOOL, &cfg_pk_grid, 0, 0, 1, 0,
+      "The file picker: 1 = grid view, 0 = list" },
+    { "picker_sort", ST_INT, &cfg_pk_sort, 0, 0, 2, 0,
+      "The file picker is sorted by 0 = name, 1 = modified, 2 = size" },
+    { "picker_desc", ST_BOOL, &cfg_pk_desc, 0, 0, 1, 0,
+      "The file picker: 1 = the other way round" },
+    { "picker_thumbs", ST_BOOL, &cfg_pk_thumbs, 1, 0, 1, 0,
+      "1 = the grid view shows pictures from the videos, the covers of songs and a picture from inside each folder, 0 = icons only (Ctrl+T in the picker)" },
+    { "tiles_view", ST_BOOL, &cfg_tv_list, 0, 0, 1, 0,
+      "The small tiles (tiled queue view): 0 = Grid view, 1 = List view (smaller tiles, scrolling up and down)" },
+    { "tiles_size", ST_INT, &cfg_tv_size, 2, 2, 4, 0,
+      "The size of the tiles in the List view: 2 = large, 3 = larger, 4 = largest" },
+    { "crisp_text", ST_BOOL, &cfg_crisp, 1, 0, 1, 0, NULL },
+    { "glass_tint", ST_INT, &cfg_tint, 50, 0, 100, 0,
+      "How strong the smoked veil under the glass is (0 to 100)" },
+    { "roundness", ST_INT, &cfg_round, 100, 0, 100, 0,
+      "How round the corners are (0 = square, 100 = as before)" },
+    { "bar_color", ST_ACCENT, NULL, UI_ACCENT_DEF, 0, 0, 0,
+      "The accent color (dots, glows and everything that has no color of its own): red green blue (0 to 255 each)" },
+    { "seek_color", ST_RGB, &cfg_seekc, -1, 0, 0, 0,
+      "Color of the filled part of the seek bar: red green blue (0 to 255 each), or follow = the accent color" },
+    { "volume_color", ST_RGB, &cfg_volc, -1, 0, 0, 0,
+      "Color of the filled part of the volume bar: red green blue (0 to 255 each), or follow = the accent color" },
+    { "glass_color", ST_RGB, &cfg_glassc, -1, 0, 0, 0,
+      "Color of the tint under the glass of menus and panels: red green blue (0 to 255 each), or follow = the accent color" },
+    { "remember_volume", ST_BOOL, &cfg_remember_volume, 1, 0, 1, 0,
+      "1 = remember the volume between runs, 0 = always start at full volume" },
+    { "quit_when_done", ST_BOOL, &cfg_quit_when_done, 0, 0, 1, 0,
+      "1 = quit when the queue ends, 0 = show the idle screen" },
+    { "scroll_action", ST_INT, &cfg_wheel, 2, 0, 2, 0,
+      "Scroll action (mouse wheel and two finger swipes up and down): 0 = seek by the seek step, 1 = volume, 2 = navigation (a swipe up opens the tiled view)" },
+    { "crossfade", ST_INT, &cfg_crossfade, 0, 0, 10, 0,
+      "Seconds the end of one item and the start of the next overlap (0 = off, 10 at most)" },
+    { "music_folder", ST_STR, cfg_music_dir, 0, 0, 0, sizeof(cfg_music_dir),
+      "Folder the search of the tiled queue view looks in for music (empty = the system's Music folder)" },
+    { "video_folder", ST_STR, cfg_video_dir, 0, 0, 0, sizeof(cfg_video_dir),
+      "Folder the search of the tiled queue view looks in for videos (empty = the system's Videos folder)" },
+    { "font", ST_STR, cfg_font, 0, 0, 0, sizeof(cfg_font),
+      "Font file for the text (leave empty to use the system font)" }
+};
+#define SETTINGS_N ((int)FF_ARRAY_ELEMS(settings_table))
+
+/* The value of one setting, as it is written in the file */
+static void setting_text(const Setting *s, char *out, size_t n)
+{
+    int v;
+
+    switch (s->type) {
+    case ST_SECS:
+        snprintf(out, n, "%g", *(int64_t *)s->ptr / 1000000.0);
+        break;
+    case ST_ACCENT:
+        snprintf(out, n, "%d %d %d", cfg_bar_r, cfg_bar_g, cfg_bar_b);
+        break;
+    case ST_RGB:
+        v = *(int *)s->ptr;
+        if (v < 0)
+            snprintf(out, n, "follow");
+        else
+            snprintf(out, n, "%d %d %d", (v >> 16) & 255, (v >> 8) & 255, v & 255);
+        break;
+    case ST_STR:
+        snprintf(out, n, "%s", (char *)s->ptr);
+        break;
+    default:
+        snprintf(out, n, "%d", *(int *)s->ptr);
+        break;
+    }
+}
+
+/* Set one setting from the text after the = (a value that makes no sense leaves the setting as it was) */
+static void setting_parse(const Setting *s, const char *val)
+{
+    char tmp[512], *p;
+    double d;
+    int n, r, g, b;
+
+    snprintf(tmp, sizeof(tmp), "%s", val);
+    for (p = tmp; *p; p++)                      /* colors may be written with commas too */
+        if (*p == ',' && (s->type == ST_ACCENT || s->type == ST_RGB))
+            *p = ' ';
+    n = (int)strlen(tmp);
+    while (n > 0 && (tmp[n - 1] == ' ' || tmp[n - 1] == '\n' || tmp[n - 1] == '\r' || tmp[n - 1] == '\t'))
+        tmp[--n] = 0;                           /* no spaces or line end at the end */
+
+    switch (s->type) {
+    case ST_SECS:
+        if (sscanf(tmp, "%lf", &d) == 1)
+            *(int64_t *)s->ptr = (int64_t)(av_clipd(d * 1000.0, s->lo, s->hi) * 1000.0);
+        break;
+    case ST_BOOL:
+        if (sscanf(tmp, "%d", &n) == 1)
+            *(int *)s->ptr = (n != 0);
+        break;
+    case ST_ACCENT:
+        if (sscanf(tmp, "%d %d %d", &r, &g, &b) == 3) {
+            cfg_bar_r = av_clip(r, 0, 255);
+            cfg_bar_g = av_clip(g, 0, 255);
+            cfg_bar_b = av_clip(b, 0, 255);
+        }
+        break;
+    case ST_RGB:
+        if (strstr(tmp, "follow"))
+            *(int *)s->ptr = -1;
+        else if (sscanf(tmp, "%d %d %d", &r, &g, &b) == 3)
+            *(int *)s->ptr = (av_clip(r, 0, 255) << 16) | (av_clip(g, 0, 255) << 8) | av_clip(b, 0, 255);
+        break;
+    case ST_STR:
+        snprintf((char *)s->ptr, s->size, "%s", tmp);
+        break;
+    default:
+        if (sscanf(tmp, "%d", &n) == 1)
+            *(int *)s->ptr = av_clip(n, s->lo, s->hi);
+        break;
+    }
+}
+
+/* Put one setting back to its default (the Preferences page will use this for its reset buttons) */
+static av_unused void setting_reset(const Setting *s)
+{
+    switch (s->type) {
+    case ST_SECS:
+        *(int64_t *)s->ptr = (int64_t)s->def * 1000;
+        break;
+    case ST_ACCENT:
+        ui_col_pick(s->def, &cfg_bar_r, &cfg_bar_g, &cfg_bar_b);
+        break;
+    case ST_STR:
+        ((char *)s->ptr)[0] = 0;
+        break;
+    default:
+        *(int *)s->ptr = s->def;
+        break;
+    }
+}
+
+static void settings_save(void);
 
 /* Read the settings file. If there is none yet, write one with the defaults. */
 static void settings_load(void)
 {
-    char path[1024], line[256];
+    char path[1024], line[1024];
     const char *home = getenv("HOME");
-    char *p;
+    char *key, *val, *eq, *end;
     FILE *f;
-    double d;
-    int n, r, g, b;
+    int i;
 
     if (!home)
         return;
@@ -1485,76 +1634,28 @@ static void settings_load(void)
 
     f = fopen(path, "r");
     if (!f) {
-        /* No file yet: write the defaults */
-        f = fopen(path, "w");
-        if (f) {
-            fputs(settings_default_text, f);
-            fclose(f);
-        }
+        settings_save();                        /* No file yet: write the defaults */
         return;
     }
 
     while (fgets(line, sizeof(line), f)) {
-        /* Let colors be written with commas too */
-        for (p = line; *p; p++)
-            if (*p == ',')
-                *p = ' ';
-
-        if (sscanf(line, " seek_seconds = %lf", &d) == 1)
-            (void)d;                    /* v39: the seek step is ffplay's own now; an old line is ignored */
-        else if (sscanf(line, " volume_step = %d", &n) == 1)
-            cfg_vol_step = av_clip(n, 1, 32);
-        else if (sscanf(line, " hide_seconds = %lf", &d) == 1)
-            cfg_hide_delay = (int64_t)(av_clipd(d, 0.5, 3600.0) * 1000000);
-        else if (sscanf(line, " fullscreen = %d", &n) == 1)
-            cfg_fullscreen = (n != 0);
-        else if (sscanf(line, " exact_seek = %d", &n) == 1)
-            cfg_exact_seek = (n != 0);
-        else if (sscanf(line, " picker = %d", &n) == 1)
-            cfg_picker = (n != 0);
-        else if (sscanf(line, " picker_grid = %d", &n) == 1)
-            cfg_pk_grid = (n != 0);
-        else if (sscanf(line, " picker_sort = %d", &n) == 1)
-            cfg_pk_sort = av_clip(n, 0, 2);
-        else if (sscanf(line, " picker_desc = %d", &n) == 1)
-            cfg_pk_desc = (n != 0);
-        else if (sscanf(line, " picker_thumbs = %d", &n) == 1)
-            cfg_pk_thumbs = (n != 0);
-        else if (sscanf(line, " tiles_view = %d", &n) == 1)
-            cfg_tv_list = (n != 0);                 /* v74 */
-        else if (sscanf(line, " tiles_size = %d", &n) == 1)
-            cfg_tv_size = av_clip(n, 2, 4);         /* v79: three sizes; a size that was removed becomes the smallest left */
-        else if (sscanf(line, " crisp_text = %d", &n) == 1)
-            cfg_crisp = (n != 0);
-        else if (sscanf(line, " glass_tint = %d", &n) == 1)
-            cfg_tint = av_clip(n, 0, 100);
-        else if (sscanf(line, " roundness = %d", &n) == 1)
-            cfg_round = av_clip(n, 0, 100);
-        else if (sscanf(line, " bar_color = %d %d %d", &r, &g, &b) == 3) {
-            cfg_bar_r = av_clip(r, 0, 255);
-            cfg_bar_g = av_clip(g, 0, 255);
-            cfg_bar_b = av_clip(b, 0, 255);
-        } else if (sscanf(line, " remember_volume = %d", &n) == 1)
-            cfg_remember_volume = (n != 0);
-        else if (sscanf(line, " quit_when_done = %d", &n) == 1)
-            cfg_quit_when_done = (n != 0);
-        else if (sscanf(line, " scroll_action = %d", &n) == 1)
-            cfg_wheel = av_clip(n, 0, 2);
-        else if (sscanf(line, " crossfade = %d", &n) == 1)
-            cfg_crossfade = av_clip(n, 0, 10);
-        else if (sscanf(line, " music_folder = %399[^\n]", cfg_music_dir) == 1) {
-            n = (int)strlen(cfg_music_dir);
-            while (n > 0 && cfg_music_dir[n - 1] == ' ')
-                cfg_music_dir[--n] = 0;
-        } else if (sscanf(line, " video_folder = %399[^\n]", cfg_video_dir) == 1) {
-            n = (int)strlen(cfg_video_dir);
-            while (n > 0 && cfg_video_dir[n - 1] == ' ')
-                cfg_video_dir[--n] = 0;
-        } else if (sscanf(line, " font = %400[^\n]", cfg_font) == 1) {
-            n = (int)strlen(cfg_font);
-            while (n > 0 && cfg_font[n - 1] == ' ')
-                cfg_font[--n] = 0;
-        }
+        key = line;
+        while (*key == ' ' || *key == '\t')
+            key++;
+        eq = strchr(key, '=');
+        if (*key == '#' || !eq)
+            continue;                           /* a note, or not a setting */
+        val = eq + 1;
+        while (*val == ' ' || *val == '\t')
+            val++;
+        for (end = eq; end > key && (end[-1] == ' ' || end[-1] == '\t'); end--)
+            ;
+        *end = 0;                               /* the name ends here */
+        for (i = 0; i < SETTINGS_N; i++)
+            if (!strcmp(key, settings_table[i].key)) {
+                setting_parse(&settings_table[i], val);
+                break;
+            }                                   /* (a name that is not in the table, such as an old seek_seconds, is ignored) */
     }
     fclose(f);
 
@@ -1565,9 +1666,10 @@ static void settings_load(void)
 /* Write all the settings back to the file (the Preferences panel uses this) */
 static void settings_save(void)
 {
-    char path[1024];
+    char path[1024], val[512];
     const char *home = getenv("HOME");
     FILE *f;
+    int i;
 
     if (!home)
         return;
@@ -1577,27 +1679,15 @@ static void settings_save(void)
         return;
     fprintf(f, "# ffplay-custom settings. Lines starting with # are ignored.\n");
     fprintf(f, "# Change a value, save the file, and start ffplay-custom again.\n\n");
-    fprintf(f, "# Volume change for each Up/Down press (the scale is 0 to 128)\nvolume_step = %d\n\n", cfg_vol_step);
-    fprintf(f, "# Seconds without mouse movement before the bars and cursor hide\nhide_seconds = %g\n\n",
-            cfg_hide_delay / 1000000.0);
-    fprintf(f, "# 1 = open in the conventional full screen (the window that fills the screen under the panel; a double tap goes to complete full screen), 0 = open in a normal window\nfullscreen = %d\n\n", cfg_fullscreen);
-    fprintf(f, "# 1 = in a file with close key frames the Left/Right keys step 1 second and land exactly on their time, 0 = ffplay's own seek (to a key frame) always\nexact_seek = %d\n\n", cfg_exact_seek);
-    fprintf(f, "# 1 = Open File, Open Folder and Add to Queue use the player's own picker, 0 = the system's dialog (needs zenity)\npicker = %d\n\n", cfg_picker);
-    fprintf(f, "# The file picker: 1 = grid view, 0 = list; sorted by 0 name, 1 modified, 2 size; 1 = the other way round\npicker_grid = %d\npicker_sort = %d\npicker_desc = %d\n# 1 = the grid view shows pictures from the videos, the covers of songs and a picture from inside each folder, 0 = icons only (Ctrl+T in the picker)\npicker_thumbs = %d\n\n", cfg_pk_grid, cfg_pk_sort, cfg_pk_desc, cfg_pk_thumbs);
-    fprintf(f, "# The small tiles (tiled queue view): 0 = Grid view, 1 = List view (smaller tiles, scrolling up and down); the size of the tiles in the List view: 2 = large, 3 = larger, 4 = largest\ntiles_view = %d\ntiles_size = %d\n\n", cfg_tv_list, cfg_tv_size);
-    fprintf(f, "# How strong the smoked veil under the glass is (0 to 100), and how round the corners are (0 = square, 100 = as before)\nglass_tint = %d\nroundness = %d\n\n", cfg_tint, cfg_round);
-    fprintf(f, "# Color of the filled part of the bars: red green blue (0 to 255 each)\nbar_color = %d %d %d\n\n",
-            cfg_bar_r, cfg_bar_g, cfg_bar_b);
-    fprintf(f, "# 1 = remember the volume between runs, 0 = always start at full volume\nremember_volume = %d\n\n",
-            cfg_remember_volume);
-    fprintf(f, "# 1 = quit when the queue ends, 0 = show the idle screen\nquit_when_done = %d\n\n", cfg_quit_when_done);
-    fprintf(f, "# Scroll action (mouse wheel and two finger swipes up and down): 0 = seek by the seek step, 1 = volume, 2 = navigation (a swipe up opens the tiled view)\nscroll_action = %d\n\n", cfg_wheel);
-    fprintf(f, "# Seconds the end of one item and the start of the next overlap (0 = off, 10 at most)\ncrossfade = %d\n\n",
-            cfg_crossfade);
-    fprintf(f, "# Folders the search of the tiled queue view looks in (empty = the system's Music and Videos folders)\nmusic_folder = %s\nvideo_folder = %s\n\n",
-            cfg_music_dir, cfg_video_dir);
+    for (i = 0; i < SETTINGS_N; i++) {
+        const Setting *s = &settings_table[i];
+
+        if (!s->note)
+            continue;                           /* an old setting: read, not written */
+        setting_text(s, val, sizeof(val));
+        fprintf(f, "# %s\n%s = %s\n\n", s->note, s->key, val);
+    }
     ui_key_save(f);
-    fprintf(f, "# Font file for the text (leave empty to use the system font)\nfont = %s\n", cfg_font);
     fclose(f);
 }
 
@@ -2308,7 +2398,7 @@ static void ui_pill(const SDL_Rect *t)
     }
 }
 
-static void ui_bar(SDL_Rect *t, double frac)
+static void ui_bar_c(SDL_Rect *t, double frac, int cr, int cg, int cb)      /* v82: the filled part in the color given */
 {
     SDL_Rect fill = *t;
 
@@ -2321,9 +2411,18 @@ static void ui_bar(SDL_Rect *t, double frac)
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45);
     ui_pill(t);
 
-    /* Progress / volume: soft muted blue (the numbers are red, green, blue, opacity) */
-    SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 200);
+    /* Progress / volume: the filled part (the numbers are red, green, blue, opacity) */
+    SDL_SetRenderDrawColor(renderer, cr, cg, cb, 200);
     ui_pill(&fill);
+}
+
+/* v82: the seek bar, in the seek bar color */
+static void ui_bar(SDL_Rect *t, double frac)
+{
+    int r, g, b;
+
+    ui_col_pick(cfg_seekc, &r, &g, &b);
+    ui_bar_c(t, frac, r, g, b);
 }
 
 static void ui_label(int x, int cy, const char *s, int px, int r, int g, int b, int a);
@@ -2363,7 +2462,9 @@ static void ui_seek_bar(VideoState *is, SDL_Rect *sk, double frac)
     int xs[130], n = 1, i, gap = 4, fx, hx = -1, ax, bx, x;
     unsigned c;
     SDL_Rect seg, fill;
+    int sr, sg, sb;                             /* v82: the seek bar color */
 
+    ui_col_pick(cfg_seekc, &sr, &sg, &sb);
     if (dur <= 0 || is->ic->nb_chapters < 2) {
         ui_bar(sk, frac);
         return;
@@ -2401,7 +2502,7 @@ static void ui_seek_bar(VideoState *is, SDL_Rect *sk, double frac)
         if (fx > ax) {                          /* how far the playing has got inside this section */
             fill = seg;
             fill.w = FFMAX(FFMIN(fx, bx) - ax, FFMIN(seg.h, seg.w));
-            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 200);
+            SDL_SetRenderDrawColor(renderer, sr, sg, sb, 200);
             ui_pill(&fill);
         }
     }
@@ -2650,7 +2751,12 @@ static void ui_draw(VideoState *is)
     }
     ui_seek_bar(is, &sk, frac);
     ui_ctrl_draw(is, &sk);
-    ui_bar(&vo, vfrac);
+    {                                           /* v82: the volume bar has its own color */
+        int vr, vg, vb;
+
+        ui_col_pick(cfg_volc, &vr, &vg, &vb);
+        ui_bar_c(&vo, vfrac, vr, vg, vb);
+    }
 
     snprintf(buf, sizeof(buf), "%d", is->muted ? 0 : is->audio_volume);
     /* soft shadow first, then the number */
@@ -5027,7 +5133,12 @@ static void ui_glass(const SDL_Rect *t, int r)
     int ink = ui_ink_dark;
 
     ui_ink_dark = 0;                            /* the glass itself is drawn as it is */
-    ui_liquid(t, r, 22 + cfg_bar_r / 16, 24 + cfg_bar_g / 16, 28 + cfg_bar_b / 16, 30 + 2 * cfg_tint, 1);    /* the blurred picture, under a smoked veil (strong enough for white text on a bright picture) */
+    {
+        int gr, gg, gb;                         /* v82: the tint has its own color */
+
+        ui_col_pick(cfg_glassc, &gr, &gg, &gb);
+        ui_liquid(t, r, 22 + gr / 16, 24 + gg / 16, 28 + gb / 16, 30 + 2 * cfg_tint, 1);
+    }    /* the blurred picture, under a smoked veil (strong enough for white text on a bright picture) */
     ui_ink_dark = ink;
 }
 
@@ -5197,15 +5308,17 @@ static double ui_prefs_w = 600.0;   /* the width of the panel: it grows when a r
 
 static const char *ui_pref_name[UI_PREF_ROWS] = {
     "Volume step", "Hide bars after", "Start fullscreen",
-    "Bar color", "Remember volume", "Quit when the queue ends", "Scroll action",
+    "Accent color", "Remember volume", "Quit when the queue ends", "Scroll action",
     "Crossfade", "Sleep timer", "Glass tint", "Roundness"
 };
+/* v82: pink and brighter colors in place of Blue, Green, Red and Amber (ten at most: the row holds ten choices) */
 static const struct { const char *name; int r, g, b; } ui_colors[] = {
-    { "Blue", 84, 120, 168 }, { "Teal", 66, 148, 156 }, { "Green", 92, 150, 104 },
-    { "Amber", 196, 148, 72 }, { "Red", 196, 84, 84 }, { "Purple", 140, 104, 180 },
+    { "Bubblegum", 240, 120, 180 }, { "Hot Pink", 232, 72, 140 }, { "Sakura", 232, 150, 170 },
+    { "Orchid", 176, 100, 210 }, { "Sunset", 240, 120, 70 }, { "Mint", 80, 205, 160 },
+    { "Electric Cyan", 40, 200, 230 }, { "Gold", 232, 176, 56 }, { "Teal", 66, 148, 156 },
     { "Gray", 150, 150, 150 }
 };
-#define UI_NCOLORS 7
+#define UI_NCOLORS 10
 static const av_unused int ui_seek_steps[] = { 1, 2, 3, 5, 10, 15, 30 };
 static const int ui_vol_steps[] = { 1, 2, 4, 8, 16 };
 static const int ui_hide_steps[] = { 1, 2, 3, 4, 5, 8, 10, 15, 30 };
