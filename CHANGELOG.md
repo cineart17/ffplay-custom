@@ -2,6 +2,13 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
+## Repository (after v83)Preferences page, search, colour picker, Solid mode
+- Preferences is a page: categories (General, Appearance, Colours) on the left, a scrolling page on the right, built from the settings table
+- Search in Preferences: type to filter every setting; an x beside the box (or Esc) closes it
+- Scrolling choice row: the Accent color presets scroll sideways (wheel, swipe, arrows) and open at the chosen preset
+- Live colour picker: square, hue strip, hex field, recent swatches; accent, seek bar, volume bar, glass, with Follow accent
+- Interface style: Glass or Solid (plain fill, no blur, text light or dark by brightness)
+
 ## Repository (after v82)
 - Settings table: every setting is one line in a table that loading, saving and resetting all read. Old settings files load as before; a folder path with a comma is no longer changed.
 - Split colours: new settings.conf lines seek_color, volume_color and glass_color (red green blue, or follow = the accent color); they follow the accent until set.
