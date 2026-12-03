@@ -2,6 +2,7 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
+## v88: Tabs / Classic moved from the right-click menu to Preferences > General > Interface layout; the tab cards are rounded and follow the Roundness setting (square at 0)
 ## v87: Tab strip: browser-style tabs in the title bar (+ button, Ctrl+T / Ctrl+W / Ctrl+Tab, middle-click close), each tab with its own queue and its own idle screen; leaving a tab pauses it, coming back plays it on; menu: Media Info only while playing, Quit reads Close tab with several tabs, new Interface row (Tabs / Classic)
 ## v86: the Tab struct (still one tab)
 

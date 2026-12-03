@@ -77,7 +77,7 @@
  static int exit_on_keydown;
  static int exit_on_mousedown;
  static int loop = 1;
-@@ -352,15 +372,106 @@
+@@ -352,15 +372,105 @@
  static int filter_nbthreads = 0;
  
  /* current context */
@@ -149,7 +149,6 @@
 +static int ui_tab_want = -1;                    /* v87: the slot the loops should go to (-1 = none) */
 +static int ui_tab_close_slot = -1;              /* v87: the tab to close once the loops have left it */
 +static int ui_tab_left = 0;                     /* v87: how event_loop was left for another tab: 1 = parked, 2 = closed */
-+static void ui_iface_toggle(void);
 +static void ui_tab_close_cur(void);
 +
 +#define renderer           (cur_tab->renderer)
@@ -189,7 +188,7 @@
  
  static const struct TextureFormatEntry {
      enum AVPixelFormat format;
-@@ -947,6 +1058,43 @@
+@@ -947,6 +1057,43 @@
  #endif
  }
  
@@ -233,7 +232,7 @@
  static void video_image_display(VideoState *is)
  {
      Frame *vp;
-@@ -1011,7 +1159,13 @@
+@@ -1011,7 +1158,13 @@
          vp->flip_v = vp->frame->linesize[0] < 0;
      }
  
@@ -248,7 +247,7 @@
      set_sdl_yuv_conversion_mode(NULL);
      if (sp) {
  #if USE_ONEPASS_SUBTITLE_RENDER
-@@ -1037,6 +1191,9 @@
+@@ -1037,6 +1190,9 @@
      return a < 0 ? a%b + b : a%b;
  }
  
@@ -258,7 +257,7 @@
  static void video_audio_display(VideoState *s)
  {
      int i, i_start, x, y1, y, ys, delay, n, nb_display_channels;
-@@ -1044,6 +1201,9 @@
+@@ -1044,6 +1200,9 @@
      int64_t time_diff;
      int rdft_bits, nb_freq;
  
@@ -268,7 +267,7 @@
      for (rdft_bits = 1; (1 << rdft_bits) < 2 * s->height; rdft_bits++)
          ;
      nb_freq = 1 << (rdft_bits - 1);
-@@ -1200,7 +1360,7 @@
+@@ -1200,7 +1359,7 @@
      switch (codecpar->codec_type) {
      case AVMEDIA_TYPE_AUDIO:
          decoder_abort(&is->auddec, &is->sampq);
@@ -277,7 +276,7 @@
          decoder_destroy(&is->auddec);
          swr_free(&is->swr_ctx);
          av_freep(&is->audio_buf1);
-@@ -1282,15 +1442,626 @@
+@@ -1282,15 +1441,627 @@
      av_free(is);
  }
  
@@ -462,11 +461,12 @@
 +    { "quit_when_done", ST_BOOL, &cfg_quit_when_done, 0, 0, 1, 0,
 +      "1 = quit when the queue ends, 0 = show the idle screen",
 +      "Quit when the queue ends", SC_GENERAL, 5 },
-+    { "tabs", ST_BOOL, &cfg_tabs, 1, 0, 1, 0,
-+      "1 = browser-style tabs in the title bar, 0 = the classic layout (one tab, no strip). Right-click > Interface switches it" },
 +    { "scroll_action", ST_INT, &cfg_wheel, 2, 0, 2, 0,
 +      "Scroll action (mouse wheel and two finger swipes up and down): 0 = seek by the seek step, 1 = volume, 2 = navigation (a swipe up opens the tiled view)",
 +      "Scroll action", SC_GENERAL, 6 },
++    { "tabs", ST_BOOL, &cfg_tabs, 1, 0, 1, 0,
++      "1 = browser-style tabs in the title bar, 0 = the classic layout (one tab, no strip). Preferences > Interface layout switches it",
++      "Interface layout", SC_GENERAL, 14 },
 +    { "crossfade", ST_INT, &cfg_crossfade, 0, 0, 10, 0,
 +      "Seconds the end of one item and the start of the next overlap (0 = off, 10 at most)" },
 +    { "music_folder", ST_STR, cfg_music_dir, 0, 0, 0, sizeof(cfg_music_dir),
@@ -1088,7 +1088,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2258,13551 @@
+@@ -1341,19 +2258,13555 @@
      return 0;
  }
  
@@ -1230,7 +1230,7 @@
 +    char dir[512], file[560];
 +    long size = 0;
 +    FILE *f;
-+
+ 
 +    if (!home)
 +        return;
 +    snprintf(dir, sizeof(dir), "%s/.cache/ffplay-custom", home);
@@ -2910,17 +2910,16 @@
 +static int ui_menu_rowh = 44;           /* height of one menu row: smaller when the window is short */
 +#define UI_MENU_ROW ui_menu_rowh
 +
-+#define UI_MENU_ITEMS 6         /* rows the menu can have (v87: Interface is the sixth) */
++#define UI_MENU_ITEMS 5         /* rows in the menu */
 +#define UI_MENU_ICW 32          /* room for the icon before the name of a row */
 +#define UI_ROW_OPEN  0          /* v52: Open Media: files and folders are chosen in the picker */
 +#define UI_ROW_QUEUE 1
 +#define UI_ROW_INFO  2
 +#define UI_ROW_PREFS 3
 +#define UI_ROW_QUIT  4          /* v87: reads Close tab while several tabs are open */
-+#define UI_ROW_IFACE 5          /* v87: Tabs / Classic */
 +
 +static const char *ui_menu_label[UI_MENU_ITEMS] = { "Open Media", "Queue", "Media Info",
-+                                                    "Preferences...", "Quit", "Interface" };
++                                                    "Preferences...", "Quit" };
 +static int ui_idle = 0;         /* 1 while the idle screen is showing */
 +static int ui_menu_open = 0;    /* 1 while the right-click menu is showing */
 +static int ui_menu_x, ui_menu_y;    /* where the right-click menu was opened */
@@ -3736,8 +3735,9 @@
 +    if (!ui_bd_tex)
 +        return;
 +    SDL_SetRenderTarget(renderer, ui_bd_tex);
-+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-+    SDL_RenderClear(renderer);
+     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+     SDL_RenderClear(renderer);
+-    if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
 +    SDL_RenderCopyEx(renderer, is->vid_texture, NULL, NULL, 0, NULL, flip ? SDL_FLIP_VERTICAL : 0);
 +    ok = SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_ARGB8888, px, TW * 4) == 0;
 +    SDL_SetRenderTarget(renderer, prev);
@@ -4456,7 +4456,7 @@
 +}
 +
 +/* ----- the Preferences panel ----- */
-+#define UI_PREF_ROWS 14                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
++#define UI_PREF_ROWS 15                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
 +#define UI_ROW_BAR 13                   /* v84: the row that is the control bar editor */
 +static int ui_be_height(int qw);
 +#define UI_PREF_SHOWN 7                 /* v83: the rows of the page that show at the full size (the page scrolls when it has more) */
@@ -4545,7 +4545,8 @@
 +static const char *ui_pref_name[UI_PREF_ROWS] = {
 +    "Volume step", "Hide bars after", "Start fullscreen",
 +    "Accent color", "Remember volume", "Quit when the queue ends", "Scroll action",
-+    "Crossfade", "Sleep timer", "Glass tint", "Roundness", "Interface style", "Colour picker", "Control bar"
++    "Crossfade", "Sleep timer", "Glass tint", "Roundness", "Interface style", "Colour picker", "Control bar",
++    "Interface layout"
 +};
 +/* v82: pink and brighter colors in place of Blue, Green, Red and Amber (ten at most: the row holds ten choices) */
 +static const struct { const char *name; int r, g, b; } ui_colors[] = {
@@ -4668,6 +4669,12 @@
 +        snprintf(store[1], 20, "Solid");
 +        n = 2;
 +        *sel = cfg_solid ? 1 : 0;
++        break;
++    case 15:                                    /* v88: Interface layout */
++        snprintf(store[0], 20, "Tabs");
++        snprintf(store[1], 20, "Classic");
++        n = 2;
++        *sel = cfg_tabs ? 0 : 1;
 +        break;
 +    default:                                    /* the switches: Off and On */
 +        snprintf(store[0], 20, "Off");
@@ -4827,6 +4834,7 @@
 +    case 5: cfg_remember_volume = idx != 0; break;
 +    case 6: cfg_quit_when_done = idx != 0; break;
 +    case 12: cfg_solid = idx != 0; break;       /* v83: Interface style: Glass or Solid */
++    case 15: cfg_tabs = idx == 0; break;        /* v88: Interface layout: Tabs or Classic (the other tabs wait, paused) */
 +    default: cfg_wheel = av_clip(idx, 0, 2); break;
 +    }
 +    settings_save();
@@ -5031,7 +5039,9 @@
 +    "glass tint veil blur frosted strength dark panel",             /* 9 Glass tint */
 +    "roundness round corners radius square pill",                   /* 10 Roundness */
 +    "interface style glass solid look theme blur plain fill",       /* 11 Interface style */
-+    "colour color picker hex rgb hue seek volume glass accent follow swatches recent preview"    /* 12 Colour picker */
++    "colour color picker hex rgb hue seek volume glass accent follow swatches recent preview",   /* 12 Colour picker */
++    "control bar buttons layout drag play pause skip mute elements order",                      /* 13 Control bar */
++    "interface layout tabs classic strip browser title bar"                                      /* 14 Interface layout */
 +};
 +
 +static int ui_ps_active(void)                   /* search is on: the box has the focus or something is typed */
@@ -5374,7 +5384,7 @@
 +
 +    for (i = 0; i < SETTINGS_N; i++) {
 +        const char *k = settings_table[i].key;
- 
++
 +        if (!strcmp(k, "bar_color") || !strcmp(k, "seek_color") || !strcmp(k, "volume_color") || !strcmp(k, "glass_color"))
 +            setting_reset(&settings_table[i]);
 +    }
@@ -6401,7 +6411,7 @@
 +    for (k = 0; k < n; k++) {
 +        static const int pic[UI_PREF_ROWS] = { UI_IC_VOLUME, UI_IC_EYE, UI_IC_EXPAND, UI_IC_DROP,
 +                                               UI_IC_BOOKMARK, UI_IC_EXIT, UI_IC_MOUSE, UI_IC_FADE, UI_IC_MOON,
-+                                               UI_IC_DROP, UI_IC_EXPAND, UI_IC_GEAR, UI_IC_DROP, UI_IC_SKIP };
++                                               UI_IC_DROP, UI_IC_EXPAND, UI_IC_GEAR, UI_IC_DROP, UI_IC_SKIP, UI_IC_FILE };
 +        double hv;
 +        int nudge;
 +
@@ -6803,9 +6813,8 @@
 +    /* Draw the picture into a texture first, so it can be blurred for the glass */
 +    if (ui_scene_tex)
 +        SDL_SetRenderTarget(renderer, ui_scene_tex);
-     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-     SDL_RenderClear(renderer);
--    if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
++    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
++    SDL_RenderClear(renderer);
 +    ui_live_ok = 0;                             /* set again if a video frame is copied for its tile in this drawing */
 +    if (!is)
 +        ui_blobs();
@@ -6964,7 +6973,7 @@
 +}
 +
 +/* v87: the rows that are shown. Media Info only while something plays in the tab, Quit reads Close tab while several tabs
-+   are open (the classic layout always has Quit), and Interface switches between the tabs and the classic layout. ui_menu_id[]
++   are open (the classic layout always has Quit). The tabs / classic switch is in Preferences. ui_menu_id[]
 +   holds the row ids (UI_ROW_*) top to bottom, so the rest of the code keeps working with ids. */
 +static int ui_menu_n = 5;
 +static int ui_menu_id[UI_MENU_ITEMS];
@@ -6980,7 +6989,6 @@
 +    else
 +        ui_info_open = 0;
 +    ui_menu_id[n++] = UI_ROW_PREFS;
-+    ui_menu_id[n++] = UI_ROW_IFACE;
 +    ui_menu_id[n++] = UI_ROW_QUIT;
 +    ui_menu_n = n;
 +}
@@ -6989,8 +6997,6 @@
 +{
 +    if (id == UI_ROW_QUIT && cfg_tabs && ui_ntabs > 1)
 +        return "Close tab";
-+    if (id == UI_ROW_IFACE)
-+        return cfg_tabs ? "Interface: Tabs" : "Interface: Classic";
 +    return ui_menu_label[id];
 +}
 +
@@ -7953,7 +7959,7 @@
 +        k = ui_idle ? 1.0 : av_clipd((av_gettime_relative() - ui_menu_anim_t0 - i * 40000) / 180000.0, 0.0, 1.0);
 +        k = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k);        /* ease out: quick, then settling */
 +        {
-+            static const int icons[UI_MENU_ITEMS] = { UI_IC_OPEN, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR, UI_IC_POWER, UI_IC_FILE };
++            static const int icons[UI_MENU_ITEMS] = { UI_IC_OPEN, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR, UI_IC_POWER };
 +
 +            ui_icon(icons[id], row.x + 28 + (int)((1.0 - k) * 10), cy, 20, 240, 240, 240, (int)((lit ? 255 : 190) * k));
 +        }
@@ -8016,8 +8022,6 @@
 +        if (item == UI_ROW_PREFS) {
 +        ui_prefs_open = 1;
 +        ui_prefs_hover = -1;
-+    } else if (item == UI_ROW_IFACE) {
-+        ui_iface_toggle();          /* v87: tabs or the classic layout */
 +    } else if (cfg_tabs && ui_ntabs > 1) {
 +        ui_tab_close_cur();         /* v87: several tabs: this one closes */
 +    } else {
@@ -14646,7 +14650,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +15905,14 @@
+@@ -1456,9 +15909,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -14661,7 +14665,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1494,9 +15948,11 @@
+@@ -1494,9 +15952,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -14676,7 +14680,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1757,6 +16213,30 @@
+@@ -1757,6 +16217,30 @@
      return 0;
  }
  
@@ -14707,7 +14711,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +16252,11 @@
+@@ -1772,6 +16256,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -14719,7 +14723,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +16526,11 @@
+@@ -2041,6 +16530,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -14731,7 +14735,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2430,7 +16920,7 @@
+@@ -2430,7 +16924,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -14740,7 +14744,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2451,12 +16941,24 @@
+@@ -2451,12 +16945,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -14767,7 +14771,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2669,7 +17171,8 @@
+@@ -2669,7 +17175,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -14777,7 +14781,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +17237,14 @@
+@@ -2734,6 +17241,14 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -14792,7 +14796,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +17360,7 @@
+@@ -2849,6 +17364,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -14800,7 +14804,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +17458,10 @@
+@@ -2946,6 +17462,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -14811,7 +14815,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +17481,19 @@
+@@ -2965,6 +17485,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -14831,7 +14835,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +17529,14 @@
+@@ -3000,8 +17533,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -14848,7 +14852,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +17592,10 @@
+@@ -3057,6 +17596,10 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -14859,7 +14863,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +17650,10 @@
+@@ -3111,8 +17654,10 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -14871,7 +14875,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +17665,7 @@
+@@ -3124,7 +17669,7 @@
      return is;
  }
  
@@ -14880,7 +14884,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +17744,83 @@
+@@ -3203,13 +17748,83 @@
  }
  
  
@@ -14966,7 +14970,7 @@
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +17832,4999 @@
+@@ -3221,24 +17836,4999 @@
      }
  }
  
@@ -19969,7 +19973,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +22852,1579 @@
+@@ -3266,6 +22856,1593 @@
  }
  
  /* handle an event sent by the GUI */
@@ -20670,14 +20674,6 @@
 +    ui_tab_close(ui_tab_cur_pos());
 +}
 +
-+static void ui_iface_toggle(void)               /* right-click > Interface: tabs or classic (the other tabs wait, paused) */
-+{
-+    cfg_tabs = !cfg_tabs;
-+    settings_save();
-+    if (cur_tab->is)
-+        cur_tab->is->force_refresh = 1;
-+}
-+
 +/* Called by event_loop when another tab was asked for: park the stream (or close it, if this tab is closing) */
 +static void ui_tab_leave(VideoState *is)
 +{
@@ -20812,6 +20808,23 @@
 +    return 0;
 +}
 +
++/* v88: a tab's card, filled in the current draw color. The corners are 9 px round at Roundness 100 and square at 0 (the same
++   setting as the menus, the bars and the panels), like the tabs of a browser. */
++static void ui_tab_card(const SDL_Rect *t)
++{
++    double rad = FFMIN(FFMIN(t->h, t->w) / 2.0, 9.0) * ui_round_k();
++    int row;
++
++    for (row = 0; row < t->h; row++) {
++        double e = FFMIN(row + 0.5, t->h - row - 0.5);          /* row centre to the nearest top or bottom edge */
++        int inset = e < rad ? (int)(rad - sqrt(rad * rad - (rad - e) * (rad - e)) + 0.5) : 0;
++        SDL_Rect line = { t->x + inset, t->y + row, t->w - 2 * inset, 1 };
++
++        if (line.w > 0)
++            SDL_RenderFillRect(renderer, &line);
++    }
++}
++
 +static void ui_tabs_draw(int w, int cy)
 +{
 +    UiTabLay L;
@@ -20833,19 +20846,24 @@
 +        if (tx + L.tw < L.x0 || tx > L.x0 + L.avail)
 +            continue;
 +        bg.x = tx + 2;
-+        bg.y = 4;
++        bg.y = 3;
 +        bg.w = L.tw - 4;
-+        bg.h = UI_TB_H - 4;
-+        if (active || over) {                   /* a soft light card for the current tab, a fainter one under the mouse */
++        bg.h = UI_TB_H - 6;
++        if (active || over) {                   /* a soft light rounded card for the current tab, a fainter one under the mouse */
 +            SDL_SetRenderDrawColor(renderer, 255, 255, 255, active ? 46 : 22);
-+            SDL_RenderFillRect(renderer, &bg);
++            ui_tab_card(&bg);
 +        }
-+        if (active) {                           /* the accent line under the current tab */
-+            bg.y = UI_TB_H - 2;
++        if (active) {                           /* the accent line along the bottom of the current tab, inside its round corners */
++            int in = (int)(FFMIN(FFMIN(bg.h, bg.w) / 2.0, 9.0) * ui_round_k() + 0.5);
++
++            bg.x += in + 2;
++            bg.w -= 2 * (in + 2);
++            bg.y = bg.y + bg.h - 2;
 +            bg.h = 2;
 +            SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255),
 +                                   av_clip(cfg_bar_b + 40, 0, 255), 235);
-+            SDL_RenderFillRect(renderer, &bg);
++            if (bg.w > 0)
++                SDL_RenderFillRect(renderer, &bg);
 +        }
 +        ui_tab_name(ui_tab_order[i], name, sizeof(name));
 +        ui_fit_text(name, 13, L.tw - 14 - (ui_ntabs > 1 ? 24 : 0));
@@ -21549,7 +21567,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +24433,106 @@
+@@ -3274,86 +24451,106 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -21706,7 +21724,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +24549,86 @@
+@@ -3370,40 +24567,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -21805,7 +21823,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +24665,23 @@
+@@ -3440,9 +24683,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -21829,7 +21847,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +24691,27 @@
+@@ -3452,9 +24709,27 @@
              }
              break;
          case SDL_QUIT:
@@ -21858,7 +21876,7 @@
          default:
              break;
          }
-@@ -3524,17 +24781,70 @@
+@@ -3524,17 +24799,70 @@
      return 0;
  }
  
@@ -21936,7 +21954,7 @@
  
      return 0;
  }
-@@ -3678,13 +24988,7 @@
+@@ -3678,13 +25006,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -21951,7 +21969,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,6 +25004,21 @@
+@@ -3700,6 +25022,21 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -21973,7 +21991,7 @@
      if (SDL_Init (flags)) {
          av_log(NULL, AV_LOG_FATAL, "Could not initialize SDL - %s\n", SDL_GetError());
          av_log(NULL, AV_LOG_FATAL, "(Did you set the DISPLAY variable?)\n");
-@@ -3717,40 +25036,149 @@
+@@ -3717,40 +25054,149 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif

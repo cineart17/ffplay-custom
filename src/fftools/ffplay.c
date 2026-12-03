@@ -439,7 +439,6 @@ static int ui_tab_order[UI_TAB_MAX] = { 0 };    /* v87: the slots of ui_tabs[] i
 static int ui_tab_want = -1;                    /* v87: the slot the loops should go to (-1 = none) */
 static int ui_tab_close_slot = -1;              /* v87: the tab to close once the loops have left it */
 static int ui_tab_left = 0;                     /* v87: how event_loop was left for another tab: 1 = parked, 2 = closed */
-static void ui_iface_toggle(void);
 static void ui_tab_close_cur(void);
 
 #define renderer           (cur_tab->renderer)
@@ -1623,11 +1622,12 @@ static const Setting settings_table[] = {
     { "quit_when_done", ST_BOOL, &cfg_quit_when_done, 0, 0, 1, 0,
       "1 = quit when the queue ends, 0 = show the idle screen",
       "Quit when the queue ends", SC_GENERAL, 5 },
-    { "tabs", ST_BOOL, &cfg_tabs, 1, 0, 1, 0,
-      "1 = browser-style tabs in the title bar, 0 = the classic layout (one tab, no strip). Right-click > Interface switches it" },
     { "scroll_action", ST_INT, &cfg_wheel, 2, 0, 2, 0,
       "Scroll action (mouse wheel and two finger swipes up and down): 0 = seek by the seek step, 1 = volume, 2 = navigation (a swipe up opens the tiled view)",
       "Scroll action", SC_GENERAL, 6 },
+    { "tabs", ST_BOOL, &cfg_tabs, 1, 0, 1, 0,
+      "1 = browser-style tabs in the title bar, 0 = the classic layout (one tab, no strip). Preferences > Interface layout switches it",
+      "Interface layout", SC_GENERAL, 14 },
     { "crossfade", ST_INT, &cfg_crossfade, 0, 0, 10, 0,
       "Seconds the end of one item and the start of the next overlap (0 = off, 10 at most)" },
     { "music_folder", ST_STR, cfg_music_dir, 0, 0, 0, sizeof(cfg_music_dir),
@@ -4072,17 +4072,16 @@ static void ui_pick_start_zenity(int item)
 static int ui_menu_rowh = 44;           /* height of one menu row: smaller when the window is short */
 #define UI_MENU_ROW ui_menu_rowh
 
-#define UI_MENU_ITEMS 6         /* rows the menu can have (v87: Interface is the sixth) */
+#define UI_MENU_ITEMS 5         /* rows in the menu */
 #define UI_MENU_ICW 32          /* room for the icon before the name of a row */
 #define UI_ROW_OPEN  0          /* v52: Open Media: files and folders are chosen in the picker */
 #define UI_ROW_QUEUE 1
 #define UI_ROW_INFO  2
 #define UI_ROW_PREFS 3
 #define UI_ROW_QUIT  4          /* v87: reads Close tab while several tabs are open */
-#define UI_ROW_IFACE 5          /* v87: Tabs / Classic */
 
 static const char *ui_menu_label[UI_MENU_ITEMS] = { "Open Media", "Queue", "Media Info",
-                                                    "Preferences...", "Quit", "Interface" };
+                                                    "Preferences...", "Quit" };
 static int ui_idle = 0;         /* 1 while the idle screen is showing */
 static int ui_menu_open = 0;    /* 1 while the right-click menu is showing */
 static int ui_menu_x, ui_menu_y;    /* where the right-click menu was opened */
@@ -5618,7 +5617,7 @@ static void ui_blobs(void)
 }
 
 /* ----- the Preferences panel ----- */
-#define UI_PREF_ROWS 14                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
+#define UI_PREF_ROWS 15                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
 #define UI_ROW_BAR 13                   /* v84: the row that is the control bar editor */
 static int ui_be_height(int qw);
 #define UI_PREF_SHOWN 7                 /* v83: the rows of the page that show at the full size (the page scrolls when it has more) */
@@ -5707,7 +5706,8 @@ static int ui_pl_over = 0;                  /* 1 = they do not all fit */
 static const char *ui_pref_name[UI_PREF_ROWS] = {
     "Volume step", "Hide bars after", "Start fullscreen",
     "Accent color", "Remember volume", "Quit when the queue ends", "Scroll action",
-    "Crossfade", "Sleep timer", "Glass tint", "Roundness", "Interface style", "Colour picker", "Control bar"
+    "Crossfade", "Sleep timer", "Glass tint", "Roundness", "Interface style", "Colour picker", "Control bar",
+    "Interface layout"
 };
 /* v82: pink and brighter colors in place of Blue, Green, Red and Amber (ten at most: the row holds ten choices) */
 static const struct { const char *name; int r, g, b; } ui_colors[] = {
@@ -5830,6 +5830,12 @@ static int ui_pref_choices(int row, const char *names[10], char store[10][20], i
         snprintf(store[1], 20, "Solid");
         n = 2;
         *sel = cfg_solid ? 1 : 0;
+        break;
+    case 15:                                    /* v88: Interface layout */
+        snprintf(store[0], 20, "Tabs");
+        snprintf(store[1], 20, "Classic");
+        n = 2;
+        *sel = cfg_tabs ? 0 : 1;
         break;
     default:                                    /* the switches: Off and On */
         snprintf(store[0], 20, "Off");
@@ -5989,6 +5995,7 @@ static void ui_pref_choose(int row, int idx)
     case 5: cfg_remember_volume = idx != 0; break;
     case 6: cfg_quit_when_done = idx != 0; break;
     case 12: cfg_solid = idx != 0; break;       /* v83: Interface style: Glass or Solid */
+    case 15: cfg_tabs = idx == 0; break;        /* v88: Interface layout: Tabs or Classic (the other tabs wait, paused) */
     default: cfg_wheel = av_clip(idx, 0, 2); break;
     }
     settings_save();
@@ -6193,7 +6200,9 @@ static const char *const ui_pref_keys[UI_PREF_ROWS] = {
     "glass tint veil blur frosted strength dark panel",             /* 9 Glass tint */
     "roundness round corners radius square pill",                   /* 10 Roundness */
     "interface style glass solid look theme blur plain fill",       /* 11 Interface style */
-    "colour color picker hex rgb hue seek volume glass accent follow swatches recent preview"    /* 12 Colour picker */
+    "colour color picker hex rgb hue seek volume glass accent follow swatches recent preview",   /* 12 Colour picker */
+    "control bar buttons layout drag play pause skip mute elements order",                      /* 13 Control bar */
+    "interface layout tabs classic strip browser title bar"                                      /* 14 Interface layout */
 };
 
 static int ui_ps_active(void)                   /* search is on: the box has the focus or something is typed */
@@ -7563,7 +7572,7 @@ static void ui_prefs_draw(void)
     for (k = 0; k < n; k++) {
         static const int pic[UI_PREF_ROWS] = { UI_IC_VOLUME, UI_IC_EYE, UI_IC_EXPAND, UI_IC_DROP,
                                                UI_IC_BOOKMARK, UI_IC_EXIT, UI_IC_MOUSE, UI_IC_FADE, UI_IC_MOON,
-                                               UI_IC_DROP, UI_IC_EXPAND, UI_IC_GEAR, UI_IC_DROP, UI_IC_SKIP };
+                                               UI_IC_DROP, UI_IC_EXPAND, UI_IC_GEAR, UI_IC_DROP, UI_IC_SKIP, UI_IC_FILE };
         double hv;
         int nudge;
 
@@ -8124,7 +8133,7 @@ static void ui_logo_draw(int cx, int cy, int size)
 }
 
 /* v87: the rows that are shown. Media Info only while something plays in the tab, Quit reads Close tab while several tabs
-   are open (the classic layout always has Quit), and Interface switches between the tabs and the classic layout. ui_menu_id[]
+   are open (the classic layout always has Quit). The tabs / classic switch is in Preferences. ui_menu_id[]
    holds the row ids (UI_ROW_*) top to bottom, so the rest of the code keeps working with ids. */
 static int ui_menu_n = 5;
 static int ui_menu_id[UI_MENU_ITEMS];
@@ -8140,7 +8149,6 @@ static void ui_menu_build(void)
     else
         ui_info_open = 0;
     ui_menu_id[n++] = UI_ROW_PREFS;
-    ui_menu_id[n++] = UI_ROW_IFACE;
     ui_menu_id[n++] = UI_ROW_QUIT;
     ui_menu_n = n;
 }
@@ -8149,8 +8157,6 @@ static const char *ui_menu_text(int id)
 {
     if (id == UI_ROW_QUIT && cfg_tabs && ui_ntabs > 1)
         return "Close tab";
-    if (id == UI_ROW_IFACE)
-        return cfg_tabs ? "Interface: Tabs" : "Interface: Classic";
     return ui_menu_label[id];
 }
 
@@ -9113,7 +9119,7 @@ static void ui_menu_draw(void)
         k = ui_idle ? 1.0 : av_clipd((av_gettime_relative() - ui_menu_anim_t0 - i * 40000) / 180000.0, 0.0, 1.0);
         k = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k);        /* ease out: quick, then settling */
         {
-            static const int icons[UI_MENU_ITEMS] = { UI_IC_OPEN, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR, UI_IC_POWER, UI_IC_FILE };
+            static const int icons[UI_MENU_ITEMS] = { UI_IC_OPEN, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR, UI_IC_POWER };
 
             ui_icon(icons[id], row.x + 28 + (int)((1.0 - k) * 10), cy, 20, 240, 240, 240, (int)((lit ? 255 : 190) * k));
         }
@@ -9176,8 +9182,6 @@ static void ui_menu_action(VideoState *is, int item)
         if (item == UI_ROW_PREFS) {
         ui_prefs_open = 1;
         ui_prefs_hover = -1;
-    } else if (item == UI_ROW_IFACE) {
-        ui_iface_toggle();          /* v87: tabs or the classic layout */
     } else if (cfg_tabs && ui_ntabs > 1) {
         ui_tab_close_cur();         /* v87: several tabs: this one closes */
     } else {
@@ -23549,14 +23553,6 @@ static void ui_tab_close_cur(void)
     ui_tab_close(ui_tab_cur_pos());
 }
 
-static void ui_iface_toggle(void)               /* right-click > Interface: tabs or classic (the other tabs wait, paused) */
-{
-    cfg_tabs = !cfg_tabs;
-    settings_save();
-    if (cur_tab->is)
-        cur_tab->is->force_refresh = 1;
-}
-
 /* Called by event_loop when another tab was asked for: park the stream (or close it, if this tab is closing) */
 static void ui_tab_leave(VideoState *is)
 {
@@ -23691,6 +23687,23 @@ static int ui_tabs_hit(int w, int x, int y, int *idx)
     return 0;
 }
 
+/* v88: a tab's card, filled in the current draw color. The corners are 9 px round at Roundness 100 and square at 0 (the same
+   setting as the menus, the bars and the panels), like the tabs of a browser. */
+static void ui_tab_card(const SDL_Rect *t)
+{
+    double rad = FFMIN(FFMIN(t->h, t->w) / 2.0, 9.0) * ui_round_k();
+    int row;
+
+    for (row = 0; row < t->h; row++) {
+        double e = FFMIN(row + 0.5, t->h - row - 0.5);          /* row centre to the nearest top or bottom edge */
+        int inset = e < rad ? (int)(rad - sqrt(rad * rad - (rad - e) * (rad - e)) + 0.5) : 0;
+        SDL_Rect line = { t->x + inset, t->y + row, t->w - 2 * inset, 1 };
+
+        if (line.w > 0)
+            SDL_RenderFillRect(renderer, &line);
+    }
+}
+
 static void ui_tabs_draw(int w, int cy)
 {
     UiTabLay L;
@@ -23712,19 +23725,24 @@ static void ui_tabs_draw(int w, int cy)
         if (tx + L.tw < L.x0 || tx > L.x0 + L.avail)
             continue;
         bg.x = tx + 2;
-        bg.y = 4;
+        bg.y = 3;
         bg.w = L.tw - 4;
-        bg.h = UI_TB_H - 4;
-        if (active || over) {                   /* a soft light card for the current tab, a fainter one under the mouse */
+        bg.h = UI_TB_H - 6;
+        if (active || over) {                   /* a soft light rounded card for the current tab, a fainter one under the mouse */
             SDL_SetRenderDrawColor(renderer, 255, 255, 255, active ? 46 : 22);
-            SDL_RenderFillRect(renderer, &bg);
+            ui_tab_card(&bg);
         }
-        if (active) {                           /* the accent line under the current tab */
-            bg.y = UI_TB_H - 2;
+        if (active) {                           /* the accent line along the bottom of the current tab, inside its round corners */
+            int in = (int)(FFMIN(FFMIN(bg.h, bg.w) / 2.0, 9.0) * ui_round_k() + 0.5);
+
+            bg.x += in + 2;
+            bg.w -= 2 * (in + 2);
+            bg.y = bg.y + bg.h - 2;
             bg.h = 2;
             SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255),
                                    av_clip(cfg_bar_b + 40, 0, 255), 235);
-            SDL_RenderFillRect(renderer, &bg);
+            if (bg.w > 0)
+                SDL_RenderFillRect(renderer, &bg);
         }
         ui_tab_name(ui_tab_order[i], name, sizeof(name));
         ui_fit_text(name, 13, L.tw - 14 - (ui_ntabs > 1 ? 24 : 0));
