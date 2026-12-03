@@ -7083,8 +7083,7 @@ static void ui_be_geom(const SDL_Rect *q, UiBeGeom *G)
 {
     static const int order[10] = { UB_PREV, UB_PLAY, UB_NEXT, UB_SHUFFLE, UB_REPEAT, UB_ELAPSED, UB_REMAIN, UB_MUTE, UB_VOL, UB_VOLNUM };
     const UiBarEl *el;
-    int n, i, k, x, y, used = 0, sum = 0, w[UI_BAR_MAXEL], seek_i = -1, seek_w = 0, tw, row = 0, tight, gap = 4, pad = 6, minseek;
-    char lab[24];
+    int n, i, k, x, y, used = 0, sum = 0, w[UI_BAR_MAXEL], seek_i = -1, seek_w = 0, tw, row = 0, tight, gap = 4, pad = 6, minseek;      /* v85: the tray shows icons */
 
     el = ui_bar_els(&n);
     G->bar.x = q->x;
@@ -7147,8 +7146,7 @@ static void ui_be_geom(const SDL_Rect *q, UiBeGeom *G)
     x = q->x;
     y = G->tray.y;
     for (i = 0; i < G->nt; i++) {
-        ui_be_label(&G->te[i], lab, sizeof(lab));
-        tw = ui_text_width(lab, 14) + 20;
+        tw = ui_be_chip_w(&G->te[i], 0) + 12;     /* v85: the tray shows icons, a little roomier than on the bar */
         if (x + tw > q->x + q->w && x > q->x) {         /* the next row */
             x = q->x;
             y += 34;
@@ -7233,6 +7231,14 @@ static void ui_be_draw(const SDL_Rect *q)
                     ui_be_label(&el[i], lab, sizeof(lab));
                     head = el[i].type == UB_SKIP ? "Skip button" : lab;
                 }
+            for (i = 0; i < G.nt; i++)
+                if (ui_pf_in(&G.tc[i], ui_prefs_mx, ui_prefs_my)) {
+                    ui_be_label(&G.te[i], lab, sizeof(lab));
+                    if (G.te[i].type == UB_SKIP)
+                        head = G.te[i].arg < 0 ? "Skip back button" : "Skip forward button";
+                    else
+                        head = lab;
+                }
         }
         ui_label(q->x, q->y + 10, head, 14, 200, 200, 200, 225);
     }
@@ -7245,8 +7251,7 @@ static void ui_be_draw(const SDL_Rect *q)
     }
     ui_label(q->x, G.tray_label_y, "Not on the bar (drag onto it, or click to add at the end)", 14, 200, 200, 200, 225);
     for (i = 0; i < G.nt; i++) {
-        ui_be_label(&G.te[i], lab, sizeof(lab));
-        ui_be_chip(&G.tc[i], lab, 2, !ui_be_drag && ui_pf_in(&G.tc[i], ui_prefs_mx, ui_prefs_my), 255);
+        ui_be_face_chip(&G.tc[i], &G.te[i], 2, !ui_be_drag && ui_pf_in(&G.tc[i], ui_prefs_mx, ui_prefs_my), 255);
     }
     ui_label(G.step_label_x, G.step_cy, "New skip chips:", 14, 200, 200, 200, 225);
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pf_in(&G.minus, ui_prefs_mx, ui_prefs_my) ? 46 : 26);

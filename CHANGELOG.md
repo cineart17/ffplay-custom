@@ -2,6 +2,11 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
+## v85: icons in the control bar tray
+
+- Preferences > Control bar: the elements that are not on the bar show as their icons, like the bar above (skip buttons keep their seconds).
+- The name of the element under the mouse is written above the bar.
+
 ## v84: control bar elements and a drag-and-drop bar editor
 
 - The control bar is a row of elements: previous, play/pause, next, shuffle, repeat, elapsed time, remaining time, seek bar, skip buttons, mute, volume bar and volume number.

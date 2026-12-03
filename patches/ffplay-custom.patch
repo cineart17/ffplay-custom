@@ -978,7 +978,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2169,13527 @@
+@@ -1341,19 +2169,13532 @@
      return 0;
  }
  
@@ -1433,7 +1433,7 @@
 +static int ui_bar_w(const UiBarEl *e, int hours)       /* how wide an element wants to be (the seek bar: the rest) */
 +{
 +    char b[24];
-+
+ 
 +    switch (e->type) {
 +    case UB_PREV:
 +    case UB_NEXT:    return 26;
@@ -3646,8 +3646,9 @@
 +    if (!ui_bd_tex)
 +        return;
 +    SDL_SetRenderTarget(renderer, ui_bd_tex);
-+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-+    SDL_RenderClear(renderer);
+     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+     SDL_RenderClear(renderer);
+-    if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
 +    SDL_RenderCopyEx(renderer, is->vid_texture, NULL, NULL, 0, NULL, flip ? SDL_FLIP_VERTICAL : 0);
 +    ok = SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_ARGB8888, px, TW * 4) == 0;
 +    SDL_SetRenderTarget(renderer, prev);
@@ -5900,8 +5901,7 @@
 +{
 +    static const int order[10] = { UB_PREV, UB_PLAY, UB_NEXT, UB_SHUFFLE, UB_REPEAT, UB_ELAPSED, UB_REMAIN, UB_MUTE, UB_VOL, UB_VOLNUM };
 +    const UiBarEl *el;
-+    int n, i, k, x, y, used = 0, sum = 0, w[UI_BAR_MAXEL], seek_i = -1, seek_w = 0, tw, row = 0, tight, gap = 4, pad = 6, minseek;
-+    char lab[24];
++    int n, i, k, x, y, used = 0, sum = 0, w[UI_BAR_MAXEL], seek_i = -1, seek_w = 0, tw, row = 0, tight, gap = 4, pad = 6, minseek;      /* v85: the tray shows icons */
 +
 +    el = ui_bar_els(&n);
 +    G->bar.x = q->x;
@@ -5964,8 +5964,7 @@
 +    x = q->x;
 +    y = G->tray.y;
 +    for (i = 0; i < G->nt; i++) {
-+        ui_be_label(&G->te[i], lab, sizeof(lab));
-+        tw = ui_text_width(lab, 14) + 20;
++        tw = ui_be_chip_w(&G->te[i], 0) + 12;     /* v85: the tray shows icons, a little roomier than on the bar */
 +        if (x + tw > q->x + q->w && x > q->x) {         /* the next row */
 +            x = q->x;
 +            y += 34;
@@ -6050,6 +6049,14 @@
 +                    ui_be_label(&el[i], lab, sizeof(lab));
 +                    head = el[i].type == UB_SKIP ? "Skip button" : lab;
 +                }
++            for (i = 0; i < G.nt; i++)
++                if (ui_pf_in(&G.tc[i], ui_prefs_mx, ui_prefs_my)) {
++                    ui_be_label(&G.te[i], lab, sizeof(lab));
++                    if (G.te[i].type == UB_SKIP)
++                        head = G.te[i].arg < 0 ? "Skip back button" : "Skip forward button";
++                    else
++                        head = lab;
++                }
 +        }
 +        ui_label(q->x, q->y + 10, head, 14, 200, 200, 200, 225);
 +    }
@@ -6062,8 +6069,7 @@
 +    }
 +    ui_label(q->x, G.tray_label_y, "Not on the bar (drag onto it, or click to add at the end)", 14, 200, 200, 200, 225);
 +    for (i = 0; i < G.nt; i++) {
-+        ui_be_label(&G.te[i], lab, sizeof(lab));
-+        ui_be_chip(&G.tc[i], lab, 2, !ui_be_drag && ui_pf_in(&G.tc[i], ui_prefs_mx, ui_prefs_my), 255);
++        ui_be_face_chip(&G.tc[i], &G.te[i], 2, !ui_be_drag && ui_pf_in(&G.tc[i], ui_prefs_mx, ui_prefs_my), 255);
 +    }
 +    ui_label(G.step_label_x, G.step_cy, "New skip chips:", 14, 200, 200, 200, 225);
 +    SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pf_in(&G.minus, ui_prefs_mx, ui_prefs_my) ? 46 : 26);
@@ -6291,7 +6297,7 @@
 +        ui_label(r.x + 12, r.y + r.h / 2, ui_cat_name[c], cpx, on ? av_clip(cfg_bar_r + 40, 0, 255) : hot ? 255 : 215,
 +                 on ? av_clip(cfg_bar_g + 40, 0, 255) : hot ? 255 : 215, on ? av_clip(cfg_bar_b + 40, 0, 255) : hot ? 255 : 215, 255);
 +    }
- 
++
 +    n = ui_pg_build(&view, it, 16, &total);     /* the page: it scrolls when it is taller than the room */
 +    ui_pg_max = FFMAX(total - view.h, 0);
 +    ui_pg_tgt = av_clipd(ui_pg_tgt, 0.0, (double)ui_pg_max);
@@ -6708,9 +6714,8 @@
 +    /* Draw the picture into a texture first, so it can be blurred for the glass */
 +    if (ui_scene_tex)
 +        SDL_SetRenderTarget(renderer, ui_scene_tex);
-     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-     SDL_RenderClear(renderer);
--    if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
++    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
++    SDL_RenderClear(renderer);
 +    ui_live_ok = 0;                             /* set again if a video frame is copied for its tile in this drawing */
 +    if (!is)
 +        ui_blobs();
@@ -14512,7 +14517,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +15792,14 @@
+@@ -1456,9 +15797,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -14527,7 +14532,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1494,9 +15835,11 @@
+@@ -1494,9 +15840,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -14542,7 +14547,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1757,6 +16100,30 @@
+@@ -1757,6 +16105,30 @@
      return 0;
  }
  
@@ -14573,7 +14578,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +16139,11 @@
+@@ -1772,6 +16144,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -14585,7 +14590,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +16413,11 @@
+@@ -2041,6 +16418,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -14597,7 +14602,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2430,7 +16807,7 @@
+@@ -2430,7 +16812,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -14606,7 +14611,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2451,12 +16828,24 @@
+@@ -2451,12 +16833,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -14633,7 +14638,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2669,7 +17058,8 @@
+@@ -2669,7 +17063,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -14643,7 +14648,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +17124,14 @@
+@@ -2734,6 +17129,14 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -14658,7 +14663,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +17247,7 @@
+@@ -2849,6 +17252,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -14666,7 +14671,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +17345,10 @@
+@@ -2946,6 +17350,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -14677,7 +14682,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +17368,19 @@
+@@ -2965,6 +17373,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -14697,7 +14702,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +17416,14 @@
+@@ -3000,8 +17421,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -14714,7 +14719,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +17479,10 @@
+@@ -3057,6 +17484,10 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -14725,7 +14730,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +17537,10 @@
+@@ -3111,8 +17542,10 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -14737,7 +14742,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +17552,7 @@
+@@ -3124,7 +17557,7 @@
      return is;
  }
  
@@ -14746,7 +14751,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +17631,83 @@
+@@ -3203,13 +17636,83 @@
  }
  
  
@@ -14802,9 +14807,8 @@
 +        ui_pip_left_fs();
 +    if (!is_full_screen && ui_maxed)
 +        ui_max_set(1);
- }
- 
--static void toggle_audio_display(VideoState *is)
++}
++
 +/* A double tap in the picture: window or filled window -> complete full screen (no bars at all) -> the filled window,
 +   with the title bar and the panel of the window manager, where the corners can be dragged -> complete full screen... */
 +static void ui_fs_cycle(VideoState *is)
@@ -14825,13 +14829,14 @@
 +        is_full_screen = 1;
 +        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 +    }
-+}
-+
+ }
+ 
+-static void toggle_audio_display(VideoState *is)
 +static av_unused void toggle_audio_display(VideoState *is)
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +17719,4999 @@
+@@ -3221,24 +17724,4999 @@
      }
  }
  
@@ -19834,7 +19839,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +22739,1174 @@
+@@ -3266,6 +22744,1174 @@
  }
  
  /* handle an event sent by the GUI */
@@ -21009,7 +21014,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +23915,104 @@
+@@ -3274,86 +23920,104 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -21164,7 +21169,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +24029,86 @@
+@@ -3370,40 +24034,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -21263,7 +21268,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +24145,23 @@
+@@ -3440,9 +24150,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -21287,7 +21292,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +24171,21 @@
+@@ -3452,9 +24176,21 @@
              }
              break;
          case SDL_QUIT:
@@ -21310,7 +21315,7 @@
          default:
              break;
          }
-@@ -3524,17 +24255,70 @@
+@@ -3524,17 +24260,70 @@
      return 0;
  }
  
@@ -21388,7 +21393,7 @@
  
      return 0;
  }
-@@ -3678,13 +24462,7 @@
+@@ -3678,13 +24467,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -21403,7 +21408,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,6 +24478,21 @@
+@@ -3700,6 +24483,21 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -21425,7 +21430,7 @@
      if (SDL_Init (flags)) {
          av_log(NULL, AV_LOG_FATAL, "Could not initialize SDL - %s\n", SDL_GetError());
          av_log(NULL, AV_LOG_FATAL, "(Did you set the DISPLAY variable?)\n");
-@@ -3717,10 +24510,9 @@
+@@ -3717,10 +24515,9 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
@@ -21437,7 +21442,7 @@
  
  #ifdef SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR
          SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
-@@ -3728,7 +24520,7 @@
+@@ -3728,7 +24525,7 @@
          window = SDL_CreateWindow(program_name, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, default_width, default_height, flags);
          SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
          if (window) {
@@ -21446,7 +21451,7 @@
              if (!renderer) {
                  av_log(NULL, AV_LOG_WARNING, "Failed to initialize a hardware accelerated renderer: %s\n", SDL_GetError());
                  renderer = SDL_CreateRenderer(window, -1, 0);
-@@ -3742,15 +24534,105 @@
+@@ -3742,15 +24539,105 @@
              av_log(NULL, AV_LOG_FATAL, "Failed to create window or renderer: %s", SDL_GetError());
              do_exit(NULL);
          }
