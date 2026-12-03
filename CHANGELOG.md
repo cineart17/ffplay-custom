@@ -2,7 +2,17 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
-## Repository (after v83)Preferences page, search, colour picker, Solid mode
+## v84: control bar elements and a drag-and-drop bar editor
+
+- The control bar is a row of elements: previous, play/pause, next, shuffle, repeat, elapsed time, remaining time, seek bar, skip buttons, mute, volume bar and volume number.
+- New on the bar: play/pause, both time counters and mute. Skip buttons can jump any of the offered number of seconds, back or forward.
+- Preferences > Control bar: drag chips to move them, add them from the tray or drag them off the bar; Reset bar brings back the default. The real bar changes as you go.
+- The editor shows the whole bar on one row, as small pictures of the elements; it takes a second row only when it is truly full.
+- In a narrow window the least important elements drop out so the seek bar keeps its room.
+- New settings.conf line: bar_layout.
+
+## v83: Preferences page, search, colour picker, Solid mode
+
 - Preferences is a page: categories (General, Appearance, Colours) on the left, a scrolling page on the right, built from the settings table
 - Search in Preferences: type to filter every setting; an x beside the box (or Esc) closes it
 - Scrolling choice row: the Accent color presets scroll sideways (wheel, swipe, arrows) and open at the chosen preset
