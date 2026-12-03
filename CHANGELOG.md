@@ -2,6 +2,13 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
+## v86: the Tab struct (still one tab)
+
+- Everything that belongs to one playing thing now lives in struct Tab: window, renderer, audio device, the playing stream, the play queue (shuffle, repeat, forced item, removed items), the sleep timer, the crossfade state and the volume kept from item to item.
+- There is one tab, ui_tabs[0], and cur_tab points at it. Nothing on the screen changes.
+- `window` is written cur_tab->window in the code; the other moved names are macros for cur_tab->name, so the playing code is unchanged.
+- Shared by every tab and still global: colors, keys, folders, the bar layout, the settings table.
+
 ## v85: icons in the control bar tray
 
 - Preferences > Control bar: the elements that are not on the bar show as their icons, like the bar above (skip buttons keep their seconds).

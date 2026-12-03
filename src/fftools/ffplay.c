@@ -377,10 +377,91 @@ static int64_t audio_callback_time;
 
 #define FF_QUIT_EVENT    (SDL_USEREVENT + 2)
 
-static SDL_Window *window;
-static SDL_Renderer *renderer;
-static SDL_RendererInfo renderer_info = {0};
-static SDL_AudioDeviceID audio_dev;
+/* ----- v86: one tab -----
+   Everything that belongs to one playing thing is in a struct Tab: its window and renderer, its audio device, the stream
+   playing in it, its play queue (with shuffle and repeat), the sleep timer, the crossfade and the volume that goes from one item
+   to the next. Today there is one tab, ui_tabs[0], and cur_tab points at it. The names the code uses are the names of the
+   fields, so the playing code reads as it did: window is written cur_tab->window (SDL_Event has a member called window, which
+   a macro would break), the others are macros for cur_tab->name. What is shared by every tab (colors, keys, folders, the bar
+   layout, the settings table) stays a global. */
+typedef struct Tab {
+    SDL_Window *window;                 /* its window (the one window today; a tab in picture in picture gets its own) */
+    SDL_Renderer *renderer;
+    SDL_RendererInfo renderer_info;
+    SDL_AudioDeviceID audio_dev;
+    char **q_items;
+    int q_count;
+    int q_pos;
+    int q_step;
+    int ui_session_volume;
+    unsigned char *q_played;
+    int *q_seq;
+    int q_seq_next;
+    int q_shuffle;
+    int q_forced;
+    char **q_buried;
+    int q_buried_n;
+    int q_cap;
+    char *q_sleep_item;
+    int q_hold;
+    int64_t q_sleep_end;
+    int ui_sleep_sel;
+    int ui_user_skip;
+    int q_repeat;
+    int q_user_ended;
+    int ui_played_any;
+    float xf_open_gain;
+    float ui_sleep_gain;
+    VideoState *xf_stream;
+    char *xf_name;
+    char *xf_failed;
+    VideoState *is;                     /* the stream playing in this tab (NULL while it is on the idle screen) */
+} Tab;
+
+#define UI_TAB_MAX 16
+static Tab ui_tabs[UI_TAB_MAX] = {
+    [0] = {
+        .q_pos = -1,
+        .q_step = 1,
+        .ui_session_volume = -1,
+        .q_forced = -1,
+        .xf_open_gain = 1.0f,
+        .ui_sleep_gain = 1.0f
+    }
+};
+static Tab *cur_tab = &ui_tabs[0];      /* the tab that is shown and gets the keys */
+static av_unused int ui_ntabs = 1;                /* how many tabs are open (1 until the tab strip arrives) */
+
+#define renderer           (cur_tab->renderer)
+#define renderer_info      (cur_tab->renderer_info)
+#define audio_dev          (cur_tab->audio_dev)
+#define q_items            (cur_tab->q_items)
+#define q_count            (cur_tab->q_count)
+#define q_pos              (cur_tab->q_pos)
+#define q_step             (cur_tab->q_step)
+#define ui_session_volume  (cur_tab->ui_session_volume)
+#define q_played           (cur_tab->q_played)
+#define q_seq              (cur_tab->q_seq)
+#define q_seq_next         (cur_tab->q_seq_next)
+#define q_shuffle          (cur_tab->q_shuffle)
+#define q_forced           (cur_tab->q_forced)
+#define q_buried           (cur_tab->q_buried)
+#define q_buried_n         (cur_tab->q_buried_n)
+#define q_cap              (cur_tab->q_cap)
+#define q_sleep_item       (cur_tab->q_sleep_item)
+#define q_hold             (cur_tab->q_hold)
+#define q_sleep_end        (cur_tab->q_sleep_end)
+#define ui_sleep_sel       (cur_tab->ui_sleep_sel)
+#define ui_user_skip       (cur_tab->ui_user_skip)
+#define q_repeat           (cur_tab->q_repeat)
+#define q_user_ended       (cur_tab->q_user_ended)
+#define ui_played_any      (cur_tab->ui_played_any)
+#define xf_open_gain       (cur_tab->xf_open_gain)
+#define ui_sleep_gain      (cur_tab->ui_sleep_gain)
+#define xf_stream          (cur_tab->xf_stream)
+#define xf_name            (cur_tab->xf_name)
+#define xf_failed          (cur_tab->xf_failed)
+
 
 static const struct TextureFormatEntry {
     enum AVPixelFormat format;
@@ -1448,11 +1529,6 @@ static int ui_tv_play_w = 0, ui_tv_play_h = 0;  /* the window size that was for 
 static int64_t ui_tile_born = 0, ui_tile_seen = 0;      /* when the queue view opened */
 static int ui_tp_on = 0;                    /* 1 = a tile preview is waiting to start or is playing: keep drawing */
 static int64_t ui_prog_until = 0;           /* until then a change of the window size is our own, not the user's */
-static float   xf_open_gain = 1.0f;         /* loudness a stream starts with: 0 while it opens under the end of the last item */
-static float   ui_sleep_gain = 1.0f;        /* the sleep timer fades everything out with this */
-static VideoState *xf_stream = NULL; /* the next item, already playing under the end of this one */
-static char   *xf_name = NULL;              /* its name in the queue */
-static char   *xf_failed = NULL;            /* an item that would not open early: do not try again */
 static unsigned ui_stream_serial = 0;       /* counts the streams opened so far */
 static void ui_key_save(FILE *f);
 static void ui_key_load(void);
@@ -1935,11 +2011,11 @@ static void ui_note_size(int w, int h)
 
     if (ui_grow_on)
         return;                                 /* the steps of the miniplayer growing are ours */
-    if (window && !is_full_screen && now - ui_fs_toggle_at > 1500000)
-        ui_maxed = (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) != 0;      /* the window manager may have maximized or restored it */
-    if (!cfg_keep_window || !window || is_full_screen || w < 260 || h < 160)
+    if (cur_tab->window && !is_full_screen && now - ui_fs_toggle_at > 1500000)
+        ui_maxed = (SDL_GetWindowFlags(cur_tab->window) & SDL_WINDOW_MAXIMIZED) != 0;      /* the window manager may have maximized or restored it */
+    if (!cfg_keep_window || !cur_tab->window || is_full_screen || w < 260 || h < 160)
         return;
-    if (SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP))
+    if (SDL_GetWindowFlags(cur_tab->window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP))
         return;
     if (ui_maxed)
         return;                                 /* a window that fills the screen is not a size the user chose */
@@ -1962,17 +2038,17 @@ static void do_exit(VideoState *is)
         stream_close(is);
     }
 #if SDL_VERSION_ATLEAST(2, 0, 5)
-    if (window && (SDL_GetWindowFlags(window) & SDL_WINDOW_SHOWN)) {
-        SDL_SetWindowOpacity(window, 0.0f);     /* the window manager's closing effect then has nothing to show */
+    if (cur_tab->window && (SDL_GetWindowFlags(cur_tab->window) & SDL_WINDOW_SHOWN)) {
+        SDL_SetWindowOpacity(cur_tab->window, 0.0f);     /* the window manager's closing effect then has nothing to show */
         SDL_PumpEvents();
         SDL_Delay(70);
-        SDL_HideWindow(window);
+        SDL_HideWindow(cur_tab->window);
     }
 #endif
     if (renderer)
         SDL_DestroyRenderer(renderer);
-    if (window)
-        SDL_DestroyWindow(window);
+    if (cur_tab->window)
+        SDL_DestroyWindow(cur_tab->window);
     uninit_opts();
     av_freep(&vfilters_list);
     avformat_network_deinit();
@@ -2031,9 +2107,9 @@ static int ui_too_small(void)
 {
     int w, h;
 
-    if (!ui_pip || !window)
+    if (!ui_pip || !cur_tab->window)
         return 0;
-    SDL_GetWindowSize(window, &w, &h);
+    SDL_GetWindowSize(cur_tab->window, &w, &h);
     return w < UI_FIT_W || h < UI_FIT_H;
 }
 
@@ -2124,14 +2200,14 @@ static int video_open(VideoState *is)
 
     if (!window_title)
         window_title = input_filename;
-    SDL_SetWindowTitle(window, window_title);
+    SDL_SetWindowTitle(cur_tab->window, window_title);
 
     {
         int tiled = 0, cw = 0, ch = 0;
         SDL_Rect ub;
 
-        if (ui_shown_once && !is_full_screen && SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(window), &ub) == 0) {
-            SDL_GetWindowSize(window, &cw, &ch);
+        if (ui_shown_once && !is_full_screen && SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(cur_tab->window), &ub) == 0) {
+            SDL_GetWindowSize(cur_tab->window, &cw, &ch);
             tiled = ch >= ub.h - 8 || cw >= ub.w - 8;       /* maximized or tiled by the window manager: its size stays */
         }
         if (!ui_shown_once && !screen_width && SDL_GetDisplayUsableBounds(0, &ub) == 0) {
@@ -2149,16 +2225,16 @@ static int video_open(VideoState *is)
             ui_prog_until = av_gettime_relative() + 1500000;     /* the size change that follows is ours */
             ui_prog_w = w;
             ui_prog_h = h;
-            SDL_SetWindowSize(window, w, h);
+            SDL_SetWindowSize(cur_tab->window, w, h);
         }
         if (!ui_shown_once)
-            SDL_SetWindowPosition(window, screen_left, screen_top);
+            SDL_SetWindowPosition(cur_tab->window, screen_left, screen_top);
         if (!ui_shown_once && ui_start_max)
             ui_max_set(1);                      /* v40: it opens as the window that fills the screen */
         if (is_full_screen)
-            SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+            SDL_SetWindowFullscreen(cur_tab->window, SDL_WINDOW_FULLSCREEN_DESKTOP);
         if (!ui_shown_once) {
-            SDL_ShowWindow(window);         /* only the first time: showing it again would raise it, even from another workspace */
+            SDL_ShowWindow(cur_tab->window);         /* only the first time: showing it again would raise it, even from another workspace */
             ui_shown_once = 1;
         }
     }
@@ -2255,7 +2331,7 @@ static void ui_wblur_tick(VideoState *is)
 {
     int64_t now = av_gettime_relative();
     double dt = (ui_wblur_last && now - ui_wblur_last < 200000) ? (now - ui_wblur_last) / 1000000.0 : 0.016;
-    Uint32 fl = window ? SDL_GetWindowFlags(window) : 0;
+    Uint32 fl = cur_tab->window ? SDL_GetWindowFlags(cur_tab->window) : 0;
 
     ui_wblur_last = now;
     ui_wblur_t = (ui_shown_once && !(fl & (SDL_WINDOW_INPUT_FOCUS | SDL_WINDOW_MOUSE_FOCUS))) ? UI_WBLUR_AWAY : 0.0;
@@ -2371,7 +2447,7 @@ static void ui_present(void)
 static int ui_win_unseen(void)
 {
     static int was = 0;
-    int now = window && (SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN));
+    int now = cur_tab->window && (SDL_GetWindowFlags(cur_tab->window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN));
 
     if (now != was) {
         was = now;
@@ -2928,10 +3004,10 @@ static int ui_on_top = 0;               /* 1 = the window stays above the others
 static void ui_toggle_on_top(void)
 {
 #if SDL_VERSION_ATLEAST(2, 0, 16)
-    if (!window)
+    if (!cur_tab->window)
         return;
     ui_on_top = !ui_on_top;
-    SDL_SetWindowAlwaysOnTop(window, ui_on_top ? SDL_TRUE : SDL_FALSE);
+    SDL_SetWindowAlwaysOnTop(cur_tab->window, ui_on_top ? SDL_TRUE : SDL_FALSE);
     ui_wake();                          /* the title bar shows, with its dot */
 #endif
 }
@@ -3117,25 +3193,7 @@ static void ui_menu_draw(void);
 #include <ctype.h>
 
 /* ----- the play queue ----- */
-static char **q_items = NULL;   /* paths (or URLs) in the queue */
-static int q_count = 0;         /* how many items are in the queue */
-static int q_pos = -1;          /* index of the item playing now (-1 = none yet) */
-static int q_step = 1;          /* where to go when it ends: 1 = next, -1 = previous */
-static int ui_session_volume = -1;  /* volume to keep from one item to the next */
 
-static unsigned char *q_played = NULL;  /* 1 = this item has played */
-static int *q_seq = NULL;               /* number of the item in the order it was added (the original order) */
-static int q_seq_next = 0;
-static int q_shuffle = 0;               /* 1 = shuffle is on */
-static int q_forced = -1;               /* an item the user clicked: it plays next */
-static char **q_buried = NULL;          /* names of removed items that were playing */
-static int q_buried_n = 0;
-static int q_cap = 0;                   /* room in all three queue arrays */
-static char *q_sleep_item = NULL;       /* stop after this item has played (a pointer into q_items) */
-static int q_hold = 0;                  /* 1 = playback stopped for the sleep timer: wait on the idle screen */
-static int64_t q_sleep_end = 0;         /* when the sleep timer runs out (0 = no timer) */
-static int ui_sleep_sel = 0;            /* the timer choice: 0 off, 1 end of track, 2 to 5 = 5, 10, 30, 60 minutes */
-static int ui_user_skip = 0;            /* 1 = the item was ended by the user (n, p, a click), not by reaching its end */
 
 static void queue_seed(void)
 {
@@ -3422,9 +3480,6 @@ static void queue_clear(void)
 }
 
 /* Which item plays next? q_count means there is none. */
-static int q_repeat = 0;        /* 0 = off, 1 = repeat the queue, 2 = repeat the item playing */
-static int q_user_ended = 0;    /* 1 = the item that just ended was ended by the user, not by reaching its end */
-static int ui_played_any = 0;   /* v47: 1 once an item has really played (a queue of missing files does not quit the player) */
 static const void *volatile ui_failed_is = NULL;    /* v47: the stream whose file could not be opened */
 static const void *volatile ui_ended_is = NULL;     /* v63: the stream that reached the end of its file (that is not a failure) */
 
@@ -3990,7 +4045,7 @@ static void ui_pick_start_zenity(int item)
         return;                 /* a dialog is already open */
     ui_pick_xid = 0;
     SDL_VERSION(&info.version);
-    if (window && SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_X11)
+    if (cur_tab->window && SDL_GetWindowWMInfo(cur_tab->window, &info) && info.subsystem == SDL_SYSWM_X11)
         ui_pick_xid = (unsigned long)info.info.x11.window;      /* X11 only: Wayland has no way to ask for this */
     t = SDL_CreateThread(ui_pick_thread, "file dialog", (void *)(intptr_t)item);
     if (t)
@@ -6936,7 +6991,7 @@ static int ui_pg_picker_rect(SDL_Rect *q)
     UiPgItem it[16];
     int ww, wh, n, total, i;
 
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     p = ui_prefs_rect(ww, wh);
     view = ui_pg_view(&p);
     n = ui_pg_build(&view, it, 16, &total);
@@ -7306,7 +7361,7 @@ static int ui_pg_bar_rect(SDL_Rect *q)
     UiPgItem it[16];
     int ww, wh, n, total, i;
 
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     p = ui_prefs_rect(ww, wh);
     view = ui_pg_view(&p);
     n = ui_pg_build(&view, it, 16, &total);
@@ -7452,7 +7507,7 @@ static void ui_prefs_draw(void)
         else
             ui_prefs_anim = 1;
     }
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     wt = 600.0;                                 /* the page is wide enough for the name and all the choices of the longest row */
     for (i = 0; i < UI_PREF_ROWS; i++)
         if (ui_row_label(i) && !ui_pref_slider(i) && !ui_pref_scrolls(i) && i != UI_ROW_PICKER)
@@ -7617,7 +7672,7 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
     UiPgItem it[16];
     int ww, wh, x, y, row = -1, cat, n, total, k, cy = 0;
 
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     p = ui_prefs_rect(ww, wh);
     view = ui_pg_view(&p);
     x = (ev->type == SDL_MOUSEMOTION) ? ev->motion.x : ev->button.x;
@@ -7708,7 +7763,7 @@ static int ui_prefs_event(VideoState *is, SDL_Event *ev)
         ui_cp_drag = 0;
         return 0;
     }
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     p = ui_prefs_rect(ww, wh);
     view = ui_pg_view(&p);
     if (ui_cp_focus && (ev->type == SDL_TEXTINPUT || ev->type == SDL_KEYDOWN)) {
@@ -7890,7 +7945,7 @@ static void ui_glass_frame(VideoState *is)
 {
     int ww, wh;
 
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     ui_glass_resize(ww, wh);
 
     /* Draw the picture into a texture first, so it can be blurred for the glass */
@@ -8984,7 +9039,7 @@ static void ui_menu_draw(void)
         return;
     if (ui_ctx_open && (!ui_q_open || (!ui_idle && !ui_menu_open)))
         ui_ctx_open = 0;
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     r = ui_menu_rect(ww, wh);
 
     /* The popup gets a glass card around its rows. The idle screen has no card at all. */
@@ -9154,7 +9209,7 @@ static int ui_menu_mouse(VideoState *is, SDL_Event *ev)
     if (ui_prefs_open)
         return ui_prefs_mouse(is, ev);
     if (ui_qs_drag >= 0 && ev->type == SDL_MOUSEMOTION) {       /* v48: a slider of the queue panel is being dragged */
-        SDL_GetWindowSize(window, &ww, &wh);
+        SDL_GetWindowSize(cur_tab->window, &ww, &wh);
         p = ui_q_rect(ww, wh);
         ui_qs_drag_to(&p, ui_qs_drag, ev->motion.x);
         ui_wake();
@@ -9172,7 +9227,7 @@ static int ui_menu_mouse(VideoState *is, SDL_Event *ev)
     if (ui_ctx_open && (!ui_q_open || (!ui_idle && !ui_menu_open)))
         ui_ctx_open = 0;
     if (ui_ctx_open) {              /* the item menu owns the mouse until it closes */
-        SDL_GetWindowSize(window, &ww, &wh);
+        SDL_GetWindowSize(cur_tab->window, &ww, &wh);
         op = ui_ctx_rect(ww, wh);
         x = (ev->type == SDL_MOUSEMOTION) ? ev->motion.x : ev->button.x;
         y = (ev->type == SDL_MOUSEMOTION) ? ev->motion.y : ev->button.y;
@@ -9194,7 +9249,7 @@ static int ui_menu_mouse(VideoState *is, SDL_Event *ev)
     if (ev->type == SDL_MOUSEBUTTONDOWN && ev->button.button == SDL_BUTTON_RIGHT && ui_q_open &&
         ui_q_drag < 0 && (ui_idle || ui_menu_open)) {
         /* right-click on a queue item: its own menu */
-        SDL_GetWindowSize(window, &ww, &wh);
+        SDL_GetWindowSize(cur_tab->window, &ww, &wh);
         p = ui_q_rect(ww, wh);
         kind = ui_q_hit(&p, wh, ev->button.x, ev->button.y, &item);
         if (item >= 0 && (kind == UI_Q_ITEM || kind == UI_Q_DOT || kind == UI_Q_DEL)) {
@@ -9228,7 +9283,7 @@ static int ui_menu_mouse(VideoState *is, SDL_Event *ev)
     if (!ui_idle && !ui_menu_open)
         return 0;
 
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     r = ui_menu_rect(ww, wh);
     x = (ev->type == SDL_MOUSEMOTION) ? ev->motion.x : ev->button.x;
     y = (ev->type == SDL_MOUSEMOTION) ? ev->motion.y : ev->button.y;
@@ -9342,7 +9397,7 @@ static int ui_queue_release(SDL_Event *ev)
     }
     if (ui_q_drag < 0 || ev->button.button != SDL_BUTTON_LEFT)
         return 0;
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     p = ui_q_rect(ww, wh);
     ui_q_drag_y = ev->button.y;
     queue_move(ui_q_drag, ui_q_drop(wh, &p));
@@ -9358,7 +9413,7 @@ static int ui_queue_wheel(SDL_Event *ev)
 
     if (!ui_q_open || (!ui_idle && !ui_menu_open) || ui_prefs_open || !ev->wheel.y)
         return 0;
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     {                                           /* v48: on a slider row the wheel moves the slider, as in Preferences */
         SDL_Rect p = ui_q_rect(ww, wh);
         int mx, my, item, kind;
@@ -9428,7 +9483,7 @@ static int ui_q_autoscroll(void)
     }
     dt = last ? av_clipd((now - last) / 1000000.0, 0.0, 0.05) : 0.0;
     last = now;
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     p = ui_q_rect(ww, wh);
     vis = ui_q_visible(wh);
     top = p.y + UI_Q_PAD + UI_Q_HEAD + UI_Q_ROW / 2;
@@ -15600,7 +15655,7 @@ static void video_display(VideoState *is)
         static int64_t since = 0;
         int cw, ch;
 
-        SDL_GetWindowSize(window, &cw, &ch);
+        SDL_GetWindowSize(cur_tab->window, &cw, &ch);
         if (cw > 0 && ch > 0 && (cw != is->width || ch != is->height)) {
             int64_t t_ = av_gettime_relative();
 
@@ -15648,7 +15703,7 @@ static void video_display(VideoState *is)
     {                                           /* the glass of the bars and the soft blur need the picture as a texture */
         int ww, wh, scene = (UI_ON(is) && is->ic && !cursor_hidden) || ui_wblur > 0.01 || ui_tv_on(is);      /* v76: the floating glass needs the picture as a texture */
 
-        SDL_GetWindowSize(window, &ww, &wh);
+        SDL_GetWindowSize(cur_tab->window, &ww, &wh);
         if (scene) {
             ui_glass_resize(ww, wh);
             scene = ui_scene_tex != NULL;
@@ -17647,19 +17702,19 @@ static void ui_max_set(int on)
 
         SDL_PumpEvents();
         while (av_gettime_relative() - t0 < 400000 &&
-               (SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP))) {
+               (SDL_GetWindowFlags(cur_tab->window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP))) {
             SDL_Delay(10);
             SDL_PumpEvents();
         }
     }
     if (on) {
-        SDL_MaximizeWindow(window);
+        SDL_MaximizeWindow(cur_tab->window);
     } else {
         int64_t t0 = av_gettime_relative();
 
-        SDL_RestoreWindow(window);
+        SDL_RestoreWindow(cur_tab->window);
         SDL_PumpEvents();
-        while (av_gettime_relative() - t0 < 400000 && (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED)) {
+        while (av_gettime_relative() - t0 < 400000 && (SDL_GetWindowFlags(cur_tab->window) & SDL_WINDOW_MAXIMIZED)) {
             SDL_Delay(10);                      /* the corner that is grabbed next needs the new size */
             SDL_PumpEvents();
         }
@@ -17683,7 +17738,7 @@ static void toggle_full_screen(VideoState *is)
     is_full_screen = !is_full_screen;
     ui_fs_toggle_at = av_gettime_relative();
     ui_prog_until = av_gettime_relative() + 2000000;     /* the size changes of going in and out are ours */
-    SDL_SetWindowFullscreen(window, is_full_screen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    SDL_SetWindowFullscreen(cur_tab->window, is_full_screen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
     if (!is_full_screen)
         ui_pip_left_fs();
     if (!is_full_screen && ui_maxed)
@@ -17703,12 +17758,12 @@ static void ui_fs_cycle(VideoState *is)
     ui_prog_until = av_gettime_relative() + 2000000;
     if (is_full_screen) {
         is_full_screen = 0;
-        SDL_SetWindowFullscreen(window, 0);
+        SDL_SetWindowFullscreen(cur_tab->window, 0);
         ui_max_set(1);
         ui_pip_left_fs();
     } else {
         is_full_screen = 1;
-        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+        SDL_SetWindowFullscreen(cur_tab->window, SDL_WINDOW_FULLSCREEN_DESKTOP);
     }
 }
 
@@ -18092,7 +18147,7 @@ static void ui_mpris_command(VideoState *is, const char *line)
     } else if (sscanf(line, "shuffle %lld", &n) == 1) {
         queue_set_shuffle(n != 0);
     } else if (!strcmp(line, "raise")) {
-        SDL_RaiseWindow(window);
+        SDL_RaiseWindow(cur_tab->window);
     } else if (!strcmp(line, "quit")) {
         do_exit(is);
     }
@@ -18642,7 +18697,7 @@ static SDL_Rect ui_apl_rect(void)
     SDL_Rect r;
     int ww, wh;
 
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     r.w = ui_apl_naming ? 330 : ui_apl_w;
     r.h = ui_apl_naming ? 34 + UI_APL_ROW + 16 : 34 + ui_apl_rows() * UI_APL_ROW + 12;
     r.x = av_clip(ui_apl_x, 8, FFMAX(ww - r.w - 8, 8));
@@ -18862,7 +18917,7 @@ static void ui_apl_draw(void)
     if (now < ui_apl_toast_until) {
         char t[sizeof(ui_apl_toast)];
 
-        SDL_GetWindowSize(window, &ww, &wh);
+        SDL_GetWindowSize(cur_tab->window, &ww, &wh);
         snprintf(t, sizeof(t), "%s", ui_apl_toast);
         ui_fit_text(t, 17, FFMAX(ww - 120, 80));
         r.w = ui_text_width(t, 17) + 56;
@@ -21342,7 +21397,7 @@ static SDL_Rect ui_pk_cm_rect(void)
     SDL_Rect r;
     int ww, wh;
 
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     r.w = ui_pk_cm_w;
     r.h = ui_pk_cm_n * 36 + 12;
     r.x = av_clip(ui_pk_cm_x, 4, FFMAX(ww - r.w - 4, 4));
@@ -21649,7 +21704,7 @@ static void ui_pk_draw(void)
 
     if (!ui_pk_open)
         return;
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     ui_pk_layout(ww, wh, &L);
     ui_pk_relayout(&L);
     ui_pk_clamp_scroll(&L);
@@ -22227,7 +22282,7 @@ static int ui_pk_mouse(VideoState *is, SDL_Event *ev)
     UiPkLay L;
     int ww, wh, x, y, i;
 
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     ui_pk_layout(ww, wh, &L);
     ui_pk_relayout(&L);
     ui_wake();
@@ -22410,7 +22465,7 @@ static int ui_pk_event(VideoState *is, SDL_Event *ev)
 
     if (!ui_pk_open)
         return 0;
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     ui_pk_layout(ww, wh, &L);
     ui_pk_relayout(&L);
     rows = FFMAX(L.list.h / (ui_pk_grid ? UI_PK_TILE_H : UI_PK_ROW) - 1, 1);
@@ -22598,7 +22653,7 @@ static void ui_pk_start(int item)
 {
     const char *home = getenv("HOME");
 
-    if (ui_pk_open || !window)
+    if (ui_pk_open || !cur_tab->window)
         return;
     ui_pk_mode = item == 2 ? 2 : 0;              /* v52: Open Media handles files and folders */
     ui_pk_sel_seq = 0;
@@ -22761,18 +22816,18 @@ static void ui_aspect_tick(VideoState *is)
 
     if (is_full_screen || !is->video_st || !is->ic)
         return;
-    if (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED)
+    if (SDL_GetWindowFlags(cur_tab->window) & SDL_WINDOW_MAXIMIZED)
         return;
     if (!is->video_st->codecpar->width || !is->video_st->codecpar->height)
         return;
 
-    SDL_GetWindowSize(window, &w, &h);
+    SDL_GetWindowSize(cur_tab->window, &w, &h);
     if (w < 260 || h <= UI_MIN_H)
         return;
     {                                           /* a window the system tiled or maximized keeps the size it was given */
         SDL_Rect area;
 
-        if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(window), &area) == 0 && h >= area.h - 40)
+        if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(cur_tab->window), &area) == 0 && h >= area.h - 40)
             return;
     }
 
@@ -22799,7 +22854,7 @@ static void ui_aspect_tick(VideoState *is)
         ui_keep_w = nw;
         ui_keep_h = nh;
     }
-    SDL_SetWindowSize(window, nw, nh);
+    SDL_SetWindowSize(cur_tab->window, nw, nh);
 }
 
 /* ---- move and resize the borderless window with the mouse (not in fullscreen) ----
@@ -22842,7 +22897,7 @@ static int ui_edges_at(int x, int y)
     int e = 0;
     int c = 20;     /* size of the corner zones: only the corners resize the window */
 
-    SDL_GetWindowSize(window, &w, &h);
+    SDL_GetWindowSize(cur_tab->window, &w, &h);
     if (x < c && y < c)           e = UI_EDGE_L | UI_EDGE_T;
     if (x >= w - c && y < c)      e = UI_EDGE_R | UI_EDGE_T;
     if (x < c && y >= h - c)      e = UI_EDGE_L | UI_EDGE_B;
@@ -22901,7 +22956,7 @@ static void ui_resize_to(VideoState *is, int gx, int gy)
     hy = FFMAX(hy, 180);
 
     /* Biggest size that fits on the screen */
-    SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(window), &area);
+    SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(cur_tab->window), &area);
 
     if (ar > 0.0) {
         /* Video: choose the width, then get the height from the aspect ratio */
@@ -22929,8 +22984,8 @@ static void ui_resize_to(VideoState *is, int gx, int gy)
     if (ui_win_edges & UI_EDGE_L) x = ui_wx0 + ui_ww0 - w;
     if (ui_win_edges & UI_EDGE_T) y = ui_wy0 + ui_wh0 - h;
 
-    SDL_SetWindowPosition(window, x, y);
-    SDL_SetWindowSize(window, w, h);
+    SDL_SetWindowPosition(cur_tab->window, x, y);
+    SDL_SetWindowSize(cur_tab->window, w, h);
 }
 
 /* ---- the title bar: a translucent strip across the top of the window (windowed mode only), drawn over the picture like the seek bar ----
@@ -23001,7 +23056,7 @@ static void ui_wm_state(const char *name, int add)
     union { UiXCM2 m; long pad[24]; } ev;
 
     SDL_VERSION(&info.version);
-    if (!window || !SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_X11)
+    if (!cur_tab->window || !SDL_GetWindowWMInfo(cur_tab->window, &info) || info.subsystem != SDL_SYSWM_X11)
         return;
     if (!xlib) {
         xlib = dlopen("libX11.so.6", RTLD_LAZY);
@@ -23050,10 +23105,10 @@ static void ui_pip_save(void)
     int x, y, w, h;
     FILE *f;
 
-    if (!ui_pip || !window || ui_grow_on)
+    if (!ui_pip || !cur_tab->window || ui_grow_on)
         return;
-    SDL_GetWindowPosition(window, &x, &y);
-    SDL_GetWindowSize(window, &w, &h);
+    SDL_GetWindowPosition(cur_tab->window, &x, &y);
+    SDL_GetWindowSize(cur_tab->window, &w, &h);
     if (w < 200 || h < 100)
         return;
     ui_pip_conf(path, sizeof(path));
@@ -23100,23 +23155,23 @@ static int ui_pip_grow(VideoState *is)
     SDL_Rect db;
     int di;
 
-    if (!ui_pip || !window || is_full_screen || ui_grow_on)
+    if (!ui_pip || !cur_tab->window || is_full_screen || ui_grow_on)
         return 0;
-    di = SDL_GetWindowDisplayIndex(window);
+    di = SDL_GetWindowDisplayIndex(cur_tab->window);
     if (di < 0)
         di = 0;
     if (SDL_GetDisplayBounds(di, &db) != 0)
         return 0;                               /* no screen size: the plain way (the caller does it) */
     ui_pip_save();
-    SDL_GetWindowPosition(window, &ui_grow_x0, &ui_grow_y0);
-    SDL_GetWindowSize(window, &ui_grow_w0, &ui_grow_h0);
+    SDL_GetWindowPosition(cur_tab->window, &ui_grow_x0, &ui_grow_y0);
+    SDL_GetWindowSize(cur_tab->window, &ui_grow_w0, &ui_grow_h0);
     ui_grow_x1 = db.x;
     ui_grow_y1 = db.y;
     ui_grow_w1 = db.w;
     ui_grow_h1 = db.h;
     ui_pip = 0;                                 /* it is no miniplayer any more: what the miniplayer switched on goes off */
     ui_on_top = ui_pip_was_top;
-    SDL_SetWindowAlwaysOnTop(window, ui_pip_was_top ? SDL_TRUE : SDL_FALSE);
+    SDL_SetWindowAlwaysOnTop(cur_tab->window, ui_pip_was_top ? SDL_TRUE : SDL_FALSE);
     ui_wm_state("_NET_WM_STATE_STICKY", 0);
     ui_user_sized = ui_pip_user;
     ui_keep_w = ui_pip_kw;
@@ -23138,11 +23193,11 @@ static void ui_grow_tick(VideoState *is)
     int x, y, w, h;
 
     now = av_gettime_relative();
-    if (ui_pg_restore_at && now >= ui_pg_restore_at && window) {    /* out of full screen: the window as it was before the miniplayer */
+    if (ui_pg_restore_at && now >= ui_pg_restore_at && cur_tab->window) {    /* out of full screen: the window as it was before the miniplayer */
         ui_pg_restore_at = 0;
         if (!is_full_screen && !ui_maxed) {
-            SDL_SetWindowSize(window, ui_pip_w, ui_pip_h);
-            SDL_SetWindowPosition(window, ui_pip_x, ui_pip_y);
+            SDL_SetWindowSize(cur_tab->window, ui_pip_w, ui_pip_h);
+            SDL_SetWindowPosition(cur_tab->window, ui_pip_x, ui_pip_y);
             ui_prog_w = ui_pip_w;
             ui_prog_h = ui_pip_h;
             ui_fs_toggle_at = now;
@@ -23151,22 +23206,22 @@ static void ui_grow_tick(VideoState *is)
                 is->force_refresh = 1;
         }
     }
-    if (!ui_grow_on || !window)
+    if (!ui_grow_on || !cur_tab->window)
         return;
     if (now - ui_grow_last < 7000)
         return;                                 /* about 140 steps a second at most */
     ui_grow_last = now;
     f = (now - ui_grow_t0) / (double)UI_GROW_US;
     if (f >= 1.0) {
-        SDL_SetWindowPosition(window, ui_grow_x1, ui_grow_y1);
-        SDL_SetWindowSize(window, ui_grow_w1, ui_grow_h1);
+        SDL_SetWindowPosition(cur_tab->window, ui_grow_x1, ui_grow_y1);
+        SDL_SetWindowSize(cur_tab->window, ui_grow_w1, ui_grow_h1);
         ui_grow_on = 0;
         is_full_screen = 1;
         ui_fs_toggle_at = now;
         ui_prog_until = now + 2000000;
-        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
-        SDL_SetWindowSize(window, ui_pip_w, ui_pip_h);      /* where leaving full screen goes: the window as it was before the miniplayer */
-        SDL_SetWindowPosition(window, ui_pip_x, ui_pip_y);
+        SDL_SetWindowFullscreen(cur_tab->window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+        SDL_SetWindowSize(cur_tab->window, ui_pip_w, ui_pip_h);      /* where leaving full screen goes: the window as it was before the miniplayer */
+        SDL_SetWindowPosition(cur_tab->window, ui_pip_x, ui_pip_y);
         ui_maxed = ui_pip_was_max;              /* a window that filled the screen fills it again */
         ui_pg_return = 1;
         if (is)
@@ -23181,27 +23236,27 @@ static void ui_grow_tick(VideoState *is)
     ui_prog_w = w;
     ui_prog_h = h;
     ui_prog_until = now + 1500000;
-    SDL_SetWindowSize(window, w, h);
-    SDL_SetWindowPosition(window, x, y);
+    SDL_SetWindowSize(cur_tab->window, w, h);
+    SDL_SetWindowPosition(cur_tab->window, x, y);
     if (is)
         is->force_refresh = 1;
 }
 
 static void ui_pip_end(void)
 {
-    if (!ui_pip || !window)
+    if (!ui_pip || !cur_tab->window)
         return;
     ui_pip_save();                              /* v37: where it was left is where it opens next time */
     ui_pip = 0;
     ui_on_top = ui_pip_was_top;                 /* on top again only if it was before */
-    SDL_SetWindowAlwaysOnTop(window, ui_pip_was_top ? SDL_TRUE : SDL_FALSE);
+    SDL_SetWindowAlwaysOnTop(cur_tab->window, ui_pip_was_top ? SDL_TRUE : SDL_FALSE);
     ui_wm_state("_NET_WM_STATE_STICKY", 0);     /* and on this workspace only again */
     ui_fs_toggle_at = av_gettime_relative();    /* the sizes that follow are ours, not the user's */
     ui_prog_until = ui_fs_toggle_at + 2000000;
     ui_prog_w = ui_pip_w;
     ui_prog_h = ui_pip_h;
-    SDL_SetWindowSize(window, ui_pip_w, ui_pip_h);
-    SDL_SetWindowPosition(window, ui_pip_x, ui_pip_y);
+    SDL_SetWindowSize(cur_tab->window, ui_pip_w, ui_pip_h);
+    SDL_SetWindowPosition(cur_tab->window, ui_pip_x, ui_pip_y);
     ui_user_sized = ui_pip_user;
     ui_keep_w = ui_pip_kw;
     ui_keep_h = ui_pip_kh;
@@ -23214,7 +23269,7 @@ static void ui_pip_toggle(VideoState *is)
     SDL_Rect ub;
     int di, cw = 16, ch = 9, w, h, px, py;
 
-    if (!window)
+    if (!cur_tab->window)
         return;
     if (ui_pip) {
         ui_pip_end();
@@ -23226,10 +23281,10 @@ static void ui_pip_toggle(VideoState *is)
         int64_t t0 = av_gettime_relative();
 
         is_full_screen = 0;
-        SDL_SetWindowFullscreen(window, 0);
+        SDL_SetWindowFullscreen(cur_tab->window, 0);
         SDL_PumpEvents();
         while (av_gettime_relative() - t0 < 400000 &&
-               (SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP))) {
+               (SDL_GetWindowFlags(cur_tab->window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP))) {
             SDL_Delay(10);
             SDL_PumpEvents();
         }
@@ -23239,8 +23294,8 @@ static void ui_pip_toggle(VideoState *is)
         ui_max_set(0);
     ui_fs_toggle_at = av_gettime_relative();
     ui_prog_until = ui_fs_toggle_at + 2000000;
-    SDL_GetWindowPosition(window, &ui_pip_x, &ui_pip_y);
-    SDL_GetWindowSize(window, &ui_pip_w, &ui_pip_h);
+    SDL_GetWindowPosition(cur_tab->window, &ui_pip_x, &ui_pip_y);
+    SDL_GetWindowSize(cur_tab->window, &ui_pip_w, &ui_pip_h);
     ui_pip_user = ui_user_sized;
     ui_pip_kw = ui_keep_w;
     ui_pip_kh = ui_keep_h;
@@ -23249,7 +23304,7 @@ static void ui_pip_toggle(VideoState *is)
         cw = is->video_st->codecpar->width;     /* the miniplayer has the video's shape */
         ch = is->video_st->codecpar->height;
     }
-    di = SDL_GetWindowDisplayIndex(window);
+    di = SDL_GetWindowDisplayIndex(cur_tab->window);
     if (di < 0)
         di = 0;
     if (SDL_GetDisplayUsableBounds(di, &ub) != 0) {
@@ -23281,12 +23336,12 @@ static void ui_pip_toggle(VideoState *is)
             }
         }
     }
-    SDL_SetWindowSize(window, w, h);
-    SDL_SetWindowPosition(window, px, py);
+    SDL_SetWindowSize(cur_tab->window, w, h);
+    SDL_SetWindowPosition(cur_tab->window, px, py);
     ui_prog_w = w;
     ui_prog_h = h;
     ui_pip_was_top = ui_on_top;
-    SDL_SetWindowAlwaysOnTop(window, SDL_TRUE);
+    SDL_SetWindowAlwaysOnTop(cur_tab->window, SDL_TRUE);
     ui_on_top = 1;
     ui_pip = 1;
     ui_user_sized = 1;                          /* the next items of the queue keep the miniplayer's size */
@@ -23304,9 +23359,9 @@ static void ui_titlebar_draw(VideoState *is)
 
     ui_tb_on = 0;
     ui_tb_hover = 0;
-    if (!window || cursor_hidden || is_full_screen || ui_grow_on)     /* windowed mode only; hides with the cursor like the seek bar */
+    if (!cur_tab->window || cursor_hidden || is_full_screen || ui_grow_on)     /* windowed mode only; hides with the cursor like the seek bar */
         return;
-    SDL_GetWindowSize(window, &w, &h);
+    SDL_GetWindowSize(cur_tab->window, &w, &h);
     if (w < 260 || h < UI_MIN_H)
         return;
     ui_tb_on = 1;
@@ -23415,7 +23470,7 @@ static void ui_wm_menu(void)
     int gx, gy;
 
     SDL_VERSION(&info.version);
-    if (!window || !SDL_GetWindowWMInfo(window, &info))
+    if (!cur_tab->window || !SDL_GetWindowWMInfo(cur_tab->window, &info))
         return;
     if (info.subsystem != SDL_SYSWM_X11) {      /* no window manager menu to ask for: the one thing it would give us here */
         ui_toggle_on_top();
@@ -23451,9 +23506,9 @@ static int ui_titlebar_mouse(VideoState *is, SDL_Event *ev)
 {
     int w, h, x, y, hover = 0;
 
-    if (!ui_tb_on || !window || (ev->type != SDL_MOUSEBUTTONDOWN && ev->type != SDL_MOUSEMOTION))
+    if (!ui_tb_on || !cur_tab->window || (ev->type != SDL_MOUSEBUTTONDOWN && ev->type != SDL_MOUSEMOTION))
         return 0;
-    SDL_GetWindowSize(window, &w, &h);
+    SDL_GetWindowSize(cur_tab->window, &w, &h);
     x = ev->type == SDL_MOUSEMOTION ? ev->motion.x : ev->button.x;
     y = ev->type == SDL_MOUSEMOTION ? ev->motion.y : ev->button.y;
     if (y >= UI_TB_EDGE && y < UI_TB_H)
@@ -23519,8 +23574,8 @@ static int ui_window_mouse(VideoState *is, SDL_Event *ev)
         ui_win_edges = edges;
         ui_gx0 = gx;
         ui_gy0 = gy;
-        SDL_GetWindowPosition(window, &ui_wx0, &ui_wy0);
-        SDL_GetWindowSize(window, &ui_ww0, &ui_wh0);
+        SDL_GetWindowPosition(cur_tab->window, &ui_wx0, &ui_wy0);
+        SDL_GetWindowSize(cur_tab->window, &ui_ww0, &ui_wh0);
         SDL_CaptureMouse(SDL_TRUE);
         return 1;
     }
@@ -23561,11 +23616,11 @@ static int ui_room_cramped(void)                /* the idle window is too small 
 {
     int w, h;
 
-    if (!ui_idle || !window || ui_room_on || is_full_screen || ui_maxed)
+    if (!ui_idle || !cur_tab->window || ui_room_on || is_full_screen || ui_maxed)
         return 0;
-    if (SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_MAXIMIZED))
+    if (SDL_GetWindowFlags(cur_tab->window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_MAXIMIZED))
         return 0;
-    SDL_GetWindowSize(window, &w, &h);
+    SDL_GetWindowSize(cur_tab->window, &w, &h);
     return w < UI_FIT_W || h < UI_FIT_H;
 }
 
@@ -23576,8 +23631,8 @@ static int ui_room_busy(void)                   /* size events in this time are 
 
 static void ui_room_go(const int *to, int mode)
 {
-    SDL_GetWindowPosition(window, &ui_room_fx, &ui_room_fy);
-    SDL_GetWindowSize(window, &ui_room_fw, &ui_room_fh);
+    SDL_GetWindowPosition(cur_tab->window, &ui_room_fx, &ui_room_fy);
+    SDL_GetWindowSize(cur_tab->window, &ui_room_fw, &ui_room_fh);
     ui_room_anim = mode;
     ui_room_t0 = av_gettime_relative();
     if (mode == 2) {
@@ -23595,8 +23650,8 @@ static void ui_room_grow(void)
     SDL_Rect ub;
     int x, y, w, h, tw, th, tx, ty, t[4];
 
-    SDL_GetWindowPosition(window, &x, &y);
-    SDL_GetWindowSize(window, &w, &h);
+    SDL_GetWindowPosition(cur_tab->window, &x, &y);
+    SDL_GetWindowSize(cur_tab->window, &w, &h);
     ui_room_ox = x;
     ui_room_oy = y;
     ui_room_ow = w;
@@ -23605,7 +23660,7 @@ static void ui_room_grow(void)
     th = FFMAX(h, UI_ROOM_H);
     tx = x + w / 2 - tw / 2;
     ty = y + h / 2 - th / 2;
-    if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(window), &ub) == 0) {
+    if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(cur_tab->window), &ub) == 0) {
         tw = FFMIN(tw, ub.w - 32);
         th = FFMIN(th, ub.h - 32);
         tx = av_clip(x + w / 2 - tw / 2, ub.x + 16, FFMAX(ub.x + ub.w - tw - 16, ub.x + 16));
@@ -23629,7 +23684,7 @@ static void ui_room_tick(void)                  /* once per picture of the idle 
     int want = ui_pk_open || ui_prefs_open || ui_q_open || ui_info_open || ui_ctx_open || ui_apl_busy();
     double k, e;
 
-    if (!window)
+    if (!cur_tab->window)
         return;
     if (want && !ui_room_on) {
         if (ui_room_cramped())
@@ -23645,9 +23700,9 @@ static void ui_room_tick(void)                  /* once per picture of the idle 
         return;
     k = av_clipd((now - ui_room_t0) / (double)UI_ROOM_US, 0.0, 1.0);
     e = k * k * (3.0 - 2.0 * k);
-    SDL_SetWindowSize(window, ui_room_fw + (int)((ui_room_tgt[2] - ui_room_fw) * e + 0.5),
+    SDL_SetWindowSize(cur_tab->window, ui_room_fw + (int)((ui_room_tgt[2] - ui_room_fw) * e + 0.5),
                               ui_room_fh + (int)((ui_room_tgt[3] - ui_room_fh) * e + 0.5));
-    SDL_SetWindowPosition(window, ui_room_fx + (int)((ui_room_tgt[0] - ui_room_fx) * e + 0.5),
+    SDL_SetWindowPosition(cur_tab->window, ui_room_fx + (int)((ui_room_tgt[0] - ui_room_fx) * e + 0.5),
                                   ui_room_fy + (int)((ui_room_tgt[1] - ui_room_fy) * e + 0.5));
     if (k >= 1.0) {
         if (ui_room_anim == 2) {
@@ -23663,9 +23718,9 @@ static void ui_room_tick(void)                  /* once per picture of the idle 
 
 static void ui_room_finish(void)                /* leaving the idle screen (something is going to play): the window goes back at once */
 {
-    if (ui_room_on && window) {
-        SDL_SetWindowSize(window, ui_room_ow, ui_room_oh);
-        SDL_SetWindowPosition(window, ui_room_ox, ui_room_oy);
+    if (ui_room_on && cur_tab->window) {
+        SDL_SetWindowSize(cur_tab->window, ui_room_ow, ui_room_oh);
+        SDL_SetWindowPosition(cur_tab->window, ui_room_ox, ui_room_oy);
         screen_width = ui_room_ow;
         screen_height = ui_room_oh;
     }
@@ -23678,26 +23733,26 @@ static void ui_idle_loop(void)
 {
     SDL_Event ev;
 
-    if (!window)
+    if (!cur_tab->window)
         do_exit(NULL);              /* no window to show (-nodisp) */
 
     /* The window starts hidden, so show it. Keep its size if it was already open. */
-    if (!ui_shown_once && (!SDL_GetWindowFlags(window) || !(SDL_GetWindowFlags(window) & SDL_WINDOW_SHOWN))) {
-        SDL_SetWindowTitle(window, "ffplay-custom");
+    if (!ui_shown_once && (!SDL_GetWindowFlags(cur_tab->window) || !(SDL_GetWindowFlags(cur_tab->window) & SDL_WINDOW_SHOWN))) {
+        SDL_SetWindowTitle(cur_tab->window, "ffplay-custom");
         if (!is_full_screen)
-            SDL_SetWindowSize(window, 960, 540);
+            SDL_SetWindowSize(cur_tab->window, 960, 540);
         if (ui_start_max)
             ui_max_set(1);                      /* v40: the idle screen opens as the window that fills the screen too */
-        SDL_ShowWindow(window);
+        SDL_ShowWindow(cur_tab->window);
         ui_shown_once = 1;
         if (is_full_screen)
-            SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+            SDL_SetWindowFullscreen(cur_tab->window, SDL_WINDOW_FULLSCREEN_DESKTOP);
     }
     if (cursor_hidden) {
         SDL_ShowCursor(1);
         cursor_hidden = 0;
     }
-    SDL_SetWindowTitle(window, "ffplay-custom");      /* the idle screen has no item name */
+    SDL_SetWindowTitle(cur_tab->window, "ffplay-custom");      /* the idle screen has no item name */
     ui_idle = 1;
     ui_menu_open = 0;
     ui_menu_hover = -1;
@@ -24080,11 +24135,11 @@ static void event_loop(VideoState *cur_stream)
                 } else {
                     ui_last_lclick = av_gettime_relative();
                 }
-                if (ui_pip && !ui_grow_on && !is_full_screen && window) {       /* v41: a press on the picture may become a drag */
+                if (ui_pip && !ui_grow_on && !is_full_screen && cur_tab->window) {       /* v41: a press on the picture may become a drag */
                     ui_pd_on = 1;
                     ui_pd_moved = 0;
                     SDL_GetGlobalMouseState(&ui_pd_gx, &ui_pd_gy);
-                    SDL_GetWindowPosition(window, &ui_pd_wx, &ui_pd_wy);
+                    SDL_GetWindowPosition(cur_tab->window, &ui_pd_wx, &ui_pd_wy);
                 }
             }
         case SDL_MOUSEMOTION:
@@ -24098,7 +24153,7 @@ static void event_loop(VideoState *cur_stream)
                     if (ui_pd_moved || abs(gx - ui_pd_gx) + abs(gy - ui_pd_gy) > 6) {
                         ui_pd_moved = 1;
                         ui_last_lclick = 0;             /* it was a drag, not the first tap of a double tap */
-                        SDL_SetWindowPosition(window, ui_pd_wx + gx - ui_pd_gx, ui_pd_wy + gy - ui_pd_gy);
+                        SDL_SetWindowPosition(cur_tab->window, ui_pd_wx + gx - ui_pd_gx, ui_pd_wy + gy - ui_pd_gy);
                         break;
                     }
                 }
@@ -24522,24 +24577,24 @@ int main(int argc, char **argv)
 #ifdef SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR
         SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
 #endif
-        window = SDL_CreateWindow(program_name, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, default_width, default_height, flags);
+        cur_tab->window = SDL_CreateWindow(program_name, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, default_width, default_height, flags);
         SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
-        if (window) {
-            renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
+        if (cur_tab->window) {
+            renderer = SDL_CreateRenderer(cur_tab->window, -1, SDL_RENDERER_ACCELERATED);
             if (!renderer) {
                 av_log(NULL, AV_LOG_WARNING, "Failed to initialize a hardware accelerated renderer: %s\n", SDL_GetError());
-                renderer = SDL_CreateRenderer(window, -1, 0);
+                renderer = SDL_CreateRenderer(cur_tab->window, -1, 0);
             }
             if (renderer) {
                 if (!SDL_GetRendererInfo(renderer, &renderer_info))
                     av_log(NULL, AV_LOG_VERBOSE, "Initialized %s renderer.\n", renderer_info.name);
             }
         }
-        if (!window || !renderer || !renderer_info.num_texture_formats) {
+        if (!cur_tab->window || !renderer || !renderer_info.num_texture_formats) {
             av_log(NULL, AV_LOG_FATAL, "Failed to create window or renderer: %s", SDL_GetError());
             do_exit(NULL);
         }
-        SDL_SetWindowHitTest(window, ui_hit_test, NULL);        /* the title bar moves the window: the window manager does it */
+        SDL_SetWindowHitTest(cur_tab->window, ui_hit_test, NULL);        /* the title bar moves the window: the window manager does it */
     }
 
     /* Play the queue. The window stays open between files and when the queue is empty. */
@@ -24606,8 +24661,8 @@ int main(int argc, char **argv)
             ui_q_name(q_pos, nm, sizeof(nm));
             snprintf(ui_title, sizeof(ui_title), "ffplay-custom - %s", nm);
             window_title = ui_title;
-            if (window)
-                SDL_SetWindowTitle(window, window_title);
+            if (cur_tab->window)
+                SDL_SetWindowTitle(cur_tab->window, window_title);
         }
         if (xf_stream && xf_name == q_items[q_pos]) {
             /* it has been playing quietly under the end of the last item: carry on with it */
@@ -24628,7 +24683,9 @@ int main(int argc, char **argv)
         {
             const void *me = is;
 
+            cur_tab->is = is;                   /* v86: the tab knows its stream */
             event_loop(is);                     /* returns when this item is over */
+            cur_tab->is = NULL;
             if (ui_failed_is == me) {           /* v47: it could not be opened: it counts as skipped */
                 ui_failed_is = NULL;
                 ui_user_skip = 1;
