@@ -428,3 +428,5 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - v71: tile view back for a queue of songs only (two rows, swipe up or Tab); tight spacing that is not crammed and the tile in focus only a little larger, for videos, songs and both; repeat the queue goes back to the top
 - v72: miniplayer: the music tiles scroll and stay where they are left (the row was put back on the playing item in every picture); the highlight frame is a little brighter and is on the small tiles too
 - v73: small tiles: the highlight frame is thicker, has the corners of the tiles (the roundness setting) and is only on the tile in focus, not on the one under the mouse
+
+- v89: Preferences and Theming is one permanent first tab (docked page, no overlay, cannot be closed); Close tab / Quit count only tabs that play things; Tabs/Classic switch moves the page between the tab and the overlay; Ctrl+, opens it
