@@ -419,7 +419,6 @@ typedef struct Tab {
     VideoState *is;                     /* the stream playing in this tab (NULL while it is on the idle screen) */
     int used;                           /* v87: 1 = this slot is an open tab */
     int parked_paused;                  /* v87: 1 = the tab was left while playing, so it was paused (coming back plays it on) */
-    int is_prefs;                       /* v89: 1 = this is the permanent Preferences and Theming tab (no stream, no queue) */
     int q_home;                         /* v90: 1 = the Home button sent this tab to its idle screen (Play there goes on with the item it was on) */
     int close_at_end;                   /* v90: Tab Options: 1 = the tab closes when its queue ends */
 } Tab;
@@ -444,10 +443,6 @@ static int ui_tab_close_slot = -1;              /* v87: the tab to close once th
 static int ui_tab_left = 0;                     /* v87: how event_loop was left for another tab: 1 = parked, 2 = closed */
 static void ui_tab_close_cur(void);
 static void ui_tab_request(int slot);           /* v89: the menu code is above the tab code */
-static int ui_tab_media_n(void);
-static void ui_tabs_switched(void);
-static int ui_ptab_slot = -1;                   /* v89: the slot of the Preferences and Theming tab (-1 = there is none) */
-static int ui_last_media = 0;                   /* v89: the slot of the tab that was shown last that plays things */
 
 #define renderer           (cur_tab->renderer)
 #define renderer_info      (cur_tab->renderer_info)
@@ -4118,17 +4113,15 @@ static void ui_pick_start_zenity(int item)
 static int ui_menu_rowh = 44;           /* height of one menu row: smaller when the window is short */
 #define UI_MENU_ROW ui_menu_rowh
 
-#define UI_MENU_ITEMS 6         /* rows in the menu (v90: Tab Options is the sixth id; it is shown after Media Info) */
+#define UI_MENU_ITEMS 5         /* rows in the menu (v91: Playback is the fifth id; it is shown after Media Info) */
 #define UI_MENU_ICW 32          /* room for the icon before the name of a row */
 #define UI_ROW_OPEN  0          /* v52: Open Media: files and folders are chosen in the picker */
 #define UI_ROW_QUEUE 1
 #define UI_ROW_INFO  2
-#define UI_ROW_PREFS 3
-#define UI_ROW_QUIT  4          /* v87: reads Close tab while several tabs are open */
-#define UI_ROW_TABOPT 5         /* v90: Tab Options (tabs layout only) */
+#define UI_ROW_QUIT  3          /* v87: reads Close tab while several tabs are open */
+#define UI_ROW_PLAY  4          /* v91: Playback (tabs layout only for now: it holds the options of the tab) */
 
-static const char *ui_menu_label[UI_MENU_ITEMS] = { "Open Media", "Queue", "Media Info",
-                                                    "Preferences...", "Quit", "Tab Options" };
+static const char *ui_menu_label[UI_MENU_ITEMS] = { "Open Media", "Queue", "Media Info", "Quit", "Playback" };
 static int ui_idle = 0;         /* 1 while the idle screen is showing */
 static int ui_menu_open = 0;    /* 1 while the right-click menu is showing */
 static int ui_menu_x, ui_menu_y;    /* where the right-click menu was opened */
@@ -4144,7 +4137,7 @@ static int ui_q_press_x = 0, ui_q_press_y = 0;
 static VideoState *ui_q_press_is = NULL;
 static int ui_q_drag_y = 0;     /* mouse height while dragging */
 static int ui_info_open = 0;    /* 1 while the Media Info panel is showing beside the menu */
-static int ui_info_mode = 0;    /* v90: what that side panel is: 0 = Media Info, 1 = Tab Options (it opens, hovers and closes the same way) */
+static int ui_info_mode = 0;    /* v90: what that side panel is: 0 = Media Info, 1 = Playback (it opens, hovers and closes the same way) */
 static int ui_q_reveal = 0;     /* 1 = the queue panel was just opened: scroll to the playing item */
 static int ui_ctx_open = 0;     /* 1 while the right-click menu of a queue item is showing */
 static int ui_ctx_x, ui_ctx_y;  /* where it was opened */
@@ -5678,9 +5671,6 @@ static int ui_be_height(int qw);
 static int ui_pr_row = 52, ui_pr_head = 76, ui_pr_foot = 52, ui_pr_px = 20, ui_pr_tpx = 28, ui_pr_mg = 32;
 
 static int ui_prefs_open = 0;       /* 1 while the Preferences panel is showing */
-#define UI_PT_TOP 36                    /* v89: where the docked page starts: under the 30 px tab strip */
-/* v89: 1 while the Preferences are the page of the permanent tab: no overlay, nothing closes it, it fills the window */
-#define ui_docked() (cfg_tabs && cur_tab->is_prefs)
 static int ui_pk_open = 0;          /* v44: 1 while our file picker is showing */
 static void ui_pk_draw(void);
 static int ui_pk_mouse(VideoState *is, SDL_Event *ev);
@@ -6057,7 +6047,6 @@ static void ui_pref_choose(int row, int idx)
     case 12: cfg_solid = idx != 0; break;       /* v83: Interface style: Glass or Solid */
     case 15:                                    /* v88: Interface layout: Tabs or Classic (the other tabs wait, paused) */
         cfg_tabs = idx == 0;
-        ui_tabs_switched();                     /* v89: Tabs: the Preferences and Theming tab appears and opens; Classic: the overlay again */
         break;
     case 16: cfg_home = idx != 0; break;        /* v90: Home button */
     default: cfg_wheel = av_clip(idx, 0, 2); break;
@@ -7127,12 +7116,8 @@ static void ui_pg_sb_to(const SDL_Rect *view, int y)
 static SDL_Rect ui_prefs_rect(int ww, int wh)
 {
     SDL_Rect p;
-    int avail = wh - 16, top = 0;
+    int avail = wh - 16;
 
-    if (ui_docked()) {                                  /* v89: the page of the permanent tab: the room under the strip */
-        top = is_full_screen ? 8 : UI_PT_TOP;
-        avail = wh - top - 8;
-    }
     if (avail >= 76 + UI_PREF_SHOWN * 52 + 52) {         /* room enough: the full size */
         ui_pr_head = 76;
         ui_pr_row = 52;
@@ -7158,10 +7143,6 @@ static SDL_Rect ui_prefs_rect(int ww, int wh)
     p.h = UI_PREF_HEAD + UI_PREF_SHOWN * UI_PREF_ROW + UI_PREF_FOOT;
     p.x = (ww - p.w) / 2;
     p.y = FFMAX((wh - p.h) / 2, 4);
-    if (ui_docked()) {                                  /* v89: as tall as the room is; the page scrolls when it has more */
-        p.h = FFMAX(avail, UI_PREF_HEAD + 3 * UI_PREF_ROW + UI_PREF_FOOT);
-        p.y = top;
-    }
     return p;
 }
 
@@ -7886,8 +7867,7 @@ static void ui_prefs_draw(void)
         ui_pill(&vh);
     }
     if (UI_PREF_FOOT >= 30)
-        ui_label(p.x + ui_pr_mg, p.y + p.h - UI_PREF_FOOT / 2, ui_docked() ?
-                 "Type to search. Click a choice, scroll sideways for more. Drag the sliders. Esc clears the search." :
+        ui_label(p.x + ui_pr_mg, p.y + p.h - UI_PREF_FOOT / 2,
                  "Type to search. Click a choice, scroll sideways for more. Drag the sliders. Esc closes.",
              15, 170, 170, 170, 255);
 }
@@ -7924,8 +7904,7 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
         if (ev->button.button != SDL_BUTTON_LEFT || x < p.x || x >= p.x + p.w ||
             y < p.y || y >= p.y + p.h) {
             ui_cp_blur();
-            if (!ui_docked())
-                ui_prefs_open = 0;              /* right-click or a click outside closes it (v89: not the page of the permanent tab) */
+            ui_prefs_open = 0;                  /* right-click or a click outside closes it */
         } else if (ui_ps_click(&p, x, y)) {
             ui_cp_blur();                       /* v83: the search box or its x took the click */
         } else if (ui_pg_max > 0 && x >= view.x + view.w - UI_SB_HIT && x < view.x + view.w && y >= view.y + UI_PREF_HEAD - UI_PG_INSET && y < view.y + view.h) {
@@ -8376,18 +8355,17 @@ static void ui_menu_build(void)
         ui_menu_id[n++] = UI_ROW_INFO;
     else if (!ui_info_mode)
         ui_info_open = 0;
-    if (cfg_tabs && !cur_tab->is_prefs)         /* v90: the tabs layout only (the classic layout has no tabs) */
-        ui_menu_id[n++] = UI_ROW_TABOPT;
+    if (cfg_tabs)                               /* v91: Playback holds the options of a tab, so the tabs layout only for now */
+        ui_menu_id[n++] = UI_ROW_PLAY;
     else if (ui_info_mode)
         ui_info_open = 0;
-    ui_menu_id[n++] = UI_ROW_PREFS;
     ui_menu_id[n++] = UI_ROW_QUIT;
     ui_menu_n = n;
 }
 
 static const char *ui_menu_text(int id)
 {
-    if (id == UI_ROW_QUIT && cfg_tabs && ui_tab_media_n() > 1)      /* v89: the permanent Preferences tab does not count */
+    if (id == UI_ROW_QUIT && cfg_tabs && ui_ntabs > 1)
         return "Close tab";
     return ui_menu_label[id];
 }
@@ -9194,12 +9172,13 @@ static SDL_Rect ui_info_rect(int ww, int wh, int lines)
         p.x = m.x + m.w + gap;
     else
         p.x = FFMAX(m.x - gap - p.w, 8);
-    p.y = av_clip(m.y + (ui_info_mode ? ui_menu_pos(UI_ROW_TABOPT) : UI_ROW_INFO) * UI_MENU_ROW - UI_I_PAD, 8, FFMAX(wh - p.h - 8, 8));
+    p.y = av_clip(m.y + (ui_info_mode ? ui_menu_pos(UI_ROW_PLAY) : UI_ROW_INFO) * UI_MENU_ROW - UI_I_PAD, 8, FFMAX(wh - p.h - 8, 8));
     return p;
 }
 
-/* ----- v90: the Tab Options panel: the options of the tab that is shown, one switch each. What is set here is also what
-   the next new tab starts with (the saved setting). More options arrive with the patches they need. ----- */
+/* ----- v90, v91: the Playback panel. For now it holds the options of the tab that is shown, one switch each. What is set
+   here is also what the next new tab starts with (the saved setting). More options arrive with the patches they need;
+   the sleep timer, crossfade, volume row and track rows join it in the next patch. ----- */
 static SDL_Rect ui_tabopt_row(const SDL_Rect *p, int i)
 {
     SDL_Rect r;
@@ -9464,17 +9443,17 @@ static void ui_menu_draw(void)
         cy = row.y + row.h / 2;
         lit = id == ui_menu_hover ||
               (id == UI_ROW_QUEUE && ui_q_open) || (id == UI_ROW_INFO && ui_info_open && !ui_info_mode) ||
-              (id == UI_ROW_TABOPT && ui_info_open && ui_info_mode);
+              (id == UI_ROW_PLAY && ui_info_open && ui_info_mode);
         k = ui_idle ? 1.0 : av_clipd((av_gettime_relative() - ui_menu_anim_t0 - i * 40000) / 180000.0, 0.0, 1.0);
         k = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k);        /* ease out: quick, then settling */
         {
-            static const int icons[UI_MENU_ITEMS] = { UI_IC_OPEN, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR, UI_IC_POWER, UI_IC_FILE };
+            static const int icons[UI_MENU_ITEMS] = { UI_IC_OPEN, UI_IC_QUEUE, UI_IC_INFO, UI_IC_POWER, UI_IC_PLAY };
 
             ui_icon(icons[id], row.x + 28 + (int)((1.0 - k) * 10), cy, 20, 240, 240, 240, (int)((lit ? 255 : 190) * k));
         }
         ui_label(row.x + 28 + UI_MENU_ICW + (int)((1.0 - k) * 10), cy, ui_menu_text(id), 22, 240, 240, 240,
                  (int)((lit ? 255 : 205) * k));
-        if (id == UI_ROW_QUEUE || id == UI_ROW_INFO || id == UI_ROW_TABOPT)
+        if (id == UI_ROW_QUEUE || id == UI_ROW_INFO || id == UI_ROW_PLAY)
             ui_chevron(row.x + r.w - 22, cy, (int)((lit ? 255 : 170) * k));
         if (lit) {                  /* a small dot marks the row under the mouse */
             dot.x = row.x + 11;
@@ -9525,7 +9504,7 @@ static void ui_menu_action(VideoState *is, int item)
         ui_q_open = 0;
                 return;
     }
-    if (item == UI_ROW_TABOPT) {        /* v90: Tab Options: the same side panel, with the options of this tab */
+    if (item == UI_ROW_PLAY) {        /* v91: Playback: the same side panel, with the options of this tab */
         ui_info_mode = 1;
         ui_info_open = 1;
         ui_q_open = 0;
@@ -9535,14 +9514,7 @@ static void ui_menu_action(VideoState *is, int item)
     ui_menu_hover = -1;
     ui_q_open = 0;
     ui_info_open = 0;
-        if (item == UI_ROW_PREFS) {
-        if (cfg_tabs && ui_ptab_slot >= 0 && !cur_tab->is_prefs) {
-            ui_tab_request(ui_ptab_slot);   /* v89: Preferences is the permanent first tab */
-        } else {
-            ui_prefs_open = 1;              /* the classic layout: the overlay */
-            ui_prefs_hover = -1;
-        }
-    } else if (cfg_tabs && ui_tab_media_n() > 1) {
+    if (cfg_tabs && ui_ntabs > 1) {
         ui_tab_close_cur();         /* v87: several tabs: this one closes */
     } else {
         do_exit(is);                /* Quit */
@@ -9736,7 +9708,7 @@ static int ui_menu_mouse(VideoState *is, SDL_Event *ev)
         ip = ui_info_rect(ww, wh, ui_info_mode ? 1 : ui_info_collect(is));
         if (x >= ip.x && x < ip.x + ip.w && y >= ip.y && y < ip.y + ip.h) {
             if (ev->type == SDL_MOUSEMOTION)
-                ui_menu_hover = ui_info_mode ? UI_ROW_TABOPT : UI_ROW_INFO;
+                ui_menu_hover = ui_info_mode ? UI_ROW_PLAY : UI_ROW_INFO;
             else if (ui_info_mode && ev->type == SDL_MOUSEBUTTONDOWN && ev->button.button == SDL_BUTTON_LEFT)
                 ui_tabopt_click(&ip, x, y);     /* v90 */
             if (is)
@@ -9757,8 +9729,8 @@ static int ui_menu_mouse(VideoState *is, SDL_Event *ev)
             ui_info_mode = 0;
             ui_info_open = 1;       /* hovering "Media Info" opens the information panel */
             ui_q_open = 0;
-        } else if (row == UI_ROW_TABOPT && !ui_room_cramped()) {
-            ui_info_mode = 1;       /* v90: hovering "Tab Options" opens its panel */
+        } else if (row == UI_ROW_PLAY && !ui_room_cramped()) {
+            ui_info_mode = 1;       /* v91: hovering "Playback" opens its panel */
             ui_info_open = 1;
             ui_q_open = 0;
         } else {
@@ -9769,7 +9741,7 @@ static int ui_menu_mouse(VideoState *is, SDL_Event *ev)
             }
             if (ui_info_open) {
                 ip = ui_info_rect(ww, wh, ui_info_mode ? 1 : ui_info_collect(is));
-                if (!ui_q_keep(&r, &ip, x, y, ui_info_mode ? ui_menu_pos(UI_ROW_TABOPT) : UI_ROW_INFO))
+                if (!ui_q_keep(&r, &ip, x, y, ui_info_mode ? ui_menu_pos(UI_ROW_PLAY) : UI_ROW_INFO))
                     ui_info_open = 0;
             }
         }
@@ -23989,17 +23961,6 @@ static void ui_tab_request(int slot)            /* go to the tab in this slot */
     ui_tab_wake();
 }
 
-static int ui_tab_vol(int slot)                 /* v89: the volume of the tab in this slot (the field names are macros of the current tab) */
-{
-    Tab *keep = cur_tab;
-    int v;
-
-    cur_tab = &ui_tabs[slot];
-    v = cur_tab->is ? cur_tab->is->audio_volume : ui_session_volume;
-    cur_tab = keep;
-    return v;
-}
-
 static void ui_tab_new(void)                    /* a new tab next to this one, on the idle screen with Open media */
 {
     int s, i, p, vol;
@@ -24012,8 +23973,6 @@ static void ui_tab_new(void)                    /* a new tab next to this one, o
     if (s >= UI_TAB_MAX)
         return;
     vol = keep->is ? keep->is->audio_volume : ui_session_volume;     /* the volume carries over */
-    if (keep->is_prefs && ui_last_media >= 0 && ui_tabs[ui_last_media].used)    /* v89: from the Preferences tab: the tab it came from */
-        vol = ui_tab_vol(ui_last_media);
     t = &ui_tabs[s];
     *t = *keep;                                 /* the window and the renderer are shared; the rest is made empty below */
     cur_tab = t;                                /* (the field names are macros for the current tab) */
@@ -24049,7 +24008,6 @@ static void ui_tab_new(void)                    /* a new tab next to this one, o
     t->is = NULL;
     t->used = 1;
     t->parked_paused = 0;
-    t->is_prefs = 0;                            /* v89 */
     t->close_at_end = cfg_tab_close_end;        /* v90: Tab Options: the copy above would carry this tab's own value over */
     p = ui_tab_cur_pos() + 1;
     for (i = ui_ntabs; i > p; i--)
@@ -24057,102 +24015,6 @@ static void ui_tab_new(void)                    /* a new tab next to this one, o
     ui_tab_order[p] = s;
     ui_ntabs++;
     ui_tab_request(s);
-}
-
-/* ----- v89: the permanent Preferences and Theming tab -----
-   One tab that is always first and cannot be closed. It has no stream and no queue: it shows the Preferences page (the same
-   page, categories, search, colours and control bar editor as the overlay) filling the window under the strip. The overlay
-   is kept for the classic layout. The tab is made when the tabs layout is on; the classic layout hides it and the tabs
-   that were open wait. */
-static int ui_tab_media_n(void)                 /* how many tabs play things (the Preferences tab is not one) */
-{
-    return ui_ntabs - (ui_ptab_slot >= 0 ? 1 : 0);
-}
-
-static int ui_ptab_media(void)                  /* the slot of a tab that plays things: the one that was shown last, else the first */
-{
-    int i;
-
-    if (ui_last_media >= 0 && ui_last_media < UI_TAB_MAX && ui_tabs[ui_last_media].used && !ui_tabs[ui_last_media].is_prefs)
-        return ui_last_media;
-    for (i = 0; i < ui_ntabs; i++)
-        if (ui_tab_order[i] != ui_ptab_slot)
-            return ui_tab_order[i];
-    return -1;
-}
-
-static void ui_ptab_make(void)                  /* the Preferences and Theming tab, first in the strip */
-{
-    Tab *t, *keep = cur_tab;
-    int s, i;
-
-    if (ui_ptab_slot >= 0 || ui_ntabs >= UI_TAB_MAX || !keep->window)
-        return;
-    for (s = 0; s < UI_TAB_MAX && ui_tabs[s].used; s++)
-        ;
-    if (s >= UI_TAB_MAX)
-        return;
-    t = &ui_tabs[s];
-    *t = *keep;                                 /* the window and the renderer are shared; the rest is made empty (the field names are macros of the current tab) */
-    cur_tab = t;
-    q_items = NULL;
-    q_count = 0;
-    q_pos = -1;
-    q_step = 1;
-    q_played = NULL;
-    q_seq = NULL;
-    q_seq_next = 0;
-    q_shuffle = 0;
-    q_forced = -1;
-    q_buried = NULL;
-    q_buried_n = 0;
-    q_cap = 0;
-    q_sleep_item = NULL;
-    q_hold = 0;
-    q_home = 0;
-    q_sleep_end = 0;
-    ui_sleep_sel = 0;
-    ui_user_skip = 0;
-    q_repeat = 0;
-    q_user_ended = 0;
-    ui_played_any = 0;
-    xf_open_gain = 1.0f;
-    ui_sleep_gain = 1.0f;
-    xf_stream = NULL;
-    xf_name = NULL;
-    xf_failed = NULL;
-    audio_dev = 0;
-    ui_session_volume = -1;
-    cur_tab = keep;
-    t->is = NULL;
-    t->used = 1;
-    t->parked_paused = 0;
-    t->is_prefs = 1;
-    t->close_at_end = 0;                        /* v90 */
-    for (i = ui_ntabs; i > 0; i--)
-        ui_tab_order[i] = ui_tab_order[i - 1];
-    ui_tab_order[0] = s;
-    ui_ntabs++;
-    ui_ptab_slot = s;
-}
-
-/* The Interface layout was changed in the Preferences. Tabs: the tab appears and the page moves into it (it is the same page, so
-   the category and the search stay). Classic: if the page is the tab's, the tab that plays things comes back with the page as
-   the overlay. */
-static void ui_tabs_switched(void)
-{
-    if (cfg_tabs) {
-        ui_ptab_make();
-        if (ui_ptab_slot >= 0 && !cur_tab->is_prefs) {
-            ui_prefs_open = 0;
-            ui_tab_request(ui_ptab_slot);
-        }
-    } else if (cur_tab->is_prefs) {
-        int to = ui_ptab_media();
-
-        if (to >= 0)
-            ui_tab_request(to);
-    }
 }
 
 /* Free a tab that nothing runs in any more (its stream is closed here if it was parked) */
@@ -24189,8 +24051,6 @@ static void ui_tab_close(int pos)               /* close the tab at this place i
     if (ui_ntabs <= 1 || pos < 0 || pos >= ui_ntabs)
         return;
     slot = ui_tab_order[pos];
-    if (slot == ui_ptab_slot || ui_tab_media_n() <= 1)      /* v89: the Preferences tab stays, and so does the last tab that plays things */
-        return;
     if (&ui_tabs[slot] == cur_tab) {            /* the tab that is shown: its loop is left first, then it goes */
         to = ui_tab_order[pos + 1 < ui_ntabs ? pos + 1 : pos - 1];
         ui_tab_close_slot = slot;
@@ -24211,7 +24071,7 @@ static void ui_tab_close_cur(void)
    remembering it was sent home (Play there goes on with the item it was on). */
 static void ui_home_go(VideoState *is)
 {
-    if (!is || cur_tab->is_prefs || !cfg_tabs)
+    if (!is || !cfg_tabs)
         return;                                 /* nothing to stop */
     ui_menu_open = 0;
     ui_menu_hover = -1;
@@ -24224,6 +24084,29 @@ static void ui_home_go(VideoState *is)
     q_hold = 1;
     q_home = 1;
     ui_end_current(is);
+}
+
+/* v91: the Preferences window opens over the tab that is shown (the idle screen or a playing one) and closes again. The tiled
+   view is left first, as the Home button does: it has no menus or panels of its own over it. */
+static void ui_prefs_toggle(void)
+{
+    VideoState *is = cur_tab->is;
+
+    if (!ui_prefs_open) {
+        ui_menu_open = 0;
+        ui_menu_hover = -1;
+        ui_q_open = 0;
+        ui_info_open = 0;
+        ui_ctx_open = 0;
+        ui_q_drag = -1;
+        if (is && ui_tv_on(is))
+            ui_tv_exit(is);
+        ui_prefs_hover = -1;
+    }
+    ui_prefs_open = !ui_prefs_open;
+    ui_wake();
+    if (is)
+        is->force_refresh = 1;
 }
 
 /* Called by event_loop when another tab was asked for: park the stream (or close it, if this tab is closing) */
@@ -24272,8 +24155,6 @@ static void ui_tab_apply(void)
         ui_tab_destroy(cs);
     }
     cur_tab = ui_tabs[to].used ? &ui_tabs[to] : &ui_tabs[ui_tab_order[0]];
-    if (!cur_tab->is_prefs)
-        ui_last_media = (int)(cur_tab - ui_tabs);   /* v89: where the Preferences tab sends a file that is opened from outside */
     ui_menu_open = 0;
     ui_menu_hover = -1;
     ui_q_open = 0;
@@ -24318,10 +24199,6 @@ static void ui_tab_name(int slot, char *out, size_t size)
     Tab *t = &ui_tabs[slot], *keep = cur_tab;
 
     snprintf(out, size, "New tab");
-    if (t->is_prefs) {                          /* v89 */
-        snprintf(out, size, "Preferences");
-        return;
-    }
     if (t->is) {
         cur_tab = t;                            /* ui_q_name reads the current tab's queue */
         if (q_pos >= 0 && q_pos < q_count)
@@ -24332,7 +24209,7 @@ static void ui_tab_name(int slot, char *out, size_t size)
 
 static void ui_tabs_layout(int w, UiTabLay *L)
 {
-    int x1 = w - UI_TB_PAD - 2 * UI_TB_BTN - 64;    /* the last 64 px stay empty: the window can still be moved by them */
+    int x1 = w - UI_TB_PAD - 3 * UI_TB_BTN - 64;    /* the last 64 px stay empty: the window can still be moved by them (v91: the gear takes a button) */
 
     L->x0 = UI_TB_PAD + UI_TB_BTN + 4 + (cfg_home ? UI_TB_HOME : 0);
     L->avail = FFMAX(x1 - L->x0 - 30, 60);
@@ -24359,7 +24236,7 @@ static int ui_tabs_hit(int w, int x, int y, int *idx)
             tx = L.x0 + i * L.tw - L.scroll;
             if (x >= tx && x < tx + L.tw) {
                 *idx = i;
-                return (ui_tab_order[i] != ui_ptab_slot && ui_tab_media_n() > 1 && x >= tx + L.tw - 24) ? 2 : 1;    /* v89: the Preferences tab has no cross */
+                return (ui_ntabs > 1 && x >= tx + L.tw - 24) ? 2 : 1;
             }
         }
     }
@@ -24401,7 +24278,7 @@ static void ui_tabs_draw(int w, int cy)
     clip.h = UI_TB_H;
     SDL_RenderSetClipRect(renderer, &clip);
     for (i = 0; i < ui_ntabs; i++) {
-        int tx = L.x0 + i * L.tw - L.scroll, active = i == cur, over = kind && kind != 3 && ti == i, pref, cross, lx;
+        int tx = L.x0 + i * L.tw - L.scroll, active = i == cur, over = kind && kind != 3 && ti == i, cross, lx;
 
         if (tx + L.tw < L.x0 || tx > L.x0 + L.avail)
             continue;
@@ -24413,28 +24290,12 @@ static void ui_tabs_draw(int w, int cy)
             SDL_SetRenderDrawColor(renderer, 255, 255, 255, active ? 46 : 22);
             ui_tab_card(&bg);
         }
-        if (active) {                           /* v90b: a short quiet bar under the title, like the mark under the playing tile of the Stripfilm view */
-            int mr, mg, mb, bw2 = av_clip(L.tw / 4, 16, 34);
-            SDL_Rect mk = { tx + L.tw / 2 - bw2 / 2, bg.y + bg.h - 5, bw2, 2 };
-
-            ui_tv_theme(&mr, &mg, &mb);
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(renderer, mr, mg, mb, 170);
-            ui_pill(&mk);
-        }
-        pref = ui_tab_order[i] == ui_ptab_slot;
-        cross = !pref && ui_tab_media_n() > 1;
+        cross = ui_ntabs > 1;
         lx = tx + 10;
 
         ui_tab_name(ui_tab_order[i], name, sizeof(name));
-        if (pref) {                             /* v89: a gear, and the short name when the tab is narrow */
-            lx += 22;
-            ui_icon(UI_IC_GEAR, tx + 10, cy, 15, 245, 245, 245, active ? 240 : 180);
-            if (ui_text_width(name, 13) > L.tw - 68)
-                snprintf(name, sizeof(name), "Prefs");
-        }
-        {                                       /* v90b: the title in the middle of the tab, the same room on both sides (the gear and the cross are at the ends) */
-            int sp = pref ? 34 : (cross ? 26 : 10);
+        {                                       /* v90b: the title in the middle of the tab, the same room on both sides (the cross is at the end) */
+            int sp = cross ? 26 : 10;
 
             ui_fit_text(name, 13, L.tw - 2 * sp);
             lx = tx + (L.tw - ui_text_width(name, 13)) / 2;
@@ -24461,7 +24322,7 @@ static void ui_tabs_draw(int w, int cy)
         ui_tb_line(px, cy - 5, px, cy + 5, 1.8);
     }
     if (cfg_home) {                             /* v90: Home: a small house. It keeps its place and is dimmed when there is nothing to stop */
-        int hx = UI_TB_HX0 + UI_TB_HW / 2, can = cur_tab->is && !cur_tab->is_prefs;
+        int hx = UI_TB_HX0 + UI_TB_HW / 2, can = cur_tab->is != NULL;
 
         if (kind == 4 && can)
             ui_fan(hx, cy, 12, 0, 6.28318531, 24, 255, 255, 255, 40);
@@ -24479,19 +24340,20 @@ static int ui_tab_key(SDL_Event *ev)
 {
     int sym = ev->key.keysym.sym, mod = ev->key.keysym.mod, p, n;
 
-    if (!cfg_tabs || !(mod & KMOD_CTRL))
+    if (!(mod & KMOD_CTRL))
+        return 0;
+    if (sym == SDLK_COMMA) {                    /* v91: Ctrl+, = the Preferences window (it closes again the same way) */
+        ui_prefs_toggle();
+        return 1;
+    }
+    if (!cfg_tabs)
         return 0;
     if (sym == SDLK_t) {
         ui_tab_new();
         return 1;
     }
-    if (sym == SDLK_w && (cur_tab->is_prefs || ui_tab_media_n() > 1)) {
-        if (!cur_tab->is_prefs)
-            ui_tab_close_cur();                 /* v89: the Preferences tab stays; so does the last tab that plays things (Ctrl+W is the old key then) */
-        return 1;
-    }
-    if (sym == SDLK_COMMA && ui_ptab_slot >= 0) {   /* v89: Ctrl+, = Preferences and Theming */
-        ui_tab_request(ui_ptab_slot);
+    if (sym == SDLK_w && ui_ntabs > 1) {
+        ui_tab_close_cur();                     /* the last tab stays (Ctrl+W is the old key then) */
         return 1;
     }
     if (sym == SDLK_TAB && ui_ntabs > 1) {
@@ -24525,7 +24387,8 @@ static void ui_titlebar_draw(VideoState *is)
         if (my >= UI_TB_EDGE && my < UI_TB_H)
             ui_tb_hover = (mx >= UI_TB_PAD && mx < UI_TB_PAD + UI_TB_BTN) ? 1 :
                           (mx >= w - UI_TB_PAD - UI_TB_BTN && mx < w - UI_TB_PAD) ? 2 :
-                          (mx >= w - UI_TB_PAD - 2 * UI_TB_BTN && mx < w - UI_TB_PAD - UI_TB_BTN) ? 3 : 0;
+                          (mx >= w - UI_TB_PAD - 2 * UI_TB_BTN && mx < w - UI_TB_PAD - UI_TB_BTN) ? 3 :
+                          (mx >= w - UI_TB_PAD - 3 * UI_TB_BTN && mx < w - UI_TB_PAD - 2 * UI_TB_BTN) ? 4 : 0;   /* v91: 4 = the gear */
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     row.x = 0;
@@ -24539,7 +24402,8 @@ static void ui_titlebar_draw(VideoState *is)
     }
 
     if (ui_tb_hover)                            /* a soft round highlight under the button the mouse is over */
-        ui_fan(ui_tb_hover == 1 ? cx1 : ui_tb_hover == 3 ? cx2 - UI_TB_BTN : cx2, cy, 12, 0, 6.28318531, 28, 255, 255, 255, 40);
+        ui_fan(ui_tb_hover == 1 ? cx1 : ui_tb_hover == 4 ? cx2 - 2 * UI_TB_BTN : ui_tb_hover == 3 ? cx2 - UI_TB_BTN : cx2, cy, 12, 0,
+               6.28318531, 28, 255, 255, 255, 40);
 
     SDL_SetRenderDrawColor(renderer, 245, 245, 245, ui_tb_hover == 1 ? 255 : 200);      /* close: a cross */
     ui_tb_line(cx1 - 5, cy - 5, cx1 + 5, cy + 5, 1.8);
@@ -24557,6 +24421,8 @@ static void ui_titlebar_draw(VideoState *is)
             }
         }
 
+    ui_icon(UI_IC_GEAR, cx2 - 2 * UI_TB_BTN - 8, cy, 16, 245, 245, 245,      /* v91: the Preferences window; lit while it is open */
+            (ui_tb_hover == 4 || ui_prefs_open) ? 255 : 200);
     {                                           /* picture in picture: a window with a small window in its corner */
         int px = cx2 - UI_TB_BTN;
         SDL_Rect corner;
@@ -24582,7 +24448,7 @@ static void ui_titlebar_draw(VideoState *is)
             ui_q_name(q_pos, name, sizeof(name));
         else
             snprintf(name, sizeof(name), "ffplay-custom");
-        ui_fit_text(name, 14, w - 2 * (UI_TB_PAD + 2 * UI_TB_BTN + 16));
+        ui_fit_text(name, 14, w - 2 * (UI_TB_PAD + 3 * UI_TB_BTN + 16));
         ui_label_c(w / 2, cy, name, 14, 235, 235, 235, 210);
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
@@ -24596,7 +24462,7 @@ static SDL_HitTestResult SDLCALL ui_hit_test(SDL_Window *win, const SDL_Point *a
     if (!ui_tb_on || is_full_screen)
         return SDL_HITTEST_NORMAL;
     SDL_GetWindowSize(win, &w, &h);
-    if (area->y >= UI_TB_EDGE && area->y < UI_TB_H && area->x >= UI_TB_PAD + UI_TB_BTN && area->x < w - UI_TB_PAD - 2 * UI_TB_BTN) {
+    if (area->y >= UI_TB_EDGE && area->y < UI_TB_H && area->x >= UI_TB_PAD + UI_TB_BTN && area->x < w - UI_TB_PAD - 3 * UI_TB_BTN) {
         int ti = 0;
 
         if (ui_tabs_hit(w, area->x, area->y, &ti))
@@ -24674,7 +24540,8 @@ static int ui_titlebar_mouse(VideoState *is, SDL_Event *ev)
     y = ev->type == SDL_MOUSEMOTION ? ev->motion.y : ev->button.y;
     if (y >= UI_TB_EDGE && y < UI_TB_H)
         hover = (x >= UI_TB_PAD && x < UI_TB_PAD + UI_TB_BTN) ? 1 : (x >= w - UI_TB_PAD - UI_TB_BTN && x < w - UI_TB_PAD) ? 2 :
-                (x >= w - UI_TB_PAD - 2 * UI_TB_BTN && x < w - UI_TB_PAD - UI_TB_BTN) ? 3 : 0;
+                (x >= w - UI_TB_PAD - 2 * UI_TB_BTN && x < w - UI_TB_PAD - UI_TB_BTN) ? 3 :
+                (x >= w - UI_TB_PAD - 3 * UI_TB_BTN && x < w - UI_TB_PAD - 2 * UI_TB_BTN) ? 4 : 0;
     tk = ui_tabs_hit(w, x, y, &ti);             /* v87: 1 = a tab, 2 = its cross, 3 = the + button */
     if (ev->type == SDL_MOUSEMOTION) {
         if ((hover != ui_tb_hover || tk) && is)
@@ -24711,6 +24578,8 @@ static int ui_titlebar_mouse(VideoState *is, SDL_Event *ev)
         memset(&quit, 0, sizeof(quit));
         quit.type = SDL_QUIT;
         SDL_PushEvent(&quit);                   /* the same as closing the window any other way */
+    } else if (hover == 4) {
+        ui_prefs_toggle();                      /* v91: the gear */
     } else if (hover == 3) {
         ui_pip_toggle(is);
         if (is)
@@ -24905,86 +24774,6 @@ static void ui_room_finish(void)                /* leaving the idle screen (some
     }
     ui_room_on = 0;
     ui_room_anim = 0;
-}
-
-/* The loop of the Preferences tab: what the idle screen's loop does, with the page in place of the menu. Returns when another
-   tab was asked for. */
-static void ui_ptab_loop(void)
-{
-    SDL_Event ev;
-
-    if (!cur_tab->window)
-        do_exit(NULL);
-    if (cursor_hidden) {
-        SDL_ShowCursor(1);
-        cursor_hidden = 0;
-    }
-    SDL_SetWindowTitle(cur_tab->window, "ffplay-custom - Preferences");
-    ui_idle = 1;
-    ui_menu_open = 0;
-    ui_menu_hover = -1;
-    ui_q_open = 0;
-    ui_info_open = 0;
-    ui_ctx_open = 0;
-    ui_q_drag = -1;
-    ui_prefs_open = 1;                          /* the page is the tab: it is always showing */
-    ui_prefs_hover = -1;
-    while (ui_tab_want < 0) {
-        if (access(ui_inbox_path, F_OK) == 0) { /* a file was opened from outside: the tab that plays things takes it */
-            int to = ui_ptab_media();
-
-            if (to >= 0)
-                ui_tab_request(to);
-        }
-        ui_room_tick();                         /* v81: a window that is too small for the page grows, and goes back */
-        ui_prefs_open = 1;
-        while (SDL_PollEvent(&ev)) {
-            if (ev.type != SDL_QUIT && ui_apl_event(NULL, &ev))
-                continue;
-            if (ev.type != SDL_QUIT && ui_prefs_event(NULL, &ev))
-                continue;
-            if (ev.type == SDL_KEYDOWN && ui_tab_key(&ev))
-                continue;
-            switch (ev.type) {
-            case SDL_QUIT:
-                do_exit(NULL);
-                break;
-            case SDL_KEYDOWN:
-                ev.key.keysym.sym = ui_key_translate(ev.key.keysym.sym);
-                if (ev.key.keysym.sym == SDLK_ESCAPE && is_full_screen)
-                    toggle_full_screen(NULL);
-                break;
-            case SDL_WINDOWEVENT:
-                if (ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && !ui_room_busy()) {
-                    screen_width  = ev.window.data1;
-                    screen_height = ev.window.data2;
-                    ui_note_size(ev.window.data1, ev.window.data2);
-                }
-                break;
-            case SDL_MOUSEBUTTONDOWN:
-            case SDL_MOUSEMOTION:
-            case SDL_MOUSEBUTTONUP:
-                if (ev.type != SDL_MOUSEBUTTONUP && ui_titlebar_mouse(NULL, &ev))
-                    break;                      /* the strip: the tabs, the buttons */
-                if (ui_window_mouse(NULL, &ev))
-                    break;                      /* the edges and corners resize the window */
-                ui_prefs_mouse(NULL, &ev);
-                break;
-            default:
-                break;
-            }
-            if (ui_tab_want >= 0)
-                break;
-        }
-        if (ui_tab_want >= 0)
-            break;
-        ui_glass_frame(NULL);
-        SDL_Delay(16);
-    }
-    ui_room_finish();
-    ui_idle = 0;
-    if (cfg_tabs)
-        ui_prefs_open = 0;                      /* Classic keeps it open: it is the overlay of the tab that comes next */
 }
 
 /* The idle screen: logo and menu. Returns when something has been added to the queue. */
@@ -25874,8 +25663,6 @@ int main(int argc, char **argv)
         }
         SDL_SetWindowHitTest(cur_tab->window, ui_hit_test, NULL);        /* the title bar moves the window: the window manager does it */
     }
-    if (cfg_tabs && cur_tab->window)
-        ui_ptab_make();                         /* v89: Preferences and Theming, first in the strip; the player opens on its own tab next to it */
 
     /* Play the queue. The window stays open between files and when the queue is empty. */
     {
@@ -25885,10 +25672,6 @@ int main(int argc, char **argv)
         int next, skip_dir;
 
         ui_tab_apply();                         /* v87: another tab was asked for: it is the current one now */
-        if (cur_tab->is_prefs) {                /* v89: the Preferences and Theming tab: its page, until another tab is asked for */
-            ui_ptab_loop();
-            continue;
-        }
         if (cur_tab->is) {                      /* v87: its stream was parked: carry on with it */
             is = cur_tab->is;
             ui_tab_resume(is);
@@ -25914,14 +25697,14 @@ int main(int argc, char **argv)
         if (next >= q_count) {
             ui_xf_abort();
             if (cfg_quit_when_done && q_count > 0 && ui_played_any) {
-                if (cfg_tabs && ui_tab_media_n() > 1) { /* v87: with other tabs open only this tab closes (v89: the Preferences tab is not one) */
+                if (cfg_tabs && ui_ntabs > 1) { /* v87: with other tabs open only this tab closes */
                     ui_tab_close_cur();
                     continue;
                 }
                 do_exit(NULL);                  /* something was played and the queue is done */
             }
-            if (cur_tab->close_at_end && cfg_tabs && ui_tab_media_n() > 1 && q_count > 0 && ui_played_any) {
-                ui_tab_close_cur();             /* v90: Tab Options: this tab closes when its queue ends (the last tab never does: it goes idle) */
+            if (cur_tab->close_at_end && cfg_tabs && ui_ntabs > 1 && q_count > 0 && ui_played_any) {
+                ui_tab_close_cur();             /* v90: Playback options: this tab closes when its queue ends (the last tab never does: it goes idle) */
                 continue;
             }
             ui_idle_loop();                     /* nothing to play: idle screen */
