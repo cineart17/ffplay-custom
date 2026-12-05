@@ -1,5 +1,12 @@
 # Changelog
 
+## v90c
+
+- Open Media: the header is split in two. The folder tree has its own header with the title; the list has floating pills (back/forward/up, path, Sort, list/grid, search, close) and its rows scroll behind them.
+- Open Media: the search pill grows from the search button over the path (animated); the x sits where the button was.
+- Preferences: the left pane has its own header ("Preferences"), the page has its own header with the search pill, which also grows from its icon; rows scroll behind it.
+- Preferences: icons for the categories; "Preferences and Theming" shortened to "Preferences" (panel, tab, window title).
+
 ## v90b
 
 - Tabs: the title is centred in the tab; the active tab's indicator is a short quiet bar (like the mark under the playing Stripfilm tile).

@@ -6343,13 +6343,16 @@ static void ui_ps_back(void)
 /* v89: the title of the panel: the docked page is the tab's own page (the short name when the panel is narrow) */
 static const char *ui_pref_head_title(const SDL_Rect *p)
 {
-    return (ui_docked() && p->w >= 640) ? "Preferences and Theming" : "Preferences";
+    (void)p;
+    return "Preferences";                       /* v90c: short: it sits above the categories */
 }
 
 static SDL_Rect ui_pg_view(const SDL_Rect *p);
 #define UI_PS_H 34                              /* v90b: the floating search pill */
 #define UI_PS_PAD 52                            /* v90b: the room the page leaves at its top for it */
 #define UI_SB_HIT 14                            /* v90b: how wide the zone is where a scroll bar can be taken */
+#define UI_PG_INSET 12                          /* v90c: the page starts this far under the top edge of the panel (the corner is round); its first row is under the header */
+static double ui_ps_t = 0.0;                    /* v90c: the search pill: 0 = only its icon, 1 = grown */
 
 /* v90b: a floating pill for a panel (the panels are drawn straight on the window, so it is a smoked, frosted pill, not a blurred one) */
 static void ui_pnl_pill(const SDL_Rect *t, int hot, int focus)
@@ -6377,63 +6380,95 @@ static void ui_pnl_pill(const SDL_Rect *t, int hot, int focus)
 static void ui_ps_geom(const SDL_Rect *p, SDL_Rect *box, SDL_Rect *xb)
 {
     SDL_Rect v = ui_pg_view(p);
-    int h = UI_PS_H, w, tot, on = ui_ps_active();
+    int h = FFMAX(FFMIN(UI_PS_H, UI_PREF_HEAD - 6), 22), full, w, right;
 
-    w = av_clip(v.w * 6 / 10, 170, 380);
-    w = FFMAX(FFMIN(w, v.w - 2 * ui_pr_mg - (on ? h + 8 : 0)), 90);
-    tot = w + (on ? h + 8 : 0);
-    box->w = w;                                 /* v90b: centred at the top of the page, the rows scroll under it */
+    full = av_clip(v.w * 6 / 10, 170, 380);
+    full = FFMAX(FFMIN(full, v.w - 2 * ui_pr_mg), h);
+    w = h + (int)((full - h) * ui_ps_t + 0.5);  /* v90c: it grows out of its icon, to the left */
+    right = v.x + v.w - ui_pr_mg;
+    box->w = w;
     box->h = h;
-    box->x = v.x + (v.w - tot) / 2;
-    box->y = v.y + 8;
-    xb->w = xb->h = h;
-    xb->x = box->x + w + 8;
+    box->x = right - w;
+    box->y = p->y + (UI_PREF_HEAD - h) / 2;
+    xb->w = xb->h = h;                          /* the x sits at the right end, where the icon was */
+    xb->x = right - h;
     xb->y = box->y;
 }
 
 static void ui_ps_draw(const SDL_Rect *p)
 {
-    SDL_Rect box, xb;
+    SDL_Rect box, xb, v = ui_pg_view(p);
     char shown[UI_PS_MAX + 1];
     const char *s = ui_ps_q;
-    int cy, tx, room, on = ui_ps_active(), px = 15;
+    int cy, tx, room, on = ui_ps_active(), px = 15, ink = ui_ink_dark, i, sh;
+    static int64_t last = 0;
+    int64_t now = av_gettime_relative();
+    double dt = now - last > 100000 ? 0.016 : (now - last) / 1000000.0, tg = on ? 1.0 : 0.0, veil = av_clipd(ui_pg_off / 30.0, 0.0, 1.0);
 
-    int ink = ui_ink_dark;
+    last = now;
+    ui_ps_t += (tg - ui_ps_t) * (1.0 - exp(-dt / 0.055));
+    if (fabs(tg - ui_ps_t) < 0.004)
+        ui_ps_t = tg;
+    else
+        ui_prefs_anim = 1;                      /* the pill is still growing or shrinking */
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    sh = UI_PREF_HEAD - (v.y - p->y) + 4;
+    if (!cfg_solid && veil > 0.0 && sh > 4)     /* a soft veil under the header, once rows pass behind it */
+        for (i = 0; i < sh; i += 2) {
+            SDL_Rect vr = { v.x + 4, v.y + i, v.w - 8, 2 };
 
-    ui_ink_dark = 0;                            /* v90b: the pill is smoked: white text on it, in Solid too */
+            SDL_SetRenderDrawColor(renderer, 10, 12, 16, (int)(150.0 * veil) * (sh - i) / sh);
+            SDL_RenderFillRect(renderer, &vr);
+        }
+    ui_ink_dark = 0;                            /* the pill is smoked: white text on it, in Solid too */
     ui_ps_geom(p, &box, &xb);
     cy = box.y + box.h / 2;
+    SDL_SetRenderDrawColor(renderer, 26, 29, 36, (int)(255.0 * av_clipd(ui_ps_t * 4.0, 0.0, 1.0)));
+    ui_pill(&box);                              /* solid underneath once it grows, so the rows behind do not show through */
     ui_pnl_pill(&box, ui_pf_in(&box, ui_prefs_mx, ui_prefs_my), ui_ps_focus);
-    ui_ib_add(&box);
-    ui_icon(UI_IC_SEARCH, box.x + 10, cy, 16, 245, 245, 245, on ? 235 : 150);
-    tx = box.x + 34;
-    room = box.w - 34 - 12;
-    if (!ui_ps_q[0]) {
-        ui_label(tx, cy, "Search settings", box.h >= 28 ? px : 13, 245, 245, 245, 130);
-    } else {
-        snprintf(shown, sizeof(shown), "%s", ui_ps_q);
-        s = shown;
-        while (*s && ui_text_width(s, px) > room) {     /* a long text shows its end */
-            s++;
-            while (((unsigned char)*s & 0xC0) == 0x80)
+    if (on)
+        ui_ib_add(&box);
+    ui_icon(UI_IC_SEARCH, box.x + (box.h - 16) / 2, cy, 16, 245, 245, 245, on ? 235 : 215);
+    tx = box.x + box.h + 2;
+    room = xb.x - 6 - tx;
+    if (room > 24 && ui_ps_t > 0.05) {
+        SDL_Rect cr = { tx, box.y, room, box.h };
+        int a = (int)(255.0 * ui_ps_t * ui_ps_t);
+
+        SDL_RenderSetClipRect(renderer, &cr);   /* the text only shows where the pill already is */
+        if (!ui_ps_q[0]) {
+            ui_label(tx, cy, "Search settings", box.h >= 28 ? px : 13, 245, 245, 245, a * 130 / 255);
+        } else {
+            snprintf(shown, sizeof(shown), "%s", ui_ps_q);
+            s = shown;
+            while (*s && ui_text_width(s, px) > room - 4) {     /* a long text shows its end */
                 s++;
+                while (((unsigned char)*s & 0xC0) == 0x80)
+                    s++;
+            }
+            ui_label(tx, cy, s, px, 245, 245, 245, a);
         }
-        ui_label(tx, cy, s, px, 245, 245, 245, 255);
-    }
-    if (ui_ps_focus) {
-        if ((av_gettime_relative() / 500000) & 1) {
-            SDL_Rect caret = { tx + (ui_ps_q[0] ? ui_text_width(s, px) : 0) + 1, box.y + 6, 1, box.h - 12 };
+        if (ui_ps_focus && ui_ps_t > 0.9) {
+            if ((av_gettime_relative() / 500000) & 1) {
+                SDL_Rect caret = { tx + (ui_ps_q[0] ? ui_text_width(s, px) : 0) + 1, box.y + 6, 1, box.h - 12 };
 
-            SDL_SetRenderDrawColor(renderer, 245, 245, 245, 255);
-            SDL_RenderFillRect(renderer, &caret);
+                SDL_SetRenderDrawColor(renderer, 245, 245, 245, 255);
+                SDL_RenderFillRect(renderer, &caret);
+            }
+            ui_prefs_anim = 1;                  /* the caret blinks */
         }
-        ui_prefs_anim = 1;                      /* the caret blinks */
+        SDL_RenderSetClipRect(renderer, NULL);
     }
-    if (on) {                                   /* the x: it closes the search */
-        int hot = ui_pf_in(&xb, ui_prefs_mx, ui_prefs_my);
+    if (on && ui_ps_t > 0.5) {                  /* the x: it closes the search */
+        int hot = ui_pf_in(&xb, ui_prefs_mx, ui_prefs_my), xa = (int)(255.0 * av_clipd((ui_ps_t - 0.5) * 2.0, 0.0, 1.0));
 
-        ui_pnl_pill(&xb, hot, 0);
-        ui_icon(UI_IC_X, xb.x + (xb.w - 14) / 2, cy, 14, 245, 245, 245, hot ? 255 : 210);
+        if (hot) {
+            SDL_Rect xr = { xb.x + 3, xb.y + 3, xb.w - 6, xb.h - 6 };
+
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, xa / 6);
+            ui_pill(&xr);
+        }
+        ui_icon(UI_IC_X, xb.x + (xb.w - 14) / 2, cy, 14, 245, 245, 245, hot ? xa : xa * 4 / 5);
     }
     ui_ink_dark = ink;
 }
@@ -7010,6 +7045,9 @@ static int ui_cp_mouse(const SDL_Rect *q, int x, int y)
 }
 
 /* ----- the categories and the page ----- */
+static void ui_fit_text(char *s, int px, int max_w);        /* v90c: the category names are fitted */
+static const int ui_cat_ic[SC_N] = { UI_IC_GEAR, UI_IC_EYE, UI_IC_DROP, UI_IC_SKIP };      /* v90c: General, Appearance, Colours, Control bar */
+
 static SDL_Rect ui_cat_rect(const SDL_Rect *p, int c)
 {
     int ch = FFMIN(ui_pr_row - 6, 40);
@@ -7040,7 +7078,7 @@ typedef struct { int row, y, h; } UiPgItem;    /* a row of the page: its number,
 /* The rows of the category that shows, in the order of the settings table */
 static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
 {
-    int i, n = 0, y = UI_PS_PAD;                /* v90b: the search pill floats over the top of the page */
+    int i, n = 0, y = UI_PREF_HEAD - UI_PG_INSET;       /* v90c: the first row starts under the header; the rows scroll behind it */
 
     for (i = 0; i < SETTINGS_N && n < max; i++) {
         const Setting *s = &settings_table[i];
@@ -7066,9 +7104,9 @@ static int ui_pg_cy(const SDL_Rect *view, const UiPgItem *it)      /* the middle
 static void ui_pg_sb_geom(const SDL_Rect *view, SDL_Rect *tr, SDL_Rect *th)
 {
     tr->x = view->x + view->w - UI_SB_HIT;
-    tr->y = view->y + 4;
+    tr->y = view->y + UI_PREF_HEAD - UI_PG_INSET;       /* v90c: the track is under the header */
     tr->w = UI_SB_HIT;
-    tr->h = view->h - 8;
+    tr->h = view->h - (UI_PREF_HEAD - UI_PG_INSET) - 4;
     *th = *tr;
     th->h = FFMIN(FFMAX(tr->h * view->h / FFMAX(ui_pg_total, 1), 28), tr->h);
     th->y = tr->y + (int)((tr->h - th->h) * (ui_pg_max > 0 ? ui_pg_off / ui_pg_max : 0.0) + 0.5);
@@ -7115,7 +7153,7 @@ static SDL_Rect ui_prefs_rect(int ww, int wh)
         ui_pr_tpx = 18;
     }
     ui_pr_mg = ww < 560 ? 14 : 32;
-    ui_pr_cw = ww < 700 ? 104 : 150;
+    ui_pr_cw = ww < 700 ? 148 : 176;            /* v90c: room for an icon before each name */
     p.w = FFMIN((int)(ui_prefs_w + 0.5) + ui_pr_cw, ww - 16);
     p.h = UI_PREF_HEAD + UI_PREF_SHOWN * UI_PREF_ROW + UI_PREF_FOOT;
     p.x = (ww - p.w) / 2;
@@ -7133,9 +7171,9 @@ static SDL_Rect ui_pg_view(const SDL_Rect *p)
     SDL_Rect v;
 
     v.x = p->x + ui_pr_cw;
-    v.y = p->y + UI_PREF_HEAD;
+    v.y = p->y + UI_PG_INSET;                   /* v90c: the page runs up under the header (the rows scroll behind its pill) */
     v.w = p->w - ui_pr_cw;
-    v.h = p->h - UI_PREF_HEAD - UI_PREF_FOOT;
+    v.h = p->h - UI_PG_INSET - UI_PREF_FOOT;
     return v;
 }
 
@@ -7646,6 +7684,7 @@ static void ui_prefs_draw(void)
         ui_cp_last = -2;
         ui_be_drag = 0;
         ui_ps_q[0] = 0;                         /* the search is put away with the panel */
+        ui_ps_t = 0.0;
         ui_ps_focus = 0;
         return;
     }
@@ -7673,10 +7712,24 @@ static void ui_prefs_draw(void)
     ui_glass(&p, 28);
 
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    ui_label(p.x + ui_pr_mg, p.y + UI_PREF_HEAD / 2 + 4, ui_pref_head_title(&p), ui_pr_tpx, 245, 245, 245, 255);
+    {                                           /* v90c: two headers: the left pane (title + categories) is tinted, the page has its own */
+        SDL_Rect cl = { p.x, p.y, ui_pr_cw, p.h - UI_PREF_FOOT }, big = { p.x, p.y, ui_pr_cw + 60, UI_PREF_FOOT ? p.h + 60 : p.h };
+        const char *tt = ui_pref_head_title(&p);
+        int tpx = ui_pr_tpx;
+
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 48);
+        SDL_RenderSetClipRect(renderer, &cl);
+        ui_rr_fill(&big, (int)(28 * ui_round_k()));     /* its top left corner follows the panel's */
+        SDL_RenderSetClipRect(renderer, NULL);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
+        SDL_RenderDrawLine(renderer, p.x + ui_pr_cw, p.y + 16, p.x + ui_pr_cw, p.y + p.h - UI_PREF_FOOT);
+        while (tpx > 14 && ui_text_width(tt, tpx) > ui_pr_cw - 30)
+            tpx--;
+        ui_label(p.x + 22, p.y + UI_PREF_HEAD / 2 + 4, tt, tpx, 245, 245, 245, 255);
+    }
     for (c = 0; c < SC_N; c++) {                /* the categories */
         SDL_Rect r = ui_cat_rect(&p, c);
-        int on = c == ui_prefs_cat && !ui_ps_q[0], hot = c == ui_prefs_cat_hover, cpx = ui_pr_cw >= 140 ? FFMAX(ui_pr_px - 3, 14) : 14;
+        int on = c == ui_prefs_cat && !ui_ps_q[0], hot = c == ui_prefs_cat_hover, cpx = ui_pr_cw >= 170 ? FFMAX(ui_pr_px - 4, 14) : 13;
 
         if (on) {
             SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 70);
@@ -7685,8 +7738,16 @@ static void ui_prefs_draw(void)
             SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
             ui_pill(&r);
         }
-        ui_label(r.x + 12, r.y + r.h / 2, ui_cat_name[c], cpx, on ? av_clip(cfg_bar_r + 40, 0, 255) : hot ? 255 : 215,
-                 on ? av_clip(cfg_bar_g + 40, 0, 255) : hot ? 255 : 215, on ? av_clip(cfg_bar_b + 40, 0, 255) : hot ? 255 : 215, 255);
+        {                                       /* v90c: an icon before the name */
+            int cr = on ? av_clip(cfg_bar_r + 40, 0, 255) : hot ? 255 : 215, cg = on ? av_clip(cfg_bar_g + 40, 0, 255) : hot ? 255 : 215,
+                cb = on ? av_clip(cfg_bar_b + 40, 0, 255) : hot ? 255 : 215;
+            char cn[32];
+
+            ui_icon(ui_cat_ic[c], r.x + 12, r.y + r.h / 2, cpx + 2, cr, cg, cb, on || hot ? 255 : 205);
+            snprintf(cn, sizeof(cn), "%s", ui_cat_name[c]);
+            ui_fit_text(cn, cpx, FFMAX(r.w - 12 - (cpx + 2) - 10 - 8, 30));
+            ui_label(r.x + 12 + cpx + 2 + 10, r.y + r.h / 2, cn, cpx, cr, cg, cb, 255);
+        }
     }
 
     n = ui_pg_build(&view, it, 16, &total);     /* the page: it scrolls when it is taller than the room */
@@ -7804,13 +7865,13 @@ static void ui_prefs_draw(void)
     SDL_RenderSetClipRect(renderer, NULL);
     ui_ps_draw(&p);                             /* v90b: the search pill floats over the page: the rows scroll under it */
     if (ui_ps_q[0] && n == 0) {                 /* v83: nothing matches */
-        ui_label_c(view.x + view.w / 2, view.y + 70, "No settings match", 20, 245, 245, 245, 210);
-        ui_label_c(view.x + view.w / 2, view.y + 100, "Try another word, or press the x", 15, 245, 245, 245, 130);
+        ui_label_c(view.x + view.w / 2, p.y + UI_PREF_HEAD + 36, "No settings match", 20, 245, 245, 245, 210);
+        ui_label_c(view.x + view.w / 2, p.y + UI_PREF_HEAD + 66, "Try another word, or press the x", 15, 245, 245, 245, 130);
     }
     if (ui_pg_max > 0) {                        /* a thin scroll bar at the right edge of the page */
         SDL_Rect tr, th, vt, vh;
         int hot = ui_pg_sbdrag || (ui_prefs_mx >= view.x + view.w - UI_SB_HIT && ui_prefs_mx < view.x + view.w &&
-                                   ui_prefs_my >= view.y && ui_prefs_my < view.y + view.h), bw = hot ? 5 : 3;
+                                   ui_prefs_my >= view.y + UI_PREF_HEAD - UI_PG_INSET && ui_prefs_my < view.y + view.h), bw = hot ? 5 : 3;
 
         ui_pg_sb_geom(&view, &tr, &th);         /* v90b: it can be taken and dragged; it thickens under the mouse */
         vt = tr;
@@ -7867,7 +7928,7 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
                 ui_prefs_open = 0;              /* right-click or a click outside closes it (v89: not the page of the permanent tab) */
         } else if (ui_ps_click(&p, x, y)) {
             ui_cp_blur();                       /* v83: the search box or its x took the click */
-        } else if (ui_pg_max > 0 && x >= view.x + view.w - UI_SB_HIT && x < view.x + view.w && y >= view.y && y < view.y + view.h) {
+        } else if (ui_pg_max > 0 && x >= view.x + view.w - UI_SB_HIT && x < view.x + view.w && y >= view.y + UI_PREF_HEAD - UI_PG_INSET && y < view.y + view.h) {
             SDL_Rect tr, th;                    /* v90b: the scroll bar: the thumb is taken where it is, the track jumps */
 
             ui_cp_blur();
@@ -19383,8 +19444,8 @@ typedef struct {
 } UiPkDev;
 
 typedef struct {
-    SDL_Rect p, top, side, list, sbox, sxb, crumbs, ok, extra, all, hid, back, fwd, upb, sortb, gridb, srchb, closeb;
-    int side_on, tog, title_on, sbox_on, sort_on;
+    SDL_Rect p, top, side, list, sbox, sxb, crumbs, ok, extra, all, hid, back, fwd, upb, sortb, gridb, srchb, closeb, navb;
+    int side_on, tog, title_on, sbox_on, sort_on, sfull;
 } UiPkLay;
 
 static UiPkEnt *ui_pk_e = NULL;                 /* what is in the open folder */
@@ -19399,6 +19460,8 @@ static int ui_pk_sel_seq = 0;                   /* counts the ticks, so selected
 static int ui_pk_cur = 0, ui_pk_touched = 0;    /* the row with the cursor; touched = the person has chosen it (not just the first row) */
 static int ui_pk_all = 0, ui_pk_hidden = 0;     /* show all files, show hidden ones */
 static int ui_pk_grid = 0, ui_pk_search_on = 0; /* v49: the grid view; the search box is showing */
+static double ui_pk_st = 0.0;                   /* v90c: the search pill: 0 = only its button, 1 = grown over the path */
+static int ui_pk_st_run = 0;                    /* v90c: 1 while it is growing or shrinking */
 static int ui_pk_hrow = -1, ui_pk_hnode = -1, ui_pk_hbtn = -1;      /* under the mouse */
 static double ui_pk_sc = 0.0;                   /* scrolled, in pixels */
 static int ui_pk_sbdrag = 0, ui_pk_sbgrab = 0;  /* v90b: the scroll bar is being dragged (where in the thumb it was taken) */
@@ -19708,7 +19771,7 @@ static void ui_pk_relayout(const UiPkLay *L)
     int key = L->list.w * 4 + ui_pk_grid * 2 + 1, i, y, c = 0, cw = L->list.w;
 
     key = key * 7919 + ui_pk_rows_ver;
-    key = key * 2 + (L->sbox_on ? 1 : 0);       /* v90b: the floating search pill leaves room at the top */
+    key = key * 2 + 1;
     if (key == ui_pk_lay_key)
         return;
     ui_pk_lay_key = key;
@@ -19717,7 +19780,7 @@ static void ui_pk_relayout(const UiPkLay *L)
         ui_pk_cols = FFMAX((L->list.w - 24) / UI_PK_TILE_W, 1);
         cw = (L->list.w - 24) / ui_pk_cols;
     }
-    y = 6 + (L->sbox_on ? UI_PK_SBOX : 0);      /* v90b */
+    y = UI_PK_TOP + 6;                          /* v90c: the rows start under the header and scroll behind it */
     for (i = 0; i < ui_pk_nrw; i++) {
         UiPkRow *w = &ui_pk_rw[i];
 
@@ -19758,8 +19821,8 @@ static int ui_pk_row_at(const UiPkLay *L, int mx, int my)
 {
     int cx = mx - L->list.x, cy = my - L->list.y + (int)ui_pk_sc, lo = 0, hi = ui_pk_nrw, j;
 
-    if (mx < L->list.x || mx >= L->list.x + L->list.w || my < L->list.y || my >= L->list.y + L->list.h)
-        return -1;
+    if (mx < L->list.x || mx >= L->list.x + L->list.w || my < L->list.y + UI_PK_TOP || my >= L->list.y + L->list.h)
+        return -1;                              /* v90c: the header's band holds the pills, not rows */
     while (lo < hi) {                           /* the first row that ends below the point */
         int mid = (lo + hi) / 2;
 
@@ -19790,7 +19853,7 @@ static void ui_pk_show_cursor(const UiPkLay *L)
 
     if (ui_pk_cur < 0 || ui_pk_cur >= ui_pk_nrw)
         return;
-    top = ui_pk_rw[ui_pk_cur].r.y - 4 - (L->sbox_on ? UI_PK_SBOX : 0);     /* v90b: not under the search pill */
+    top = ui_pk_rw[ui_pk_cur].r.y - 4 - UI_PK_TOP;      /* v90c: not under the header */
     bot = ui_pk_rw[ui_pk_cur].r.y + ui_pk_rw[ui_pk_cur].r.h + 4;
     if (top < ui_pk_sc)
         ui_pk_sc = top;
@@ -21428,7 +21491,7 @@ static void ui_pk_scan_tick(VideoState *is)
 static int ui_pk_busy(void)
 {
     return ui_pk_open && (ui_pk_scan_on || ui_pk_goal >= 0.0 || SDL_AtomicGet(&ui_pk_mnt_state) == 1 || av_gettime_relative() < ui_pk_note_until ||
-                          ui_pk_reveal || ui_pk_th_fading);
+                          ui_pk_reveal || ui_pk_th_fading || ui_pk_st_run);
 }
 
 static const char *ui_pk_title(void)
@@ -21445,7 +21508,7 @@ static const char *ui_pk_sortname(void)
 
 static void ui_pk_layout(int ww, int wh, UiPkLay *L)
 {
-    int bw = 32, bh = 32, by, tw;
+    int bw = 32, bh = 32, by, wfull, wcur;
 
     L->p.w = FFMIN(av_clip(ww - 40, 360, 1020), ww - 8);
     L->p.h = FFMIN(av_clip(wh - 40, 300, 680), wh - 8);
@@ -21462,33 +21525,24 @@ static void ui_pk_layout(int ww, int wh, UiPkLay *L)
     L->side.w = L->side_on ? UI_PK_SIDE : 0;
     L->side.h = L->p.h - UI_PK_TOP - UI_PK_FOOT;
     L->list.x = L->p.x + L->side.w;
-    L->list.y = L->p.y + UI_PK_TOP;
+    L->list.y = L->p.y;                         /* v90c: the list runs up under the header; its rows scroll behind the pills */
     L->list.w = L->p.w - L->side.w;
-    L->list.h = L->p.h - UI_PK_TOP - UI_PK_FOOT;
-    {                                           /* v90b: the search pill floats over the top of the list, with its x beside it */
-        int sh = UI_PK_SBOX - 12, sw = av_clip(L->list.w * 7 / 10, 160, 520), tot;
-
-        sw = FFMAX(FFMIN(sw, L->list.w - 28 - sh - 8), 100);
-        tot = sw + sh + 8;
-        L->sbox.x = L->list.x + (L->list.w - tot) / 2;
-        L->sbox.y = L->list.y + 6;
-        L->sbox.w = sw;
-        L->sbox.h = sh;
-        L->sxb = L->sbox;
-        L->sxb.x = L->sbox.x + sw + 8;
-        L->sxb.w = sh;
-    }
+    L->list.h = L->p.h - UI_PK_FOOT;
 
     by = L->p.y + (UI_PK_TOP - bh) / 2;
-    L->back.x = L->p.x + 14;
+    L->navb.x = L->list.x + 12;                 /* v90c: back, forward and up share one pill */
+    L->navb.y = by;
+    L->navb.w = 3 * bw + 2 * 2 + 8;
+    L->navb.h = bh;
+    L->back.x = L->navb.x + 4;
     L->fwd.x = L->back.x + bw + 2;
     L->upb.x = L->fwd.x + bw + 2;
     L->back.y = L->fwd.y = L->upb.y = by;
     L->back.w = L->fwd.w = L->upb.w = bw;
     L->back.h = L->fwd.h = L->upb.h = bh;
-    L->closeb.x = L->p.x + L->p.w - 14 - bw;
-    L->srchb.x = L->closeb.x - bw - 2;
-    L->gridb.x = L->srchb.x - bw - 2;
+    L->closeb.x = L->p.x + L->p.w - 14 - bw;    /* the pills on the right, each on its own */
+    L->srchb.x = L->closeb.x - 8 - bw;
+    L->gridb.x = L->srchb.x - 8 - bw;
     L->closeb.y = L->srchb.y = L->gridb.y = by;
     L->closeb.w = L->srchb.w = L->gridb.w = bw;
     L->closeb.h = L->srchb.h = L->gridb.h = bh;
@@ -21496,13 +21550,20 @@ static void ui_pk_layout(int ww, int wh, UiPkLay *L)
     L->sortb.w = ui_text_width("Modified", 15) + 44;
     L->sortb.h = bh;
     L->sortb.y = by;
-    L->sortb.x = L->gridb.x - 6 - L->sortb.w;
-    L->title_on = L->p.w >= 780;
-    tw = ui_text_width(ui_pk_title(), 20);
-    L->crumbs.x = L->upb.x + bw + (L->title_on ? 18 + tw + 20 : 12);
+    L->sortb.x = L->gridb.x - 8 - L->sortb.w;
+    L->title_on = L->side_on;                   /* the title belongs to the folder tree's header */
+    L->crumbs.x = L->navb.x + L->navb.w + 8;
     L->crumbs.y = by;
     L->crumbs.h = bh;
-    L->crumbs.w = (L->sort_on ? L->sortb.x : L->gridb.x) - 10 - L->crumbs.x;
+    L->crumbs.w = (L->sort_on ? L->sortb.x : L->gridb.x) - 8 - L->crumbs.x;
+    wfull = FFMAX(FFMIN(L->srchb.x + bw - L->crumbs.x, 520), bw);       /* the search pill grows to the left, over the path */
+    wcur = bw + (int)((wfull - bw) * ui_pk_st + 0.5);
+    L->sfull = wfull;
+    L->sbox.x = L->srchb.x + bw - wcur;
+    L->sbox.y = by;
+    L->sbox.w = wcur;
+    L->sbox.h = bh;
+    L->sxb = L->srchb;                          /* the x sits where the search button was */
 
     L->ok.w = ui_pk_mode == 0 ? (L->p.w >= 740 ? 150 : 132) : 124;   /* v55: "Play selected" fits */
     L->ok.h = 38;
@@ -22101,9 +22162,9 @@ static int ui_pk_first_vis(void)                /* the first row that is (partly
 static void ui_pk_sb_geom(const UiPkLay *L, SDL_Rect *tr, SDL_Rect *th)
 {
     tr->x = L->list.x + L->list.w - UI_SB_HIT;
-    tr->y = L->list.y + 4;
+    tr->y = L->list.y + UI_PK_TOP;              /* v90c: under the header */
     tr->w = UI_SB_HIT;
-    tr->h = L->list.h - 8;
+    tr->h = L->list.h - UI_PK_TOP - 4;
     *th = *tr;
     th->h = FFMIN(FFMAX(tr->h * L->list.h / FFMAX(ui_pk_content_h, 1), 28), tr->h);
     th->y = tr->y + (int)((tr->h - th->h) * (ui_pk_content_h > L->list.h ? ui_pk_sc / (ui_pk_content_h - L->list.h) : 0.0) + 0.5);
@@ -22134,6 +22195,17 @@ static void ui_pk_draw(void)
     if (!ui_pk_open)
         return;
     SDL_GetWindowSize(cur_tab->window, &ww, &wh);
+    {                                           /* v90c: the search pill grows out of its button (and goes back into it) */
+        static int64_t sl = 0;
+        int64_t sn = av_gettime_relative();
+        double sdt = sn - sl > 100000 ? 0.016 : (sn - sl) / 1000000.0, stg = (ui_pk_filter[0] || ui_pk_search_on) ? 1.0 : 0.0;
+
+        sl = sn;
+        ui_pk_st += (stg - ui_pk_st) * (1.0 - exp(-sdt / 0.055));
+        ui_pk_st_run = fabs(stg - ui_pk_st) >= 0.004;
+        if (!ui_pk_st_run)
+            ui_pk_st = stg;
+    }
     ui_pk_layout(ww, wh, &L);
     ui_pk_relayout(&L);
     ui_pk_clamp_scroll(&L);
@@ -22169,127 +22241,19 @@ static void ui_pk_draw(void)
     if (ui_pk_cm_open)
         mx = my = -1000;                        /* the menu has the mouse: nothing under it lights up */
 
-    /* ---- the top bar: back, forward, up, the title, the path, Sort, list or grid, search, close ---- */
-    ui_pk_ibtn(&L.back, UI_IC_ARW_L, ui_pk_hbtn == 20, 0, ui_pk_hi > 0 ? 255 : 90);
-    ui_pk_ibtn(&L.fwd, UI_IC_ARW_R, ui_pk_hbtn == 21, 0, ui_pk_hi >= 0 && ui_pk_hi < ui_pk_hn - 1 ? 255 : 90);
-    ui_pk_ibtn(&L.upb, UI_IC_ARW_U, ui_pk_hbtn == 22, 0, ui_pk_pl[0] || strcmp(ui_pk_dir, "/") ? 255 : 90);
-    if (L.title_on)
-        ui_label(L.upb.x + L.upb.w + 18, L.top.y + UI_PK_TOP / 2, ui_pk_title(), 20, 245, 245, 245, 255);
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pk_loc_on ? 34 : 16);                    /* the path sits in a soft pill, like the path bar of Files */
-    ui_pill(&L.crumbs);
-    if (ui_pk_loc_on)
-        ui_ib_add(&L.crumbs);                   /* v90b: the typed path */
-    ui_pk_ncrumb = 0;
-    if (ui_pk_loc_on) {                         /* v51: Ctrl+L: the path is typed */
-        const char *s = ui_pk_loc;
-        int avail = L.crumbs.w - 40, tw;
-
-        while (*s && ui_text_width(s, 16) > avail) {
-            s++;
-            while ((*s & 0xC0) == 0x80)
-                s++;
-        }
-        tw = ui_text_width(s, 16);
-        ui_label(L.crumbs.x + 18, L.crumbs.y + L.crumbs.h / 2, s, 16, 245, 245, 245, 255);
-        if ((av_gettime_relative() / 500000) % 2 == 0) {
-            SDL_SetRenderDrawColor(renderer, 245, 245, 245, 220);
-            SDL_RenderDrawLine(renderer, L.crumbs.x + 20 + tw, L.crumbs.y + 7, L.crumbs.x + 20 + tw, L.crumbs.y + L.crumbs.h - 7);
-        }
-    } else if (ui_pk_pl[0]) {                   /* v54: a playlist is open */
-        int cyp = L.crumbs.y + L.crumbs.h / 2;
-
-        ui_icon(UI_IC_PLAYLIST, L.crumbs.x + 14, cyp, 18, 245, 245, 245, 230);
-        snprintf(tmp, sizeof(tmp), "%s", ui_pk_pl);
-        ui_fit_text(tmp, 16, FFMAX(L.crumbs.w - 60, 60));
-        ui_label(L.crumbs.x + 40, cyp, tmp, 16, 245, 245, 245, 255);
-    } else {
-
-        const char *home = getenv("HOME");
-        int hl = home ? (int)strlen(home) : 0, starts_home = hl > 1 && !strncmp(ui_pk_dir, home, hl) &&
-                 (ui_pk_dir[hl] == '/' || !ui_pk_dir[hl]);
-        struct { char label[PATH_MAX]; int upto; } seg[64];
-        int ns = 0, pos, sw, total, from = 0, avail = L.crumbs.w - 28, len = (int)strlen(ui_pk_dir);
-        const int gap = 28;
-
-        if (starts_home) {
-            snprintf(seg[ns].label, sizeof(seg[0].label), "Home");
-            seg[ns++].upto = hl;
-            pos = hl;
-        } else {
-            snprintf(seg[ns].label, sizeof(seg[0].label), "Computer");
-            seg[ns++].upto = 0;
-            pos = 0;
-        }
-        while (pos < len && ns < 63) {
-            int s0, s1;
-
-            while (pos < len && ui_pk_dir[pos] == '/')
-                pos++;
-            s0 = pos;
-            while (pos < len && ui_pk_dir[pos] != '/')
-                pos++;
-            s1 = pos;
-            if (s1 > s0) {
-                snprintf(seg[ns].label, sizeof(seg[0].label), "%.*s", FFMIN(s1 - s0, 300), ui_pk_dir + s0);
-                seg[ns++].upto = s1;
-            }
-        }
-        total = 0;
-        for (i = 0; i < ns; i++)
-            total += ui_text_width(seg[i].label, 16) + gap;
-        for (from = 0; from < ns - 1 && total > avail; from++)
-            total -= ui_text_width(seg[from].label, 16) + gap;
-        x = L.crumbs.x + 16;
-        cy = L.crumbs.y + L.crumbs.h / 2;
-        if (from > 0) {
-            ui_label(x, cy, "...", 16, 170, 170, 170, 255);
-            x += ui_text_width("...", 16) + gap;
-        }
-        for (i = from; i < ns; i++) {
-            int last_seg = i == ns - 1;
-
-            snprintf(tmp, sizeof(tmp), "%s", seg[i].label);
-            ui_fit_text(tmp, 16, FFMAX(avail - (x - L.crumbs.x - 16), 60));
-            sw = ui_text_width(tmp, 16);
-            if (ui_pk_ncrumb < 24) {
-                ui_pk_crumb[ui_pk_ncrumb].r.x = x - 4;
-                ui_pk_crumb[ui_pk_ncrumb].r.y = L.crumbs.y + 2;
-                ui_pk_crumb[ui_pk_ncrumb].r.w = sw + 8;
-                ui_pk_crumb[ui_pk_ncrumb].r.h = L.crumbs.h - 4;
-                ui_pk_crumb[ui_pk_ncrumb].upto = seg[i].upto;
-                ui_pk_ncrumb++;
-            }
-            ui_label(x, cy, tmp, 16, 245, 245, 245, last_seg ? 255 : 190);
-            x += sw;
-            if (!last_seg) {
-                ui_icon(UI_IC_ARW_R, x + 7, cy, 14, 150, 150, 150, 255);
-                x += gap;
-            }
-        }
-    }
-    if (L.sort_on) {
-        if (ui_pk_hbtn == 23 || (ui_pk_cm_open && ui_pk_cm_kind == 1)) {
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 28);
-            ui_pill(&L.sortb);
-        }
-        ui_label(L.sortb.x + 16, L.sortb.y + L.sortb.h / 2, ui_pk_sortname(), 15, av_clip(ar + 70, 0, 255), av_clip(ag + 70, 0, 255),
-                 av_clip(ab + 70, 0, 255), 255);
-        if (!ui_pk_pl[0])
-            ui_icon(ui_pk_desc ? UI_IC_ARW_D : UI_IC_ARW_U, L.sortb.x + L.sortb.w - 28, L.sortb.y + L.sortb.h / 2, 14, 190, 190, 190, 255);
-    }
-    ui_pk_ibtn(&L.gridb, ui_pk_grid ? UI_IC_LIST : UI_IC_GRID, ui_pk_hbtn == 24, 0, 255);
-    ui_pk_ibtn(&L.srchb, UI_IC_SEARCH, ui_pk_hbtn == 25, L.sbox_on, 255);
-    ui_pk_ibtn(&L.closeb, UI_IC_X, ui_pk_hbtn == 26, 0, 255);
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 26);
-    SDL_RenderDrawLine(renderer, L.p.x + 12, L.p.y + UI_PK_TOP, L.p.x + L.p.w - 12, L.p.y + UI_PK_TOP);
-
     /* ---- the folder tree ---- */
     if (L.side_on) {
         double smax = FFMAX(0.0, ui_pk_ntn * (double)UI_PK_TROW + 12 - L.side.h);
 
         ui_pk_ssc = av_clipd(ui_pk_ssc, 0.0, smax);
-        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 55);
-        SDL_RenderFillRect(renderer, &L.side);
+        {                                       /* v90c: the tree's pane starts at the top of the panel: its header holds the title */
+            SDL_Rect pc = { L.p.x, L.p.y, L.side.w, L.side.h + UI_PK_TOP }, pb = { L.p.x, L.p.y, L.side.w + 60, L.side.h + UI_PK_TOP + 60 };
+
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 55);
+            SDL_RenderSetClipRect(renderer, &pc);
+            ui_rr_fill(&pb, (int)(28 * ui_round_k()));      /* its top left corner follows the panel's */
+            SDL_RenderSetClipRect(renderer, NULL);
+        }
         clip = L.side;
         SDL_RenderSetClipRect(renderer, &clip);
         for (i = 0; i < ui_pk_ntn; i++) {
@@ -22326,11 +22290,13 @@ static void ui_pk_draw(void)
         }
         SDL_RenderSetClipRect(renderer, NULL);
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 26);
-        SDL_RenderDrawLine(renderer, L.side.x + L.side.w, L.side.y, L.side.x + L.side.w, L.side.y + L.side.h);
+        SDL_RenderDrawLine(renderer, L.side.x + L.side.w, L.p.y + 14, L.side.x + L.side.w, L.side.y + L.side.h);
     }
 
     /* ---- the list, or the grid ---- */
     clip = L.list;
+    clip.y += 10;                               /* v90c: not into the round corner */
+    clip.h -= 10;
     SDL_RenderSetClipRect(renderer, &clip);
     cols_size = L.list.w >= 420;
     cols_mod = L.list.w >= 640 && !ui_pk_filter[0];
@@ -22483,11 +22449,11 @@ static void ui_pk_draw(void)
                         ui_pk_pl[0] ? "This playlist is empty: right-click a song and choose Add to playlist" :
                         ui_pk_all ? "This folder is empty" : "No music or videos here";
 
-        ui_label_c(L.list.x + L.list.w / 2, L.list.y + L.list.h / 2, m, 18, 170, 170, 170, 255);
+        ui_label_c(L.list.x + L.list.w / 2, L.list.y + UI_PK_TOP + (L.list.h - UI_PK_TOP) / 2, m, 18, 170, 170, 170, 255);
     }
     if (ui_pk_content_h > L.list.h) {           /* where in the list the view is: it can be taken and dragged (v90b) */
         SDL_Rect tr, th;
-        int hot = ui_pk_sbdrag || (mx >= L.list.x + L.list.w - UI_SB_HIT && mx < L.list.x + L.list.w && my >= L.list.y && my < L.list.y + L.list.h);
+        int hot = ui_pk_sbdrag || (mx >= L.list.x + L.list.w - UI_SB_HIT && mx < L.list.x + L.list.w && my >= L.list.y + UI_PK_TOP && my < L.list.y + L.list.h);
 
         ui_pk_sb_geom(&L, &tr, &th);
         r = th;
@@ -22497,28 +22463,173 @@ static void ui_pk_draw(void)
         ui_pill(&r);
     }
     SDL_RenderSetClipRect(renderer, NULL);
-    if (L.sbox_on) {                            /* v90b: the search box floats over the top of the list (the rows scroll under it), with an x beside it */
-        int tw, ink = ui_ink_dark, cyb = L.sbox.y + L.sbox.h / 2, xhot = ui_pk_in(&L.sxb, mx, my);
+    /* ---- v90c: the header is split in two: the folder tree has its own (the title), the list has floating pills over it, and its rows scroll behind them ---- */
+    if (!cfg_solid && ui_pk_sc > 0.0) {         /* a soft veil under the pills, once rows pass behind them */
+        int vh = UI_PK_TOP - 2;
+        double veil = av_clipd(ui_pk_sc / 30.0, 0.0, 1.0);
 
-        ui_ink_dark = 0;
-        ui_pnl_pill(&L.sbox, 0, 1);
-        ui_ib_add(&L.sbox);
-        ui_icon(UI_IC_SEARCH, L.sbox.x + 12, cyb, 18, 200, 200, 200, 255);
-        if (ui_pk_filter[0]) {
-            snprintf(tmp, sizeof(tmp), "%s", ui_pk_filter);
-            ui_fit_text(tmp, 17, L.sbox.w - 70);
-            tw = ui_text_width(tmp, 17);
-            ui_label(L.sbox.x + 40, cyb, tmp, 17, 245, 245, 245, 255);
-            if ((av_gettime_relative() / 500000) % 2 == 0) {
-                SDL_SetRenderDrawColor(renderer, 245, 245, 245, 220);
-                SDL_RenderDrawLine(renderer, L.sbox.x + 42 + tw, L.sbox.y + 9, L.sbox.x + 42 + tw, L.sbox.y + L.sbox.h - 9);
-            }
-        } else {
-            ui_label(L.sbox.x + 40, cyb, "Type to search here, below and elsewhere", 16, 150, 150, 150, 255);
+        for (i = 0; i < vh; i += 2) {
+            SDL_Rect vr = { L.list.x + 8, L.p.y + 10 + i, L.list.w - 16, 2 };
+
+            SDL_SetRenderDrawColor(renderer, 10, 12, 16, (int)(150.0 * veil) * (vh - i) / vh);
+            SDL_RenderFillRect(renderer, &vr);
         }
-        ui_pnl_pill(&L.sxb, xhot, 0);
-        ui_icon(UI_IC_X, L.sxb.x + (L.sxb.w - 14) / 2, cyb, 14, 245, 245, 245, xhot ? 255 : 210);
-        ui_ink_dark = ink;
+    }
+    if (L.title_on)
+        ui_label(L.p.x + 20, L.p.y + UI_PK_TOP / 2, ui_pk_title(), 20, 245, 245, 245, 255);
+    {
+        int pink = ui_ink_dark, sopen = L.sbox_on, shot = ui_pk_hbtn == 23 || (ui_pk_cm_open && ui_pk_cm_kind == 1), cyb = L.sbox.y + L.sbox.h / 2, tw;
+        double st = ui_pk_st;
+
+        ui_ink_dark = 0;                        /* the pills are smoked: white ink on them, in Solid too */
+        ui_pnl_pill(&L.navb, 0, 0);
+        ui_pk_ibtn(&L.back, UI_IC_ARW_L, ui_pk_hbtn == 20, 0, ui_pk_hi > 0 ? 255 : 90);
+        ui_pk_ibtn(&L.fwd, UI_IC_ARW_R, ui_pk_hbtn == 21, 0, ui_pk_hi >= 0 && ui_pk_hi < ui_pk_hn - 1 ? 255 : 90);
+        ui_pk_ibtn(&L.upb, UI_IC_ARW_U, ui_pk_hbtn == 22, 0, ui_pk_pl[0] || strcmp(ui_pk_dir, "/") ? 255 : 90);
+        ui_pnl_pill(&L.crumbs, 0, ui_pk_loc_on);        /* the path */
+    if (ui_pk_loc_on)
+        ui_ib_add(&L.crumbs);                   /* v90b: the typed path */
+    ui_pk_ncrumb = 0;
+    if (ui_pk_loc_on) {                         /* v51: Ctrl+L: the path is typed */
+        const char *s = ui_pk_loc;
+        int avail = L.crumbs.w - 40, tw;
+
+        while (*s && ui_text_width(s, 16) > avail) {
+            s++;
+            while ((*s & 0xC0) == 0x80)
+                s++;
+        }
+        tw = ui_text_width(s, 16);
+        ui_label(L.crumbs.x + 18, L.crumbs.y + L.crumbs.h / 2, s, 16, 245, 245, 245, 255);
+        if ((av_gettime_relative() / 500000) % 2 == 0) {
+            SDL_SetRenderDrawColor(renderer, 245, 245, 245, 220);
+            SDL_RenderDrawLine(renderer, L.crumbs.x + 20 + tw, L.crumbs.y + 7, L.crumbs.x + 20 + tw, L.crumbs.y + L.crumbs.h - 7);
+        }
+    } else if (ui_pk_pl[0]) {                   /* v54: a playlist is open */
+        int cyp = L.crumbs.y + L.crumbs.h / 2;
+
+        ui_icon(UI_IC_PLAYLIST, L.crumbs.x + 14, cyp, 18, 245, 245, 245, 230);
+        snprintf(tmp, sizeof(tmp), "%s", ui_pk_pl);
+        ui_fit_text(tmp, 16, FFMAX(L.crumbs.w - 60, 60));
+        ui_label(L.crumbs.x + 40, cyp, tmp, 16, 245, 245, 245, 255);
+    } else {
+
+        const char *home = getenv("HOME");
+        int hl = home ? (int)strlen(home) : 0, starts_home = hl > 1 && !strncmp(ui_pk_dir, home, hl) &&
+                 (ui_pk_dir[hl] == '/' || !ui_pk_dir[hl]);
+        struct { char label[PATH_MAX]; int upto; } seg[64];
+        int ns = 0, pos, sw, total, from = 0, avail = L.crumbs.w - 28, len = (int)strlen(ui_pk_dir);
+        const int gap = 28;
+
+        if (starts_home) {
+            snprintf(seg[ns].label, sizeof(seg[0].label), "Home");
+            seg[ns++].upto = hl;
+            pos = hl;
+        } else {
+            snprintf(seg[ns].label, sizeof(seg[0].label), "Computer");
+            seg[ns++].upto = 0;
+            pos = 0;
+        }
+        while (pos < len && ns < 63) {
+            int s0, s1;
+
+            while (pos < len && ui_pk_dir[pos] == '/')
+                pos++;
+            s0 = pos;
+            while (pos < len && ui_pk_dir[pos] != '/')
+                pos++;
+            s1 = pos;
+            if (s1 > s0) {
+                snprintf(seg[ns].label, sizeof(seg[0].label), "%.*s", FFMIN(s1 - s0, 300), ui_pk_dir + s0);
+                seg[ns++].upto = s1;
+            }
+        }
+        total = 0;
+        for (i = 0; i < ns; i++)
+            total += ui_text_width(seg[i].label, 16) + gap;
+        for (from = 0; from < ns - 1 && total > avail; from++)
+            total -= ui_text_width(seg[from].label, 16) + gap;
+        x = L.crumbs.x + 16;
+        cy = L.crumbs.y + L.crumbs.h / 2;
+        if (from > 0) {
+            ui_label(x, cy, "...", 16, 170, 170, 170, 255);
+            x += ui_text_width("...", 16) + gap;
+        }
+        for (i = from; i < ns; i++) {
+            int last_seg = i == ns - 1;
+
+            snprintf(tmp, sizeof(tmp), "%s", seg[i].label);
+            ui_fit_text(tmp, 16, FFMAX(avail - (x - L.crumbs.x - 16), 60));
+            sw = ui_text_width(tmp, 16);
+            if (ui_pk_ncrumb < 24) {
+                ui_pk_crumb[ui_pk_ncrumb].r.x = x - 4;
+                ui_pk_crumb[ui_pk_ncrumb].r.y = L.crumbs.y + 2;
+                ui_pk_crumb[ui_pk_ncrumb].r.w = sw + 8;
+                ui_pk_crumb[ui_pk_ncrumb].r.h = L.crumbs.h - 4;
+                ui_pk_crumb[ui_pk_ncrumb].upto = seg[i].upto;
+                ui_pk_ncrumb++;
+            }
+            ui_label(x, cy, tmp, 16, 245, 245, 245, last_seg ? 255 : 190);
+            x += sw;
+            if (!last_seg) {
+                ui_icon(UI_IC_ARW_R, x + 7, cy, 14, 150, 150, 150, 255);
+                x += gap;
+            }
+        }
+    }
+    if (L.sort_on && !(st > 0.98 && L.sortb.x >= L.sbox.x)) {
+        ui_pnl_pill(&L.sortb, shot, 0);
+        ui_label(L.sortb.x + 16, L.sortb.y + L.sortb.h / 2, ui_pk_sortname(), 15, av_clip(ar + 70, 0, 255), av_clip(ag + 70, 0, 255),
+                 av_clip(ab + 70, 0, 255), 255);
+        if (!ui_pk_pl[0])
+            ui_icon(ui_pk_desc ? UI_IC_ARW_D : UI_IC_ARW_U, L.sortb.x + L.sortb.w - 28, L.sortb.y + L.sortb.h / 2, 14, 190, 190, 190, 255);
+    }
+    if (!(st > 0.98 && L.gridb.x >= L.sbox.x)) {
+        ui_pnl_pill(&L.gridb, ui_pk_hbtn == 24, 0);
+        ui_icon(ui_pk_grid ? UI_IC_LIST : UI_IC_GRID, L.gridb.x + (L.gridb.w - 20) / 2, L.gridb.y + L.gridb.h / 2, 20, 245, 245, 245, 255);
+    }
+    {                                           /* the search pill: it grows out of the search button, over the path; the x is where the button was */
+        int tx0 = L.sbox.x + L.sxb.w, rm = L.sxb.x - 6 - tx0, a = (int)(255.0 * st * st);
+
+        SDL_SetRenderDrawColor(renderer, 26, 29, 36, (int)(255.0 * av_clipd(st * 4.0, 0.0, 1.0)));
+        ui_pill(&L.sbox);                       /* solid underneath once it grows, so the path does not show through */
+        ui_pnl_pill(&L.sbox, !sopen && ui_pk_hbtn == 25, sopen);
+        if (sopen)
+            ui_ib_add(&L.sbox);
+        ui_icon(UI_IC_SEARCH, L.sbox.x + (L.sxb.w - 20) / 2, cyb, 20, 245, 245, 245, sopen ? 255 : 235);
+        if (rm > 24 && a > 4) {
+            SDL_Rect cr = { tx0, L.sbox.y, rm, L.sbox.h };
+
+            SDL_RenderSetClipRect(renderer, &cr);       /* the text only shows where the pill already is */
+            if (ui_pk_filter[0]) {
+                snprintf(tmp, sizeof(tmp), "%s", ui_pk_filter);
+                ui_fit_text(tmp, 17, FFMAX(rm - 10, 20));
+                tw = ui_text_width(tmp, 17);
+                ui_label(tx0 + 4, cyb, tmp, 17, 245, 245, 245, a);
+                if ((av_gettime_relative() / 500000) % 2 == 0) {
+                    SDL_SetRenderDrawColor(renderer, 245, 245, 245, a);
+                    SDL_RenderDrawLine(renderer, tx0 + 6 + tw, L.sbox.y + 9, tx0 + 6 + tw, L.sbox.y + L.sbox.h - 9);
+                }
+            } else {
+                ui_label(tx0 + 4, cyb, L.sfull - 2 * L.sxb.w >= 330 ? "Type to search here, below and elsewhere" : "Search", 16, 150, 150, 150, a);
+            }
+            SDL_RenderSetClipRect(renderer, NULL);
+        }
+        if (sopen && st > 0.5) {
+            int xhot = ui_pk_in(&L.sxb, mx, my), xa = (int)(255.0 * av_clipd((st - 0.5) * 2.0, 0.0, 1.0));
+
+            if (xhot) {
+                SDL_Rect xr = { L.sxb.x + 3, L.sxb.y + 3, L.sxb.w - 6, L.sxb.h - 6 };
+
+                SDL_SetRenderDrawColor(renderer, 255, 255, 255, xa / 6);
+                ui_pill(&xr);
+            }
+            ui_icon(UI_IC_X, L.sxb.x + (L.sxb.w - 14) / 2, cyb, 14, 245, 245, 245, xhot ? xa : xa * 4 / 5);
+        }
+    }
+    ui_pnl_pill(&L.closeb, ui_pk_hbtn == 26, 0);
+    ui_icon(UI_IC_X, L.closeb.x + (L.closeb.w - 20) / 2, L.closeb.y + L.closeb.h / 2, 20, 245, 245, 245, 255);
+    ui_ink_dark = pink;
     }
 
     /* ---- the foot: how many items, or what is selected; the switches; the buttons ---- */
@@ -22777,16 +22888,18 @@ static int ui_pk_mouse(VideoState *is, SDL_Event *ev)
         ui_pk_hbtn = 21;
     else if (ui_pk_in(&L.upb, x, y))
         ui_pk_hbtn = 22;
-    else if (L.sort_on && ui_pk_in(&L.sortb, x, y))
+    else if (!L.sbox_on && L.sort_on && ui_pk_in(&L.sortb, x, y))       /* v90c: the open search pill covers the path, Sort and the view button */
         ui_pk_hbtn = 23;
-    else if (ui_pk_in(&L.gridb, x, y))
+    else if (!L.sbox_on && ui_pk_in(&L.gridb, x, y))
         ui_pk_hbtn = 24;
-    else if (ui_pk_in(&L.srchb, x, y))
+    else if (!L.sbox_on && ui_pk_in(&L.srchb, x, y))
         ui_pk_hbtn = 25;
     else if (ui_pk_in(&L.closeb, x, y))
         ui_pk_hbtn = 26;
     else if (L.sbox_on && ui_pk_in(&L.sxb, x, y))
         ui_pk_hbtn = 27;                        /* v90b: the x of the search pill */
+    else if (L.sbox_on && ui_pk_in(&L.sbox, x, y))
+        ui_pk_hbtn = 28;                        /* v90c: the pill itself */
     else if (ui_pk_in(&L.ok, x, y))
         ui_pk_hbtn = 1;
     else if (ui_pk_in(&L.extra, x, y))
@@ -22811,7 +22924,7 @@ static int ui_pk_mouse(VideoState *is, SDL_Event *ev)
             else if (b == SDL_BUTTON_RIGHT && ui_pk_hnode >= 0 && ui_pk_tn[ui_pk_hnode].kind == 4)
                 ui_pk_cm_start_pl(ui_pk_tn[ui_pk_hnode].name, x, y);    /* v54: a playlist in the tree */
         } else if (ui_pk_content_h > L.list.h && x >= L.list.x + L.list.w - UI_SB_HIT && x < L.list.x + L.list.w &&
-                   y >= L.list.y && y < L.list.y + L.list.h && !(L.sbox_on && ui_pk_in(&L.sxb, x, y))) {
+                   y >= L.list.y + UI_PK_TOP && y < L.list.y + L.list.h && !(L.sbox_on && ui_pk_in(&L.sxb, x, y))) {
             SDL_Rect tr, th;                    /* v90b: the scroll bar: the thumb is taken where it is, the track jumps */
 
             ui_pk_sb_geom(&L, &tr, &th);
@@ -22838,6 +22951,8 @@ static int ui_pk_mouse(VideoState *is, SDL_Event *ev)
             ui_pk_close(is);
         } else if (ui_pk_hbtn == 27) {
             ui_pk_toggle_search();              /* v90b: the x puts the search away (the text goes, the list is whole again) */
+        } else if (ui_pk_hbtn == 28) {
+            ;                                   /* v90c: a click on the search pill itself: nothing under it is touched */
         } else if (ui_pk_hbtn == 1) {
             ui_pk_do_ok(is);
         } else if (ui_pk_hbtn == 3) {
@@ -22878,7 +22993,7 @@ static int ui_pk_mouse(VideoState *is, SDL_Event *ev)
                 snprintf(to, sizeof(to), "%s", nd->path);
                 ui_pk_go(to);
             }
-        } else if (ui_pk_in(&L.crumbs, x, y)) {
+        } else if (!L.sbox_on && ui_pk_in(&L.crumbs, x, y)) {
             if (!ui_pk_loc_on) {
                 for (i = 0; i < ui_pk_ncrumb; i++)
                     if (ui_pk_in(&ui_pk_crumb[i].r, x, y)) {
@@ -22932,7 +23047,7 @@ static int ui_pk_event(VideoState *is, SDL_Event *ev)
     SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     ui_pk_layout(ww, wh, &L);
     ui_pk_relayout(&L);
-    rows = FFMAX(L.list.h / (ui_pk_grid ? UI_PK_TILE_H : UI_PK_ROW) - 1, 1);
+    rows = FFMAX((L.list.h - UI_PK_TOP) / (ui_pk_grid ? UI_PK_TILE_H : UI_PK_ROW) - 1, 1);
     if (is)
         is->force_refresh = 1;
     ui_wake();
@@ -23153,6 +23268,7 @@ static void ui_pk_start(int item)
     ui_tvc_open = 0;
     ui_menu_hover = -1;
     ui_pk_open = 1;
+    ui_pk_st = 0.0;                             /* v90c: the search pill starts as its button */
     SDL_StartTextInput();
 }
 
@@ -24203,7 +24319,7 @@ static void ui_tab_name(int slot, char *out, size_t size)
 
     snprintf(out, size, "New tab");
     if (t->is_prefs) {                          /* v89 */
-        snprintf(out, size, "Preferences and Theming");
+        snprintf(out, size, "Preferences");
         return;
     }
     if (t->is) {
@@ -24315,7 +24431,7 @@ static void ui_tabs_draw(int w, int cy)
             lx += 22;
             ui_icon(UI_IC_GEAR, tx + 10, cy, 15, 245, 245, 245, active ? 240 : 180);
             if (ui_text_width(name, 13) > L.tw - 68)
-                snprintf(name, sizeof(name), "Prefs + Theming");
+                snprintf(name, sizeof(name), "Prefs");
         }
         {                                       /* v90b: the title in the middle of the tab, the same room on both sides (the gear and the cross are at the ends) */
             int sp = pref ? 34 : (cross ? 26 : 10);
@@ -24803,7 +24919,7 @@ static void ui_ptab_loop(void)
         SDL_ShowCursor(1);
         cursor_hidden = 0;
     }
-    SDL_SetWindowTitle(cur_tab->window, "ffplay-custom - Preferences and Theming");
+    SDL_SetWindowTitle(cur_tab->window, "ffplay-custom - Preferences");
     ui_idle = 1;
     ui_menu_open = 0;
     ui_menu_hover = -1;
