@@ -1,5 +1,13 @@
 # Changelog
 
+## v90b
+
+- Tabs: the title is centred in the tab; the active tab's indicator is a short quiet bar (like the mark under the playing Stripfilm tile).
+- The mouse cursor is an I-beam over text boxes (tiles search, picker search and typed path, Preferences search, hex field, playlist name).
+- The scroll bars of Preferences and the file picker can be taken and dragged (thumb) or clicked (track); they thicken under the mouse.
+- Search boxes float as glass pills with an x beside them: tiled view (new x), file picker, Preferences. Rows scroll under the pill.
+- Preferences: Home button row is greyed (and inert) in the Classic layout.
+
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
 ## v88: Tabs / Classic moved from the right-click menu to Preferences > General > Interface layout; the tab cards are rounded and follow the Roundness setting (square at 0)

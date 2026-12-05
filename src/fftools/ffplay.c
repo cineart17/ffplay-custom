@@ -2448,6 +2448,31 @@ static void ui_log_once(void)
     }
 }
 
+/* v90b: the text boxes of the last picture: over one the mouse cursor is an I-beam. They register while they are drawn; the
+   list of the picture that goes to the screen is the one that counts. */
+#define UI_IB_MAX 24
+static SDL_Rect ui_ib_new[UI_IB_MAX], ui_ib_live[UI_IB_MAX];
+static int ui_ib_nn = 0, ui_ib_nl = 0;
+
+static void ui_ib_add(const SDL_Rect *r)
+{
+    if (r && r->w > 0 && r->h > 0 && ui_ib_nn < UI_IB_MAX)
+        ui_ib_new[ui_ib_nn++] = *r;
+}
+
+static int ui_ib_over(void)
+{
+    int mx = 0, my = 0, i;
+
+    SDL_GetMouseState(&mx, &my);
+    for (i = 0; i < ui_ib_nl; i++)
+        if (mx >= ui_ib_live[i].x && mx < ui_ib_live[i].x + ui_ib_live[i].w && my >= ui_ib_live[i].y && my < ui_ib_live[i].y + ui_ib_live[i].h)
+            return 1;
+    return 0;
+}
+
+static void ui_ib_apply(void);
+
 static void ui_present(void)
 {
     static int64_t last_present = 0;
@@ -2458,6 +2483,10 @@ static void ui_present(void)
         av_usleep((unsigned)(15000 - (t0 - last_present)));
         t0 = av_gettime_relative();
     }
+    memcpy(ui_ib_live, ui_ib_new, sizeof(ui_ib_new));       /* v90b */
+    ui_ib_nl = ui_ib_nn;
+    ui_ib_nn = 0;
+    ui_ib_apply();
     SDL_RenderPresent(renderer);
     ui_ink_dark = 0;                    /* v83: a light Solid panel leaves the ink dark until here */
     dt = av_gettime_relative() - t0;
@@ -5676,6 +5705,7 @@ static int ui_prefs_cat = 0;                /* the category that shows (SC_...) 
 static int ui_prefs_cat_hover = -1;         /* the category under the mouse */
 static double ui_pg_off = 0.0, ui_pg_tgt = 0.0;     /* the page: where it is scrolled to and where it is going (px) */
 static int ui_pg_max = 0;                   /* how far it can scroll (px) */
+static int ui_pg_total = 0, ui_pg_sbdrag = 0, ui_pg_sbgrab = 0;    /* v90b: the height of the page, and the scroll bar being dragged (where in the thumb it was taken) */
 
 /* v83: a row of choices that scrolls sideways. This is the state and the motion of any such row (the accent presets now; fonts,
    folders or any list that is too long later): where it is scrolled to, where it is going, and whether it still has to jump to the
@@ -6008,6 +6038,8 @@ static void ui_pref_scr_tick(int row, double dt, int sel, const SDL_Rect *r)
 /* Pick choice number idx of a row and save the file */
 static void ui_pref_choose(int row, int idx)
 {
+    if (row == 15 && !cfg_tabs)
+        return;                                 /* v90b: the Home button does nothing without tabs: the row is greyed */
     row++;
     switch (row) {
     case 0: cfg_seek = ui_seek_choices[av_clip(idx, 0, 8)]; break;
@@ -6314,21 +6346,49 @@ static const char *ui_pref_head_title(const SDL_Rect *p)
     return (ui_docked() && p->w >= 640) ? "Preferences and Theming" : "Preferences";
 }
 
+static SDL_Rect ui_pg_view(const SDL_Rect *p);
+#define UI_PS_H 34                              /* v90b: the floating search pill */
+#define UI_PS_PAD 52                            /* v90b: the room the page leaves at its top for it */
+#define UI_SB_HIT 14                            /* v90b: how wide the zone is where a scroll bar can be taken */
+
+/* v90b: a floating pill for a panel (the panels are drawn straight on the window, so it is a smoked, frosted pill, not a blurred one) */
+static void ui_pnl_pill(const SDL_Rect *t, int hot, int focus)
+{
+    SDL_Rect g = { t->x - 1, t->y - 1, t->w + 2, t->h + 2 };
+    int i;
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    if (ui_shadows_on)
+        for (i = 3; i >= 1; i--) {
+            SDL_Rect e = { t->x - i * 2, t->y - i * 2 + 4, t->w + i * 4, t->h + i * 4 };
+
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 14);
+            ui_pill(&e);
+        }
+    if (focus)
+        SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 150);
+    else
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 26);
+    ui_pill(&g);                                /* the fine rim */
+    SDL_SetRenderDrawColor(renderer, hot ? 44 : 26, hot ? 48 : 29, hot ? 58 : 36, 235);
+    ui_pill(t);
+}
+
 static void ui_ps_geom(const SDL_Rect *p, SDL_Rect *box, SDL_Rect *xb)
 {
-    int h = av_clip(UI_PREF_HEAD - 8, 22, 32), cy = p->y + UI_PREF_HEAD / 2 + 4;
-    int right = p->x + p->w - ui_pr_mg, left = p->x + ui_pr_mg + ui_text_width(ui_pref_head_title(p), ui_pr_tpx) + 24, w;
+    SDL_Rect v = ui_pg_view(p);
+    int h = UI_PS_H, w, tot, on = ui_ps_active();
 
-    xb->w = xb->h = h;
-    xb->x = right - h;
-    xb->y = cy - h / 2;
-    if (ui_ps_active())
-        right -= h + 8;                         /* room for the x beside the box */
-    w = av_clip(right - left, 90, 240);
-    box->w = w;
+    w = av_clip(v.w * 6 / 10, 170, 380);
+    w = FFMAX(FFMIN(w, v.w - 2 * ui_pr_mg - (on ? h + 8 : 0)), 90);
+    tot = w + (on ? h + 8 : 0);
+    box->w = w;                                 /* v90b: centred at the top of the page, the rows scroll under it */
     box->h = h;
-    box->x = right - w;
-    box->y = cy - h / 2;
+    box->x = v.x + (v.w - tot) / 2;
+    box->y = v.y + 8;
+    xb->w = xb->h = h;
+    xb->x = box->x + w + 8;
+    xb->y = box->y;
 }
 
 static void ui_ps_draw(const SDL_Rect *p)
@@ -6338,13 +6398,13 @@ static void ui_ps_draw(const SDL_Rect *p)
     const char *s = ui_ps_q;
     int cy, tx, room, on = ui_ps_active(), px = 15;
 
+    int ink = ui_ink_dark;
+
+    ui_ink_dark = 0;                            /* v90b: the pill is smoked: white text on it, in Solid too */
     ui_ps_geom(p, &box, &xb);
     cy = box.y + box.h / 2;
-    if (ui_ps_focus)
-        SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 80);
-    else
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pf_in(&box, ui_prefs_mx, ui_prefs_my) ? 40 : 26);
-    ui_pill(&box);
+    ui_pnl_pill(&box, ui_pf_in(&box, ui_prefs_mx, ui_prefs_my), ui_ps_focus);
+    ui_ib_add(&box);
     ui_icon(UI_IC_SEARCH, box.x + 10, cy, 16, 245, 245, 245, on ? 235 : 150);
     tx = box.x + 34;
     room = box.w - 34 - 12;
@@ -6372,10 +6432,10 @@ static void ui_ps_draw(const SDL_Rect *p)
     if (on) {                                   /* the x: it closes the search */
         int hot = ui_pf_in(&xb, ui_prefs_mx, ui_prefs_my);
 
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 50 : 26);
-        ui_pill(&xb);
+        ui_pnl_pill(&xb, hot, 0);
         ui_icon(UI_IC_X, xb.x + (xb.w - 14) / 2, cy, 14, 245, 245, 245, hot ? 255 : 210);
     }
+    ui_ink_dark = ink;
 }
 
 /* A left click in the panel: the x closes the search, the box takes the typing, anywhere else leaves the box (what was typed stays) */
@@ -6768,6 +6828,7 @@ static void ui_cp_draw(const SDL_Rect *q)
         ui_pill(&G.hex);
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_cp_focus ? 18 : 24);
     ui_pill(&G.hex);
+    ui_ib_add(&G.hex);                          /* v90b */
     if (!ui_cp_focus)
         snprintf(ui_cp_hex, sizeof(ui_cp_hex), "%06X", (cr << 16) | (cg << 8) | cb);
     snprintf(text, sizeof(text), "#%s", ui_cp_hex);
@@ -6979,7 +7040,7 @@ typedef struct { int row, y, h; } UiPgItem;    /* a row of the page: its number,
 /* The rows of the category that shows, in the order of the settings table */
 static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
 {
-    int i, n = 0, y = 0;
+    int i, n = 0, y = UI_PS_PAD;                /* v90b: the search pill floats over the top of the page */
 
     for (i = 0; i < SETTINGS_N && n < max; i++) {
         const Setting *s = &settings_table[i];
@@ -6999,6 +7060,30 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
 static int ui_pg_cy(const SDL_Rect *view, const UiPgItem *it)      /* the middle of a row on the screen */
 {
     return view->y + it->y - (int)(ui_pg_off + 0.5) + it->h / 2;
+}
+
+/* v90b: the scroll bar of the page: the zone where it can be taken (UI_SB_HIT wide), and its thumb */
+static void ui_pg_sb_geom(const SDL_Rect *view, SDL_Rect *tr, SDL_Rect *th)
+{
+    tr->x = view->x + view->w - UI_SB_HIT;
+    tr->y = view->y + 4;
+    tr->w = UI_SB_HIT;
+    tr->h = view->h - 8;
+    *th = *tr;
+    th->h = FFMIN(FFMAX(tr->h * view->h / FFMAX(ui_pg_total, 1), 28), tr->h);
+    th->y = tr->y + (int)((tr->h - th->h) * (ui_pg_max > 0 ? ui_pg_off / ui_pg_max : 0.0) + 0.5);
+}
+
+static void ui_pg_sb_to(const SDL_Rect *view, int y)
+{
+    SDL_Rect tr, th;
+    double f;
+
+    ui_pg_sb_geom(view, &tr, &th);
+    if (tr.h - th.h <= 0)
+        return;
+    f = av_clipd((double)(y - ui_pg_sbgrab - tr.y) / (tr.h - th.h), 0.0, 1.0);
+    ui_pg_off = ui_pg_tgt = f * ui_pg_max;
 }
 
 static SDL_Rect ui_prefs_rect(int ww, int wh)
@@ -7589,7 +7674,6 @@ static void ui_prefs_draw(void)
 
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     ui_label(p.x + ui_pr_mg, p.y + UI_PREF_HEAD / 2 + 4, ui_pref_head_title(&p), ui_pr_tpx, 245, 245, 245, 255);
-    ui_ps_draw(&p);                             /* the search box (and its x) */
     for (c = 0; c < SC_N; c++) {                /* the categories */
         SDL_Rect r = ui_cat_rect(&p, c);
         int on = c == ui_prefs_cat && !ui_ps_q[0], hot = c == ui_prefs_cat_hover, cpx = ui_pr_cw >= 140 ? FFMAX(ui_pr_px - 3, 14) : 14;
@@ -7607,6 +7691,7 @@ static void ui_prefs_draw(void)
 
     n = ui_pg_build(&view, it, 16, &total);     /* the page: it scrolls when it is taller than the room */
     ui_pg_max = FFMAX(total - view.h, 0);
+    ui_pg_total = total;
     ui_pg_tgt = av_clipd(ui_pg_tgt, 0.0, (double)ui_pg_max);
     ui_pg_off += (ui_pg_tgt - ui_pg_off) * (1.0 - exp(-dt / 0.07));
     if (fabs(ui_pg_tgt - ui_pg_off) < 0.4)
@@ -7622,7 +7707,7 @@ static void ui_prefs_draw(void)
                                                UI_IC_DROP, UI_IC_EXPAND, UI_IC_GEAR, UI_IC_DROP, UI_IC_SKIP, UI_IC_FILE,
                                                UI_IC_BOOKMARK };
         double hv;
-        int nudge;
+        int nudge, gr;
 
         i = it[k].row;
         cy = ui_pg_cy(&view, &it[k]);
@@ -7652,10 +7737,13 @@ static void ui_prefs_draw(void)
         }
         hv = ui_pref_hv[i];
         hv = hv * hv * (3.0 - 2.0 * hv);
+        gr = i == 15 && !cfg_tabs;              /* v90b: the Home button row is greyed in the classic layout */
+        if (gr)
+            hv = 0.0;
         nudge = (int)(UI_PREF_NUDGE * hv + 0.5);        /* the icon and the name move a little from the left margin */
-        ui_icon(pic[i], view.x + ui_pr_mg + nudge, cy, av_clip(ui_pr_px, 14, 22), 245, 245, 245, i == ui_prefs_hover ? 255 : 170);
+        ui_icon(pic[i], view.x + ui_pr_mg + nudge, cy, av_clip(ui_pr_px, 14, 22), 245, 245, 245, gr ? 70 : (i == ui_prefs_hover ? 255 : 170));
         ui_label(view.x + ui_pr_mg + UI_PREF_ICW + nudge, cy, ui_pref_title(i), ui_pr_px, 245, 245, 245,
-                 i == ui_prefs_hover ? 255 : 210);
+                 gr ? 80 : (i == ui_prefs_hover ? 255 : 210));
         if (ui_pref_slider(i)) {                /* v46 */
             ui_sl_draw(&view, i, cy);
             continue;
@@ -7685,12 +7773,14 @@ static void ui_prefs_draw(void)
             }
             for (cc = 0; cc < n2; cc++) {
                 int mv = 0, cx = r[cc].x + r[cc].w / 2;
-                double pe, sc, vis = 1.0;
+                double pe, sc, vis = gr ? 0.38 : 1.0;
 
                 hot = i == ui_prefs_hover && ui_prefs_mx >= r[cc].x && ui_prefs_mx < r[cc].x + r[cc].w &&
                       ui_prefs_my >= r[cc].y && ui_prefs_my < r[cc].y + r[cc].h &&
                       (!scr || !ui_pl_over || (ui_prefs_mx >= ui_pl_view.x && ui_prefs_mx < ui_pl_view.x + ui_pl_view.w));
                 pe = ui_pop_step(&ui_pref_pop[i][cc], hot, dt, &mv);
+                if (gr)
+                    pe = 0.0;                   /* v90b: nothing grows under the mouse */
                 if (scr && ui_pl_over) {        /* a choice that is cut at an arrow fades out as it goes */
                     int lx = FFMAX(r[cc].x, ui_pl_view.x), rx = FFMIN(r[cc].x + r[cc].w, ui_pl_view.x + ui_pl_view.w);
 
@@ -7712,24 +7802,27 @@ static void ui_prefs_draw(void)
         }
     }
     SDL_RenderSetClipRect(renderer, NULL);
+    ui_ps_draw(&p);                             /* v90b: the search pill floats over the page: the rows scroll under it */
     if (ui_ps_q[0] && n == 0) {                 /* v83: nothing matches */
         ui_label_c(view.x + view.w / 2, view.y + 70, "No settings match", 20, 245, 245, 245, 210);
         ui_label_c(view.x + view.w / 2, view.y + 100, "Try another word, or press the x", 15, 245, 245, 245, 130);
     }
     if (ui_pg_max > 0) {                        /* a thin scroll bar at the right edge of the page */
-        SDL_Rect tr, th;
+        SDL_Rect tr, th, vt, vh;
+        int hot = ui_pg_sbdrag || (ui_prefs_mx >= view.x + view.w - UI_SB_HIT && ui_prefs_mx < view.x + view.w &&
+                                   ui_prefs_my >= view.y && ui_prefs_my < view.y + view.h), bw = hot ? 5 : 3;
 
-        tr.x = view.x + view.w - 6;
-        tr.y = view.y + 4;
-        tr.w = 3;
-        tr.h = view.h - 8;
-        th = tr;
-        th.h = FFMAX(tr.h * view.h / FFMAX(total, 1), 20);
-        th.y = tr.y + (int)((tr.h - th.h) * (ui_pg_off / ui_pg_max) + 0.5);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 30);
-        ui_pill(&tr);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 120);
-        ui_pill(&th);
+        ui_pg_sb_geom(&view, &tr, &th);         /* v90b: it can be taken and dragged; it thickens under the mouse */
+        vt = tr;
+        vt.w = bw;
+        vt.x = view.x + view.w - 4 - bw;
+        vh = th;
+        vh.w = bw;
+        vh.x = vt.x;
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 40 : 30);
+        ui_pill(&vt);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 170 : 120);
+        ui_pill(&vh);
     }
     if (UI_PREF_FOOT >= 30)
         ui_label(p.x + ui_pr_mg, p.y + p.h - UI_PREF_FOOT / 2, ui_docked() ?
@@ -7774,6 +7867,15 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
                 ui_prefs_open = 0;              /* right-click or a click outside closes it (v89: not the page of the permanent tab) */
         } else if (ui_ps_click(&p, x, y)) {
             ui_cp_blur();                       /* v83: the search box or its x took the click */
+        } else if (ui_pg_max > 0 && x >= view.x + view.w - UI_SB_HIT && x < view.x + view.w && y >= view.y && y < view.y + view.h) {
+            SDL_Rect tr, th;                    /* v90b: the scroll bar: the thumb is taken where it is, the track jumps */
+
+            ui_cp_blur();
+            ui_pg_sb_geom(&view, &tr, &th);
+            ui_pg_sbgrab = (y >= th.y && y < th.y + th.h) ? y - th.y : th.h / 2;
+            ui_pg_sbdrag = 1;
+            SDL_CaptureMouse(SDL_TRUE);
+            ui_pg_sb_to(&view, y);
         } else if (cat >= 0) {
             ui_cp_blur();
             if (ui_ps_q[0])
@@ -7891,6 +7993,20 @@ static int ui_prefs_event(VideoState *is, SDL_Event *ev)
                 is->force_refresh = 1;
             return 1;
         }
+    }
+    if (ui_pg_sbdrag && ev->type == SDL_MOUSEMOTION) {          /* v90b: the scroll bar follows the mouse */
+        ui_pg_sb_to(&view, ev->motion.y);
+        ui_wake();
+        if (is)
+            is->force_refresh = 1;
+        return 1;
+    }
+    if (ui_pg_sbdrag && ev->type == SDL_MOUSEBUTTONUP) {
+        ui_pg_sbdrag = 0;
+        SDL_CaptureMouse(SDL_FALSE);
+        if (is)
+            is->force_refresh = 1;
+        return 1;
     }
     if (ui_be_drag && ev->type == SDL_MOUSEMOTION) {            /* v84: a chip of the bar editor follows the mouse */
         ui_be_mx = ev->motion.x;
@@ -11427,6 +11543,8 @@ static int ui_tv_audio = 0;                     /* 1 = the tiled view over a son
 static char ui_tv_q[96];                        /* what was typed */
 static int ui_tv_searching = 0;                 /* the search box has been used (it shows a caret) */
 static SDL_Rect ui_tv_sbox;                     /* v65: where the search box was drawn last, for a tap on it */
+static SDL_Rect ui_tv_xbtn;                     /* v90b: the x that puts the search away, round, after the other buttons */
+static int ui_tv_xbtn_ok = 0;                   /* v90b: 1 = it is on screen (a search is going on) */
 static int ui_tv_sbox_ok = 0;                   /* v65: 1 = the box is on screen (not in the Stripfilm layout) */
 static SDL_Rect ui_tv_pbtn;                     /* v74: the preferences icon next to the search box */
 static int ui_tv_pbtn_ok = 0;                   /* v74: 1 = it is on screen (v75: it is the view button now) */
@@ -14429,8 +14547,8 @@ static void ui_tv_draw(VideoState *is)
 
     box.w = av_clip((int)(W * 0.6), 180, 560);          /* the search box */
     box.h = sm ? 30 : 38;
-    box.w = FFMIN(box.w, W - 16 - 2 * (box.h + 10));            /* v76: room for both buttons in both views, so nothing moves on a click */
-    box.x = (W - box.w - 2 * (box.h + 10)) / 2;
+    box.w = FFMIN(box.w, W - 16 - 3 * (box.h + 10));            /* v76: room for both buttons in both views, so nothing moves on a click (v90b: and for the x) */
+    box.x = (W - box.w - 3 * (box.h + 10)) / 2;
     box.y = sm ? 34 : 44;
     ui_tv_sbox = box;                           /* v65 */
     ui_tv_sbox_ok = !vm || ui_sf_p < 0.5;
@@ -14442,6 +14560,9 @@ static void ui_tv_draw(VideoState *is)
     ui_tv_zbtn = ui_tv_pbtn;                    /* v75: the size button: right of it, in the List view only */
     ui_tv_zbtn.x = ui_tv_pbtn.x + box.h + 10;
     ui_tv_zbtn_ok = ui_tv_sbox_ok && cfg_tv_list;
+    ui_tv_xbtn = ui_tv_pbtn;                    /* v90b: the x takes the next place: the size button's in the Grid view, the one after it in the List view */
+    ui_tv_xbtn.x = ui_tv_pbtn.x + (cfg_tv_list ? 2 : 1) * (box.h + 10);
+    ui_tv_xbtn_ok = ui_tv_sbox_ok && (ui_tv_q[0] || ui_tv_searching);
     ctop = box.y + box.h + (sm ? 10 : 18);
     cbot = H - (sm ? 40 : 58);
 
@@ -14601,6 +14722,8 @@ static void ui_tv_draw(VideoState *is)
 
         if (!vm || ui_sf_p < 0.5)               /* v57: no search box in the Stripfilm layout */
             ui_float_glass(&box, fb, al, 0);
+        if (ui_tv_sbox_ok)
+            ui_ib_add(&box);                    /* v90b */
         ui_tv_theme(&r, &g, &b);
         if (ui_tv_pbtn_ok) {                    /* v75: the view button and the size button: each its own dark round background, like the search box */
             int bk, gs = sm ? 16 : 18;
@@ -14618,6 +14741,14 @@ static void ui_tv_draw(VideoState *is)
                             al * (hot ? 255 : 200) / 255);
                 }
             }
+        }
+        if (ui_tv_xbtn_ok) {                    /* v90b: the x: it closes the search, like Esc */
+            int hotx = ui_hov_x >= ui_tv_xbtn.x && ui_hov_x < ui_tv_xbtn.x + ui_tv_xbtn.w && ui_hov_y >= ui_tv_xbtn.y &&
+                       ui_hov_y < ui_tv_xbtn.y + ui_tv_xbtn.h, gx = sm ? 14 : 16;
+
+            ui_float_glass(&ui_tv_xbtn, fb, al, hotx);
+            ui_icon(UI_IC_X, ui_tv_xbtn.x + (ui_tv_xbtn.w - gx) / 2, ui_tv_xbtn.y + ui_tv_xbtn.h / 2, gx, 210, 210, 210,
+                    al * (hotx ? 255 : 200) / 255);
         }
         ui_icon(UI_IC_SEARCH, ix, cy, ipx, 210, 210, 210, al);
         if (ui_tv_q[0]) {
@@ -14731,6 +14862,16 @@ static void ui_tv_draw(VideoState *is)
 static int ui_tv_click(VideoState *is, int x, int y)
 {
     int sec, item;
+
+    if (ui_tv_on(is) && ui_tv_cap(is) && !ui_sf_mode && ui_tv_xbtn_ok && !ui_tvc_open && !ui_tvp_open &&
+        x >= ui_tv_xbtn.x && x < ui_tv_xbtn.x + ui_tv_xbtn.w && y >= ui_tv_xbtn.y && y < ui_tv_xbtn.y + ui_tv_xbtn.h) {
+        ui_tv_q[0] = 0;                         /* v90b: the x: the search ends, as with Esc */
+        ui_tv_searching = 0;
+        ui_tv_search();
+        ui_tv_moving = 1;
+        is->force_refresh = 1;
+        return 1;
+    }
 
     if (ui_tv_on(is) && ui_tv_cap(is) && !ui_sf_mode && ui_tv_zbtn_ok && !ui_tvc_open && !ui_tvp_open &&
         x >= ui_tv_zbtn.x && x < ui_tv_zbtn.x + ui_tv_zbtn.w && y >= ui_tv_zbtn.y && y < ui_tv_zbtn.y + ui_tv_zbtn.h) {
@@ -19133,6 +19274,11 @@ static void ui_apl_draw(void)
                 ui_label(fx, fy, "Name", 18, 150, 150, 150, 255);
             SDL_SetRenderDrawColor(renderer, ar, ag, ab, 200);
             SDL_RenderDrawLine(renderer, fx - 2, fy + 15, fx + fw, fy + 15);
+            {
+                SDL_Rect nb = { fx - 2, fy - 14, fw + 4, 30 };
+
+                ui_ib_add(&nb);                 /* v90b: the name box */
+            }
             if ((now / 500000) % 2 == 0) {
                 SDL_SetRenderDrawColor(renderer, 245, 245, 245, 220);
                 SDL_RenderDrawLine(renderer, fx + tw + 2, fy - 10, fx + tw + 2, fy + 10);
@@ -19237,7 +19383,7 @@ typedef struct {
 } UiPkDev;
 
 typedef struct {
-    SDL_Rect p, top, side, list, sbox, crumbs, ok, extra, all, hid, back, fwd, upb, sortb, gridb, srchb, closeb;
+    SDL_Rect p, top, side, list, sbox, sxb, crumbs, ok, extra, all, hid, back, fwd, upb, sortb, gridb, srchb, closeb;
     int side_on, tog, title_on, sbox_on, sort_on;
 } UiPkLay;
 
@@ -19255,6 +19401,7 @@ static int ui_pk_all = 0, ui_pk_hidden = 0;     /* show all files, show hidden o
 static int ui_pk_grid = 0, ui_pk_search_on = 0; /* v49: the grid view; the search box is showing */
 static int ui_pk_hrow = -1, ui_pk_hnode = -1, ui_pk_hbtn = -1;      /* under the mouse */
 static double ui_pk_sc = 0.0;                   /* scrolled, in pixels */
+static int ui_pk_sbdrag = 0, ui_pk_sbgrab = 0;  /* v90b: the scroll bar is being dragged (where in the thumb it was taken) */
 static double ui_pk_goal = -1.0;                /* v48: where the wheel is taking the list (the list glides there); -1 = nowhere */
 static double ui_pk_ssc = 0.0;                  /* the folder tree, scrolled */
 static struct { SDL_Rect r; int upto; } ui_pk_crumb[24];
@@ -19561,6 +19708,7 @@ static void ui_pk_relayout(const UiPkLay *L)
     int key = L->list.w * 4 + ui_pk_grid * 2 + 1, i, y, c = 0, cw = L->list.w;
 
     key = key * 7919 + ui_pk_rows_ver;
+    key = key * 2 + (L->sbox_on ? 1 : 0);       /* v90b: the floating search pill leaves room at the top */
     if (key == ui_pk_lay_key)
         return;
     ui_pk_lay_key = key;
@@ -19569,7 +19717,7 @@ static void ui_pk_relayout(const UiPkLay *L)
         ui_pk_cols = FFMAX((L->list.w - 24) / UI_PK_TILE_W, 1);
         cw = (L->list.w - 24) / ui_pk_cols;
     }
-    y = 6;
+    y = 6 + (L->sbox_on ? UI_PK_SBOX : 0);      /* v90b */
     for (i = 0; i < ui_pk_nrw; i++) {
         UiPkRow *w = &ui_pk_rw[i];
 
@@ -19642,7 +19790,7 @@ static void ui_pk_show_cursor(const UiPkLay *L)
 
     if (ui_pk_cur < 0 || ui_pk_cur >= ui_pk_nrw)
         return;
-    top = ui_pk_rw[ui_pk_cur].r.y - 4;
+    top = ui_pk_rw[ui_pk_cur].r.y - 4 - (L->sbox_on ? UI_PK_SBOX : 0);     /* v90b: not under the search pill */
     bot = ui_pk_rw[ui_pk_cur].r.y + ui_pk_rw[ui_pk_cur].r.h + 4;
     if (top < ui_pk_sc)
         ui_pk_sc = top;
@@ -21314,13 +21462,22 @@ static void ui_pk_layout(int ww, int wh, UiPkLay *L)
     L->side.w = L->side_on ? UI_PK_SIDE : 0;
     L->side.h = L->p.h - UI_PK_TOP - UI_PK_FOOT;
     L->list.x = L->p.x + L->side.w;
-    L->list.y = L->p.y + UI_PK_TOP + (L->sbox_on ? UI_PK_SBOX : 0);
+    L->list.y = L->p.y + UI_PK_TOP;
     L->list.w = L->p.w - L->side.w;
-    L->list.h = L->p.h - UI_PK_TOP - UI_PK_FOOT - (L->sbox_on ? UI_PK_SBOX : 0);
-    L->sbox.x = L->list.x + 14;
-    L->sbox.y = L->p.y + UI_PK_TOP + 6;
-    L->sbox.w = L->list.w - 28;
-    L->sbox.h = UI_PK_SBOX - 12;
+    L->list.h = L->p.h - UI_PK_TOP - UI_PK_FOOT;
+    {                                           /* v90b: the search pill floats over the top of the list, with its x beside it */
+        int sh = UI_PK_SBOX - 12, sw = av_clip(L->list.w * 7 / 10, 160, 520), tot;
+
+        sw = FFMAX(FFMIN(sw, L->list.w - 28 - sh - 8), 100);
+        tot = sw + sh + 8;
+        L->sbox.x = L->list.x + (L->list.w - tot) / 2;
+        L->sbox.y = L->list.y + 6;
+        L->sbox.w = sw;
+        L->sbox.h = sh;
+        L->sxb = L->sbox;
+        L->sxb.x = L->sbox.x + sw + 8;
+        L->sxb.w = sh;
+    }
 
     by = L->p.y + (UI_PK_TOP - bh) / 2;
     L->back.x = L->p.x + 14;
@@ -21940,6 +22097,31 @@ static int ui_pk_first_vis(void)                /* the first row that is (partly
     return lo;
 }
 
+/* v90b: the scroll bar of the list: the zone where it can be taken, and its thumb */
+static void ui_pk_sb_geom(const UiPkLay *L, SDL_Rect *tr, SDL_Rect *th)
+{
+    tr->x = L->list.x + L->list.w - UI_SB_HIT;
+    tr->y = L->list.y + 4;
+    tr->w = UI_SB_HIT;
+    tr->h = L->list.h - 8;
+    *th = *tr;
+    th->h = FFMIN(FFMAX(tr->h * L->list.h / FFMAX(ui_pk_content_h, 1), 28), tr->h);
+    th->y = tr->y + (int)((tr->h - th->h) * (ui_pk_content_h > L->list.h ? ui_pk_sc / (ui_pk_content_h - L->list.h) : 0.0) + 0.5);
+}
+
+static void ui_pk_sb_to(const UiPkLay *L, int y)
+{
+    SDL_Rect tr, th;
+    double f;
+
+    ui_pk_sb_geom(L, &tr, &th);
+    if (tr.h - th.h <= 0)
+        return;
+    f = av_clipd((double)(y - ui_pk_sbgrab - tr.y) / (tr.h - th.h), 0.0, 1.0);
+    ui_pk_goal = -1.0;
+    ui_pk_sc = f * ui_pk_maxsc(L);
+}
+
 static void ui_pk_draw(void)
 {
     UiPkLay L;
@@ -21995,6 +22177,8 @@ static void ui_pk_draw(void)
         ui_label(L.upb.x + L.upb.w + 18, L.top.y + UI_PK_TOP / 2, ui_pk_title(), 20, 245, 245, 245, 255);
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pk_loc_on ? 34 : 16);                    /* the path sits in a soft pill, like the path bar of Files */
     ui_pill(&L.crumbs);
+    if (ui_pk_loc_on)
+        ui_ib_add(&L.crumbs);                   /* v90b: the typed path */
     ui_pk_ncrumb = 0;
     if (ui_pk_loc_on) {                         /* v51: Ctrl+L: the path is typed */
         const char *s = ui_pk_loc;
@@ -22143,27 +22327,6 @@ static void ui_pk_draw(void)
         SDL_RenderSetClipRect(renderer, NULL);
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 26);
         SDL_RenderDrawLine(renderer, L.side.x + L.side.w, L.side.y, L.side.x + L.side.w, L.side.y + L.side.h);
-    }
-
-    /* ---- the search box ---- */
-    if (L.sbox_on) {
-        int tw;
-
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
-        ui_pill(&L.sbox);
-        ui_icon(UI_IC_SEARCH, L.sbox.x + 12, L.sbox.y + L.sbox.h / 2, 18, 200, 200, 200, 255);
-        if (ui_pk_filter[0]) {
-            snprintf(tmp, sizeof(tmp), "%s", ui_pk_filter);
-            ui_fit_text(tmp, 17, L.sbox.w - 70);
-            tw = ui_text_width(tmp, 17);
-            ui_label(L.sbox.x + 40, L.sbox.y + L.sbox.h / 2, tmp, 17, 245, 245, 245, 255);
-            if ((av_gettime_relative() / 500000) % 2 == 0) {
-                SDL_SetRenderDrawColor(renderer, 245, 245, 245, 220);
-                SDL_RenderDrawLine(renderer, L.sbox.x + 42 + tw, L.sbox.y + 9, L.sbox.x + 42 + tw, L.sbox.y + L.sbox.h - 9);
-            }
-        } else {
-            ui_label(L.sbox.x + 40, L.sbox.y + L.sbox.h / 2, "Type to search here, below and elsewhere", 16, 150, 150, 150, 255);
-        }
     }
 
     /* ---- the list, or the grid ---- */
@@ -22322,17 +22485,41 @@ static void ui_pk_draw(void)
 
         ui_label_c(L.list.x + L.list.w / 2, L.list.y + L.list.h / 2, m, 18, 170, 170, 170, 255);
     }
-    if (ui_pk_content_h > L.list.h) {           /* where in the list the view is */
-        double fh = (double)L.list.h / ui_pk_content_h;
+    if (ui_pk_content_h > L.list.h) {           /* where in the list the view is: it can be taken and dragged (v90b) */
+        SDL_Rect tr, th;
+        int hot = ui_pk_sbdrag || (mx >= L.list.x + L.list.w - UI_SB_HIT && mx < L.list.x + L.list.w && my >= L.list.y && my < L.list.y + L.list.h);
 
-        r.w = 4;
-        r.h = FFMAX((int)(L.list.h * fh), 24);
-        r.x = L.list.x + L.list.w - 8;
-        r.y = L.list.y + (int)((L.list.h - r.h) * (ui_pk_sc / (ui_pk_content_h - L.list.h)));
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 70);
+        ui_pk_sb_geom(&L, &tr, &th);
+        r = th;
+        r.w = hot ? 5 : 4;
+        r.x = L.list.x + L.list.w - 4 - r.w;
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 130 : 70);
         ui_pill(&r);
     }
     SDL_RenderSetClipRect(renderer, NULL);
+    if (L.sbox_on) {                            /* v90b: the search box floats over the top of the list (the rows scroll under it), with an x beside it */
+        int tw, ink = ui_ink_dark, cyb = L.sbox.y + L.sbox.h / 2, xhot = ui_pk_in(&L.sxb, mx, my);
+
+        ui_ink_dark = 0;
+        ui_pnl_pill(&L.sbox, 0, 1);
+        ui_ib_add(&L.sbox);
+        ui_icon(UI_IC_SEARCH, L.sbox.x + 12, cyb, 18, 200, 200, 200, 255);
+        if (ui_pk_filter[0]) {
+            snprintf(tmp, sizeof(tmp), "%s", ui_pk_filter);
+            ui_fit_text(tmp, 17, L.sbox.w - 70);
+            tw = ui_text_width(tmp, 17);
+            ui_label(L.sbox.x + 40, cyb, tmp, 17, 245, 245, 245, 255);
+            if ((av_gettime_relative() / 500000) % 2 == 0) {
+                SDL_SetRenderDrawColor(renderer, 245, 245, 245, 220);
+                SDL_RenderDrawLine(renderer, L.sbox.x + 42 + tw, L.sbox.y + 9, L.sbox.x + 42 + tw, L.sbox.y + L.sbox.h - 9);
+            }
+        } else {
+            ui_label(L.sbox.x + 40, cyb, "Type to search here, below and elsewhere", 16, 150, 150, 150, 255);
+        }
+        ui_pnl_pill(&L.sxb, xhot, 0);
+        ui_icon(UI_IC_X, L.sxb.x + (L.sxb.w - 14) / 2, cyb, 14, 245, 245, 245, xhot ? 255 : 210);
+        ui_ink_dark = ink;
+    }
 
     /* ---- the foot: how many items, or what is selected; the switches; the buttons ---- */
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, 26);
@@ -22533,6 +22720,21 @@ static int ui_pk_mouse(VideoState *is, SDL_Event *ev)
     ui_pk_layout(ww, wh, &L);
     ui_pk_relayout(&L);
     ui_wake();
+    if (ui_pk_sbdrag) {                         /* v90b: the scroll bar follows the mouse until the button is let go */
+        if (ev->type == SDL_MOUSEMOTION) {
+            ui_pk_sb_to(&L, ev->motion.y);
+            if (is)
+                is->force_refresh = 1;
+            return 1;
+        }
+        if (ev->type == SDL_MOUSEBUTTONUP) {
+            ui_pk_sbdrag = 0;
+            SDL_CaptureMouse(SDL_FALSE);
+            if (is)
+                is->force_refresh = 1;
+            return 1;
+        }
+    }
     if (ev->type != SDL_MOUSEMOTION && ev->type != SDL_MOUSEBUTTONDOWN) {
         if (is)
             is->force_refresh = 1;
@@ -22559,6 +22761,8 @@ static int ui_pk_mouse(VideoState *is, SDL_Event *ev)
     ui_pk_hrow = ui_pk_row_at(&L, x, y);
     if (ui_pk_hrow >= 0 && ui_pk_rw[ui_pk_hrow].kind == 2)
         ui_pk_hrow = -1;
+    if (L.sbox_on && (ui_pk_in(&L.sbox, x, y) || ui_pk_in(&L.sxb, x, y)))
+        ui_pk_hrow = -1;                        /* v90b: the floating search pill is above the rows */
     ui_pk_hnode = -1;
     if (L.side_on && ui_pk_in(&L.side, x, y) && y >= L.side.y + 6) {
         int n = (y - L.side.y - 6 + (int)ui_pk_ssc) / UI_PK_TROW;
@@ -22581,6 +22785,8 @@ static int ui_pk_mouse(VideoState *is, SDL_Event *ev)
         ui_pk_hbtn = 25;
     else if (ui_pk_in(&L.closeb, x, y))
         ui_pk_hbtn = 26;
+    else if (L.sbox_on && ui_pk_in(&L.sxb, x, y))
+        ui_pk_hbtn = 27;                        /* v90b: the x of the search pill */
     else if (ui_pk_in(&L.ok, x, y))
         ui_pk_hbtn = 1;
     else if (ui_pk_in(&L.extra, x, y))
@@ -22604,6 +22810,15 @@ static int ui_pk_mouse(VideoState *is, SDL_Event *ev)
                 ui_pk_cm_start(ui_pk_hrow, x, y);       /* a right click on a row opens its menu */
             else if (b == SDL_BUTTON_RIGHT && ui_pk_hnode >= 0 && ui_pk_tn[ui_pk_hnode].kind == 4)
                 ui_pk_cm_start_pl(ui_pk_tn[ui_pk_hnode].name, x, y);    /* v54: a playlist in the tree */
+        } else if (ui_pk_content_h > L.list.h && x >= L.list.x + L.list.w - UI_SB_HIT && x < L.list.x + L.list.w &&
+                   y >= L.list.y && y < L.list.y + L.list.h && !(L.sbox_on && ui_pk_in(&L.sxb, x, y))) {
+            SDL_Rect tr, th;                    /* v90b: the scroll bar: the thumb is taken where it is, the track jumps */
+
+            ui_pk_sb_geom(&L, &tr, &th);
+            ui_pk_sbgrab = (y >= th.y && y < th.y + th.h) ? y - th.y : th.h / 2;
+            ui_pk_sbdrag = 1;
+            SDL_CaptureMouse(SDL_TRUE);
+            ui_pk_sb_to(&L, y);
         } else if (!ui_pk_in(&L.p, x, y)) {
             ui_pk_close(is);                    /* a click outside closes it */
         } else if (ui_pk_hbtn == 20) {
@@ -22621,6 +22836,8 @@ static int ui_pk_mouse(VideoState *is, SDL_Event *ev)
             ui_pk_toggle_search();
         } else if (ui_pk_hbtn == 26) {
             ui_pk_close(is);
+        } else if (ui_pk_hbtn == 27) {
+            ui_pk_toggle_search();              /* v90b: the x puts the search away (the text goes, the list is whole again) */
         } else if (ui_pk_hbtn == 1) {
             ui_pk_do_ok(is);
         } else if (ui_pk_hbtn == 3) {
@@ -23117,7 +23334,7 @@ static int ui_win_edges = 0;    /* which edges are being dragged (UI_EDGE_*) */
 static int ui_gx0, ui_gy0;      /* mouse position on screen when the drag started */
 static int ui_wx0, ui_wy0;      /* window position when the drag started */
 static int ui_ww0, ui_wh0;      /* window size when the drag started */
-static SDL_Cursor *ui_cursors[5];
+static SDL_Cursor *ui_cursors[6];
 static int ui_cursor_now = 0;
 
 /* Width / height of the video picture, or 0 if there is no video (audio file) */
@@ -23166,18 +23383,31 @@ static void ui_set_cursor(int edges)
     else if (edges)
         which = 4;      /* diagonal, top-right to bottom-left */
 
+    if (!which && ui_ib_over())
+        which = 5;      /* v90b: over a text box: the I-beam */
     if (which == ui_cursor_now)
         return;
     ui_cursor_now = which;
     if (!ui_cursors[which]) {
-        static const SDL_SystemCursor kinds[5] = {
+        static const SDL_SystemCursor kinds[6] = {
             SDL_SYSTEM_CURSOR_ARROW, SDL_SYSTEM_CURSOR_SIZEWE, SDL_SYSTEM_CURSOR_SIZENS,
-            SDL_SYSTEM_CURSOR_SIZENWSE, SDL_SYSTEM_CURSOR_SIZENESW
+            SDL_SYSTEM_CURSOR_SIZENWSE, SDL_SYSTEM_CURSOR_SIZENESW, SDL_SYSTEM_CURSOR_IBEAM
         };
         ui_cursors[which] = SDL_CreateSystemCursor(kinds[which]);
     }
     if (ui_cursors[which])
         SDL_SetCursor(ui_cursors[which]);
+}
+
+/* v90b: after every picture the cursor is set again: a text box can appear or go under a still mouse */
+static void ui_ib_apply(void)
+{
+    int mx = 0, my = 0;
+
+    if (!cur_tab || !cur_tab->window || ui_win_mode == 2)
+        return;
+    SDL_GetMouseState(&mx, &my);
+    ui_set_cursor(is_full_screen ? 0 : ui_edges_at(mx, my));
 }
 
 /* Work out the new window size and position while dragging an edge or corner */
@@ -24067,17 +24297,14 @@ static void ui_tabs_draw(int w, int cy)
             SDL_SetRenderDrawColor(renderer, 255, 255, 255, active ? 46 : 22);
             ui_tab_card(&bg);
         }
-        if (active) {                           /* the accent line along the bottom of the current tab, inside its round corners */
-            int in = (int)(FFMIN(FFMIN(bg.h, bg.w) / 2.0, 9.0) * ui_round_k() + 0.5);
+        if (active) {                           /* v90b: a short quiet bar under the title, like the mark under the playing tile of the Stripfilm view */
+            int mr, mg, mb, bw2 = av_clip(L.tw / 4, 16, 34);
+            SDL_Rect mk = { tx + L.tw / 2 - bw2 / 2, bg.y + bg.h - 5, bw2, 2 };
 
-            bg.x += in + 2;
-            bg.w -= 2 * (in + 2);
-            bg.y = bg.y + bg.h - 2;
-            bg.h = 2;
-            SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255),
-                                   av_clip(cfg_bar_b + 40, 0, 255), 235);
-            if (bg.w > 0)
-                SDL_RenderFillRect(renderer, &bg);
+            ui_tv_theme(&mr, &mg, &mb);
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(renderer, mr, mg, mb, 170);
+            ui_pill(&mk);
         }
         pref = ui_tab_order[i] == ui_ptab_slot;
         cross = !pref && ui_tab_media_n() > 1;
@@ -24087,10 +24314,15 @@ static void ui_tabs_draw(int w, int cy)
         if (pref) {                             /* v89: a gear, and the short name when the tab is narrow */
             lx += 22;
             ui_icon(UI_IC_GEAR, tx + 10, cy, 15, 245, 245, 245, active ? 240 : 180);
-            if (ui_text_width(name, 13) > L.tw - 14 - 22)
+            if (ui_text_width(name, 13) > L.tw - 68)
                 snprintf(name, sizeof(name), "Prefs + Theming");
         }
-        ui_fit_text(name, 13, L.tw - 14 - (pref ? 22 : 0) - (cross ? 24 : 0));
+        {                                       /* v90b: the title in the middle of the tab, the same room on both sides (the gear and the cross are at the ends) */
+            int sp = pref ? 34 : (cross ? 26 : 10);
+
+            ui_fit_text(name, 13, L.tw - 2 * sp);
+            lx = tx + (L.tw - ui_text_width(name, 13)) / 2;
+        }
         ui_label(lx, cy, name, 13, 235, 235, 235, active ? 240 : 170);
         if (cross) {                            /* the close cross */
             int cx = tx + L.tw - 14;
