@@ -2921,7 +2921,7 @@
 +    else
 +        SDL_AtomicSet(&ui_pick_busy, 0);
 +}
- 
++
 +/* ----- the menu: right-click panel while playing, next to the logo on the idle screen ----- */
 +#define UI_MENU_SCALE 2         /* text size: 2 = twice the 8x16 font */
 +static int ui_menu_rowh = 44;           /* height of one menu row: smaller when the window is short */
@@ -3754,9 +3754,8 @@
 +    if (!ui_bd_tex)
 +        return;
 +    SDL_SetRenderTarget(renderer, ui_bd_tex);
-     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-     SDL_RenderClear(renderer);
--    if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
++    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
++    SDL_RenderClear(renderer);
 +    SDL_RenderCopyEx(renderer, is->vid_texture, NULL, NULL, 0, NULL, flip ? SDL_FLIP_VERTICAL : 0);
 +    ok = SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_ARGB8888, px, TW * 4) == 0;
 +    SDL_SetRenderTarget(renderer, prev);
@@ -6179,7 +6178,7 @@
 +    int n, i, over = 0;
 +    char lab[24];
 +    SDL_Rect f;
-+
+ 
 +    ui_be_geom(q, &G);
 +    el = ui_bar_els(&n);
 +    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -6864,8 +6863,9 @@
 +    /* Draw the picture into a texture first, so it can be blurred for the glass */
 +    if (ui_scene_tex)
 +        SDL_SetRenderTarget(renderer, ui_scene_tex);
-+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-+    SDL_RenderClear(renderer);
+     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+     SDL_RenderClear(renderer);
+-    if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
 +    ui_live_ok = 0;                             /* set again if a video frame is copied for its tile in this drawing */
 +    if (!is)
 +        ui_blobs();
@@ -20163,7 +20163,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +23046,1846 @@
+@@ -3266,6 +23046,1848 @@
  }
  
  /* handle an event sent by the GUI */
@@ -21176,7 +21176,7 @@
 +    clip.h = UI_TB_H;
 +    SDL_RenderSetClipRect(renderer, &clip);
 +    for (i = 0; i < ui_ntabs; i++) {
-+        int tx = L.x0 + i * L.tw - L.scroll, active = i == cur, over = kind && kind != 3 && ti == i;
++        int tx = L.x0 + i * L.tw - L.scroll, active = i == cur, over = kind && kind != 3 && ti == i, pref, cross, lx;
 +
 +        if (tx + L.tw < L.x0 || tx > L.x0 + L.avail)
 +            continue;
@@ -21200,7 +21200,9 @@
 +            if (bg.w > 0)
 +                SDL_RenderFillRect(renderer, &bg);
 +        }
-+        int pref = ui_tab_order[i] == ui_ptab_slot, cross = !pref && ui_tab_media_n() > 1, lx = tx + 10;
++        pref = ui_tab_order[i] == ui_ptab_slot;
++        cross = !pref && ui_tab_media_n() > 1;
++        lx = tx + 10;
 +
 +        ui_tab_name(ui_tab_order[i], name, sizeof(name));
 +        if (pref) {                             /* v89: a gear, and the short name when the tab is narrow */
@@ -22010,7 +22012,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +24894,106 @@
+@@ -3274,86 +24896,106 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -22167,7 +22169,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +25010,86 @@
+@@ -3370,40 +25012,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -22266,7 +22268,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +25126,23 @@
+@@ -3440,9 +25128,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -22290,7 +22292,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +25152,27 @@
+@@ -3452,9 +25154,27 @@
              }
              break;
          case SDL_QUIT:
@@ -22319,7 +22321,7 @@
          default:
              break;
          }
-@@ -3524,17 +25242,70 @@
+@@ -3524,17 +25244,70 @@
      return 0;
  }
  
@@ -22397,7 +22399,7 @@
  
      return 0;
  }
-@@ -3678,13 +25449,7 @@
+@@ -3678,13 +25451,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -22412,7 +22414,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,6 +25465,22 @@
+@@ -3700,6 +25467,22 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -22435,7 +22437,7 @@
      if (SDL_Init (flags)) {
          av_log(NULL, AV_LOG_FATAL, "Could not initialize SDL - %s\n", SDL_GetError());
          av_log(NULL, AV_LOG_FATAL, "(Did you set the DISPLAY variable?)\n");
-@@ -3717,40 +25498,159 @@
+@@ -3717,40 +25500,159 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif

@@ -24055,7 +24055,7 @@ static void ui_tabs_draw(int w, int cy)
     clip.h = UI_TB_H;
     SDL_RenderSetClipRect(renderer, &clip);
     for (i = 0; i < ui_ntabs; i++) {
-        int tx = L.x0 + i * L.tw - L.scroll, active = i == cur, over = kind && kind != 3 && ti == i;
+        int tx = L.x0 + i * L.tw - L.scroll, active = i == cur, over = kind && kind != 3 && ti == i, pref, cross, lx;
 
         if (tx + L.tw < L.x0 || tx > L.x0 + L.avail)
             continue;
@@ -24079,7 +24079,9 @@ static void ui_tabs_draw(int w, int cy)
             if (bg.w > 0)
                 SDL_RenderFillRect(renderer, &bg);
         }
-        int pref = ui_tab_order[i] == ui_ptab_slot, cross = !pref && ui_tab_media_n() > 1, lx = tx + 10;
+        pref = ui_tab_order[i] == ui_ptab_slot;
+        cross = !pref && ui_tab_media_n() > 1;
+        lx = tx + 10;
 
         ui_tab_name(ui_tab_order[i], name, sizeof(name));
         if (pref) {                             /* v89: a gear, and the short name when the tab is narrow */
