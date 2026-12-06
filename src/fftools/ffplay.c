@@ -308,6 +308,9 @@ typedef struct VideoState {
     int prec_ser_v, prec_ser_a; /* the queue serial those frames belong to */
     double prec_target;         /* seconds */
     volatile int ui_hold;       /* the reader saw the end of the last video: pause on its last picture */
+    double ui_rp_pos;           /* v94b: the place (seconds) the resume prompt offers, 0 = none */
+    double ui_rp_was;           /* v94b: the place that was offered when the file was opened (kept for the save), 0 = none */
+    int64_t ui_rp_until;        /* v94b: when the prompt times out (0 = its time has not started: it starts when the tab is shown) */
     volatile int ui_finished;   /* v94: the reader is done (the item ended or could not be opened): a tab in the background moves on by itself */
     int ui_slot;                /* v94: the tab (its place in ui_tabs[]) this stream plays in */
     float *ui_gain_p;           /* v94: the sleep timer gain of that tab: the audio callback reads it, whichever tab is shown */
@@ -432,6 +435,7 @@ typedef struct Tab {
     int close_at_end;                   /* v90: Tab Options: 1 = the tab closes when its queue ends */
     double speed;                       /* v93: playback speed of this tab (0 = normal), kept across its queue */
     int pause_switch;                   /* v94: Tab Options: 1 = the tab pauses when it is left (0 = it plays on in the background) */
+    int resume;                         /* v94b: Tab Options: 1 = a file left part-way offers to go on from there */
 } Tab;
 
 #define UI_TAB_MAX 16
@@ -455,6 +459,10 @@ static int ui_tab_left = 0;                     /* v87: how event_loop was left 
 static void ui_tab_close_cur(void);
 static void ui_tab_request(int slot);           /* v89: the menu code is above the tab code */
 static void ui_bg_tick(void);                   /* v94: the tabs in the background (the loops are above the tab code) */
+static int  ui_resume_has(const char *path);   /* v94b */
+static void ui_rp_draw(VideoState *is);        /* v94b: the resume prompt */
+static int  ui_rp_mouse(VideoState *is, SDL_Event *ev);
+static void ui_rp_tick(VideoState *is);
 static void ui_resume_save(VideoState *is);     /* v94: resume per file */
 
 #define renderer           (cur_tab->renderer)
@@ -1510,6 +1518,7 @@ static int     cfg_remember_volume = 1;     /* 1 = remember the volume between r
 static int     cfg_quit_when_done = 0;      /* 1 = quit when the queue ends */
 static int     cfg_home = 0;                /* v90: 1 = a Home button at the left of the tab strip */
 static int     cfg_tab_close_end = 0;       /* v90: Tab Options default for new tabs: close the tab when its queue ends */
+static int     cfg_tab_resume = 1;          /* v94b: Tab Options default for new tabs: offer to resume where a file was left */
 static int     cfg_tab_pause_switch = 0;    /* v94: Tab Options default for new tabs: pause the tab when it is left */
 static int     cfg_drop_add = 0;            /* v94: a dropped file: 0 = plays right away, 1 = is added to the queue */
 static int     cfg_resume = 1;              /* v94: 1 = a long file starts again where it was left */
@@ -1657,11 +1666,13 @@ static const Setting settings_table[] = {
       "Tab Options: 1 = a tab closes when its queue ends (the last tab never closes, it goes to its idle screen), 0 = it goes to its idle screen. New tabs start with the value last set" },
     { "tab_pause_on_switch", ST_BOOL, &cfg_tab_pause_switch, 0, 0, 1, 0,
       "Tab Options: 1 = a tab pauses when you switch to another tab and plays on when you come back, 0 = it keeps playing in the background. New tabs start with the value last set" },
+    { "tab_resume", ST_BOOL, &cfg_tab_resume, 1, 0, 1, 0,
+      "Tab Options: 1 = a file that was left part-way offers to go on from there (a prompt that waits 5 seconds), 0 = it starts from the beginning. New tabs start with the value last set" },
     { "drop_action", ST_INT, &cfg_drop_add, 0, 0, 1, 0,
       "A file or folder dropped on the window: 0 = it plays right away (the queue is kept), 1 = it is added to the end of the queue of the tab it is dropped on",
       "Dropping a file", SC_GENERAL, 16 },
     { "resume_files", ST_BOOL, &cfg_resume, 1, 0, 1, 0,
-      "1 = a file longer than 10 minutes starts again where it was left, 0 = every file starts from the beginning. The places are kept in resume.conf",
+      "1 = a file longer than 10 minutes remembers where it was left and offers to go on from there (a prompt that waits 5 seconds), 0 = nothing is remembered or offered. Each tab also has its own switch in the Playback panel. The places are kept in resume.conf",
       "Resume files", SC_GENERAL, 17 },
     { "crossfade", ST_INT, &cfg_crossfade, 0, 0, 10, 0,
       "Seconds the end of one item and the start of the next overlap (0 = off, 10 at most)" },
@@ -8265,6 +8276,8 @@ static void ui_glass_frame(VideoState *is)
     ui_ink_dark = 0;
     ui_apl_draw();                              /* v54: over everything, the picker included */
     ui_ink_dark = 0;
+    ui_rp_draw(is);                             /* v94b: the resume prompt */
+    ui_ink_dark = 0;
     ui_present();
 }
 
@@ -9198,9 +9211,9 @@ typedef struct {
 
 static int ui_pb_vdrag = 0;     /* 1 while the volume bar is being dragged */
 
-static int ui_tabopt_n(void)    /* how many options of the tab there are (v94: two) */
+static int ui_tabopt_n(void)    /* how many options of the tab there are (v94b: three) */
 {
-    return 2;
+    return 3;
 }
 
 /* How many streams of this kind the playing file has */
@@ -9277,17 +9290,25 @@ static SDL_Rect ui_info_rect(int ww, int wh, int lines)
    there is also what the next new tab starts with (the saved setting). More options arrive with the patches they need. ----- */
 static const char *ui_tabopt_name(int i)
 {
-    return i == 1 ? "Pause when switching to another tab" : "Close tab at end of queue";
+    return i == 2 ? "Resume from last position" : i == 1 ? "Pause when switching to another tab" : "Close tab at end of queue";
 }
 
 static int ui_tabopt_get(int i)
 {
-    return i == 1 ? cur_tab->pause_switch : cur_tab->close_at_end;
+    return i == 2 ? cur_tab->resume : i == 1 ? cur_tab->pause_switch : cur_tab->close_at_end;
 }
 
 static void ui_tabopt_flip(int i)
 {
-    if (i == 1) {                                   /* v94: pause when switching */
+    if (i == 2) {                                   /* v94b: resume from the last position */
+        cur_tab->resume = !cur_tab->resume;
+        cfg_tab_resume = cur_tab->resume;
+        if (!cur_tab->resume && cur_tab->is) {      /* the prompt that is up goes away */
+            cur_tab->is->ui_rp_pos = 0.0;
+            cur_tab->is->ui_rp_until = 0;
+            cur_tab->is->force_refresh = 1;
+        }
+    } else if (i == 1) {                            /* v94: pause when switching */
         cur_tab->pause_switch = !cur_tab->pause_switch;
         cfg_tab_pause_switch = cur_tab->pause_switch;
     } else {
@@ -16584,6 +16605,7 @@ static void video_display(VideoState *is)
     ui_titlebar_draw(is);
     ui_menu_stream = is;
     ui_menu_draw();
+    ui_rp_draw(is);                             /* v94b: the resume prompt */
     ui_present();
 }
 
@@ -18812,7 +18834,7 @@ static void ui_xfade_tick(VideoState *is)
     }
 
     if (n <= 0 || is->paused || dur < 2.0 * n + 2.0 || rem > n || rem < 0.3 || q_forced >= 0 || q_step != 1 || q_repeat == 2 ||
-        next >= q_count || next == q_pos || q_hold || ui_seek_want || q_items[next] == xf_failed ||
+        next >= q_count || next == q_pos || q_hold || ui_seek_want || q_items[next] == xf_failed || ui_resume_has(q_items[next]) ||
         (q_sleep_item && q_sleep_item == q_items[q_pos]))
         return;
     if (!window_title)
@@ -23764,6 +23786,7 @@ static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
         UI_TIMED(ui_power_tick(is));
         UI_TIMED(ui_sleep_tick(is));
         ui_bg_tick();                           /* v94: the tabs in the background */
+        ui_rp_tick(is);                         /* v94b: the resume prompt */
         UI_TIMED(ui_xfade_tick(is));
         UI_TIMED(ui_pause_tick(is));
         UI_TIMED(ui_th_tick(is));
@@ -24480,6 +24503,7 @@ static void ui_tab_new(void)                    /* a new tab next to this one, o
     t->close_at_end = cfg_tab_close_end;        /* v90: Tab Options: the copy above would carry this tab's own value over */
     t->speed = 0.0;                             /* v93: a new tab plays at normal speed */
     t->pause_switch = cfg_tab_pause_switch;     /* v94: Tab Options: the value last set */
+    t->resume = cfg_tab_resume;                 /* v94b */
     p = ui_tab_cur_pos() + 1;
     for (i = ui_ntabs; i > p; i--)
         ui_tab_order[i] = ui_tab_order[i - 1];
@@ -24599,7 +24623,7 @@ static void ui_tab_leave(VideoState *is)
     if (ui_tv_on(is))
         ui_tv_exit(is);
     ui_session_volume = is->audio_volume;
-    is->xf_gain = 1.0f;                         /* v94: a crossfade that was going is over (the background does none) */
+    is->xf_gain = 1.0f;                         /* v94: a crossfade that was going is over (the background starts a new one if it is still due) */
     if (!is->paused && cur_tab->pause_switch) { /* v94: the option is on: the tab waits, paused, and plays on when it is shown again */
         toggle_pause(is);
         cur_tab->parked_paused = 1;
@@ -24799,23 +24823,164 @@ static void ui_resume_save(VideoState *is)
     if (isnan(pos))
         return;
     start = is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time / (double)AV_TIME_BASE : 0.0;
+    if (is->ui_rp_was > 0.0 && pos - start < UI_RES_EDGE)
+        return;                                 /* v94b: a place was offered and the file was closed in its first moments: the place stays */
     if (pos - start < UI_RES_EDGE || dur - (pos - start) < UI_RES_EDGE)
         ui_res_set(is->filename, 0.0);
     else
         ui_res_set(is->filename, pos);
 }
 
-/* A stream was just opened: go to the place it was left at, if there is one */
+/* A stream was just opened. If the file was left part-way (and this tab offers it) the file starts from the beginning and the
+   resume prompt asks whether to go to the place (v94b). */
 static void ui_resume_apply(VideoState *is)
 {
     int i;
 
-    if (!cfg_resume || !is || !is->filename)
+    if (!cfg_resume || !cur_tab->resume || !is || !is->filename)
         return;
     ui_res_load();
     i = ui_res_find(is->filename);
-    if (i >= 0)
-        stream_seek(is, (int64_t)(ui_res_pos_v[i] * AV_TIME_BASE), 0, 0);
+    if (i >= 0) {
+        is->ui_rp_pos = is->ui_rp_was = ui_res_pos_v[i];
+        is->ui_rp_until = 0;                    /* its 5 seconds start when the tab is shown */
+    }
+}
+
+/* Is there a place for this file that would be offered (the crossfade does not start such an item early: it opens the usual way) */
+static int ui_resume_has(const char *path)
+{
+    if (!cfg_resume || !cur_tab->resume || !path)
+        return 0;
+    ui_res_load();
+    return ui_res_find(path) >= 0;
+}
+
+/* ----- v94b: the resume prompt -----
+   A card over the bar at the bottom: "Continue from 1:23:45?", the Resume button and an x. It waits UI_RP_SECS seconds (a thin line
+   runs down along its foot). A click on the card or on Resume goes to the place; the x, or the end of the time, plays the file from
+   the start. The time of a tab in the background starts when the tab is shown. */
+#define UI_RP_SECS 5
+
+static int ui_rp_on(VideoState *is)
+{
+    return is && is == cur_tab->is && is->ui_rp_pos > 0.0 && is->ui_rp_until > 0 && av_gettime_relative() < is->ui_rp_until &&
+           cur_tab->window && !ui_idle && !ui_too_small() && !ui_menu_open && !ui_prefs_open && !ui_pk_open && !ui_q_open &&
+           !ui_tv_on(is);
+}
+
+static void ui_rp_geom(int ww, int wh, SDL_Rect *card, SDL_Rect *yes, SDL_Rect *no)
+{
+    card->h = 52;
+    card->w = FFMIN(FFMAX(ww - 24, 120), 440);
+    card->x = (ww - card->w) / 2;
+    card->y = wh - card->h - 78;                /* the same place as the short messages at the bottom */
+    no->w = no->h = 32;
+    no->x = card->x + card->w - 10 - no->w;
+    no->y = card->y + (card->h - no->h) / 2;
+    yes->w = 92;
+    yes->h = 32;
+    yes->x = no->x - 8 - yes->w;
+    yes->y = no->y;
+}
+
+static int ui_rp_in(const SDL_Rect *r, int x, int y)
+{
+    return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
+}
+
+static void ui_rp_done(VideoState *is)
+{
+    is->ui_rp_pos = 0.0;
+    is->ui_rp_until = 0;
+    is->force_refresh = 1;
+}
+
+/* Called many times a second for the stream that is shown: starts the time, ends it, and keeps the picture coming while it runs */
+static void ui_rp_tick(VideoState *is)
+{
+    static int64_t last = 0;
+    int64_t now;
+
+    if (!is || is->ui_rp_pos <= 0.0 || !is->ic)
+        return;
+    now = av_gettime_relative();
+    if (!is->ui_rp_until)
+        is->ui_rp_until = now + UI_RP_SECS * INT64_C(1000000);
+    if (now >= is->ui_rp_until) {               /* nobody answered: the file plays from the start */
+        ui_rp_done(is);
+        return;
+    }
+    if (now - last > 30000) {                   /* a paused picture is drawn again for the line that runs down */
+        last = now;
+        is->force_refresh = 1;
+    }
+}
+
+static void ui_rp_draw(VideoState *is)
+{
+    SDL_Rect card, yes, no, ln;
+    char line[96], t[32];
+    int ww, wh, mx, my, hy, hn, ar, ag, ab, ink, ink_keep = ui_ink_dark;
+    double fade_keep = ui_fade, frac;
+    int64_t now = av_gettime_relative();
+
+    if (!ui_rp_on(is))
+        return;
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
+    ui_rp_geom(ww, wh, &card, &yes, &no);
+    SDL_GetMouseState(&mx, &my);
+    hn = ui_rp_in(&no, mx, my);
+    hy = !hn && ui_rp_in(&card, mx, my);
+    ar = av_clip(cfg_bar_r + 40, 0, 255);
+    ag = av_clip(cfg_bar_g + 40, 0, 255);
+    ab = av_clip(cfg_bar_b + 40, 0, 255);
+    ink = (299 * ar + 587 * ag + 114 * ab) / 1000 > 150 ? 20 : 250;     /* dark text on a light button, light on a dark one */
+    ui_ink_dark = 0;
+    ui_fade = 1.0;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    ui_shadow(&card, 26);                       /* a dark card of its own: it does not need the blurred picture the glass needs */
+    SDL_SetRenderDrawColor(renderer, 12, 14, 18, 225);
+    ui_rr_fill(&card, (int)(26 * ui_round_k() + 0.5));
+    ui_fmt_clock(t, sizeof(t), is->ui_rp_pos, is->ui_rp_pos >= 3600.0);
+    snprintf(line, sizeof(line), "Continue from %s?", t);
+    ui_fit_text(line, 17, FFMAX(yes.x - card.x - 36, 40));
+    ui_label(card.x + 22, card.y + card.h / 2 - 1, line, 17, 245, 245, 245, 255);
+    SDL_SetRenderDrawColor(renderer, ar, ag, ab, hy ? 255 : 225);
+    ui_pill(&yes);
+    ui_label_c(yes.x + yes.w / 2, yes.y + yes.h / 2, "Resume", 16, ink, ink, ink, 255);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, hn ? 70 : 28);
+    ui_pill(&no);
+    ui_icon(UI_IC_X, no.x + (no.w - 14) / 2, no.y + no.h / 2, 14, 245, 245, 245, hn ? 255 : 210);
+    frac = av_clipd((is->ui_rp_until - now) / (UI_RP_SECS * 1000000.0), 0.0, 1.0);
+    ln.x = card.x + 22;
+    ln.w = (int)((card.w - 44) * frac);
+    ln.y = card.y + card.h - 5;
+    ln.h = 2;
+    if (ln.w > 0) {
+        SDL_SetRenderDrawColor(renderer, ar, ag, ab, 220);
+        SDL_RenderFillRect(renderer, &ln);
+    }
+    ui_fade = fade_keep;
+    ui_ink_dark = ink_keep;
+}
+
+/* A click: on the x it is declined, on the rest of the card the file goes to the place. Returns 1 if the click was used. */
+static int ui_rp_mouse(VideoState *is, SDL_Event *ev)
+{
+    SDL_Rect card, yes, no;
+    int ww, wh;
+
+    if (ev->type != SDL_MOUSEBUTTONDOWN || ev->button.button != SDL_BUTTON_LEFT || !ui_rp_on(is))
+        return 0;
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
+    ui_rp_geom(ww, wh, &card, &yes, &no);
+    if (!ui_rp_in(&card, ev->button.x, ev->button.y))
+        return 0;
+    if (!ui_rp_in(&no, ev->button.x, ev->button.y))
+        stream_seek(is, (int64_t)(is->ui_rp_pos * AV_TIME_BASE), 0, 0);
+    ui_rp_done(is);
+    return 1;
 }
 
 /* ----- v94: the tabs in the background (concurrent audio) -----
@@ -24825,8 +24990,8 @@ static void ui_resume_apply(VideoState *is)
    - the pictures of a video are used up on time without drawing them, so the reader never waits and the sound goes on;
    - the sleep timer of the tab keeps running;
    - when its item is over (the reader says so in is->ui_finished) the next item of its queue is opened, with the same rules as
-     the main loop (repeat, the sleep stop, a file that is gone, quit or close at the end of the queue). No crossfade in the
-     background: the next item simply follows. */
+     the main loop (repeat, the sleep stop, a file that is gone, quit or close at the end of the queue). The crossfade into the
+     next item is done there too (v94b), with the same code as the shown tab (ui_xfade_tick). */
 
 /* The end of one stream is waiting in the event queue: take it out, the other events stay */
 static void ui_flush_quit_of(const void *stream)
@@ -24855,8 +25020,7 @@ static void ui_bg_next(Tab *t)
     }
     ui_session_volume = is->audio_volume;       /* the next item starts at this volume */
     ui_resume_save(is);
-    ui_xf_abort();
-    stream_close(is);
+    stream_close(is);                           /* (v94b: a crossfade stream stays: it may be the next item) */
     ui_flush_quit_of(is);
     t->is = NULL;
     queue_reap();
@@ -24873,9 +25037,12 @@ static void ui_bg_next(Tab *t)
         next = queue_next();
         if (next >= q_count && q_repeat == 1 && q_count > 0 && ui_played_any)
             next = 0;                           /* repeat the queue: back to the top */
-        if (q_hold && q_forced < 0)
+        if (q_hold && q_forced < 0) {
+            ui_xf_abort();
             return;                             /* stopped by the sleep timer: the tab waits for the user */
+        }
         if (next >= q_count) {                  /* the end of the queue */
+            ui_xf_abort();
             if (q_count > 0 && ui_played_any && ui_ntabs > 1 && (cfg_quit_when_done || (t->close_at_end && cfg_tabs)))
                 ui_tab_destroy((int)(t - ui_tabs));     /* the tab closes, the others go on */
             return;                             /* otherwise it is on its idle screen when it is shown */
@@ -24890,6 +25057,15 @@ static void ui_bg_next(Tab *t)
             q_step = skip_dir;
             continue;
         }
+        if (xf_stream && xf_name == q_items[q_pos]) {   /* v94b: it has been playing quietly under the end of the last item: carry on with it */
+            ns = xf_stream;
+            xf_stream = NULL;
+            xf_name = NULL;
+            ns->xf_gain = 1.0f;
+            t->is = ns;
+            return;
+        }
+        ui_xf_abort();
         startup_volume = 100;
         ns = stream_open(q_items[q_pos], file_iformat);
         if (!ns) {
@@ -24902,6 +25078,7 @@ static void ui_bg_next(Tab *t)
         t->is = ns;
         return;
     }
+    ui_xf_abort();
     q_step = 1;                                 /* every item was missing: the tab waits on its idle screen */
 }
 
@@ -24917,6 +25094,13 @@ static void ui_bg_run(Tab *t)
         return;
     }
     ui_sleep_tick(is);                          /* the sleep timer of this tab */
+    if (xf_stream && xf_stream->ui_finished) {  /* v94b: the next item ended or could not be opened early: no crossfade into it */
+        is->xf_gain = 1.0f;
+        xf_failed = xf_name;
+        ui_flush_quit_of(xf_stream);
+        ui_xf_abort();
+    }
+    ui_xfade_tick(is);                          /* v94b: the crossfade into the next item, as in the shown tab */
     if (is->ui_hold && !is->ui_held) {          /* the last picture of its last video: it waits there, paused */
         if (!is->paused)
             toggle_pause(is);
@@ -24935,6 +25119,7 @@ static void ui_bg_tick(void)
     static int64_t next = 0;
     int64_t now = av_gettime_relative();
     Tab *keep = cur_tab, *t;
+    double keep_xf = ui_xf_t;                   /* v94b: how far the shown tab's crossfade has gone (the background has its own) */
     int i;
 
     if (ui_ntabs < 2 || now < next)
@@ -24948,6 +25133,7 @@ static void ui_bg_tick(void)
         ui_bg_run(t);                           /* (a tab that closes itself there is gone: its slot is not used any more) */
         cur_tab = keep;
     }
+    ui_xf_t = keep_xf;
 }
 
 /* The name a tab shows */
@@ -26017,7 +26203,7 @@ static void event_loop(VideoState *cur_stream)
             ui_mouse(cur_stream, &event);
             break;
         case SDL_MOUSEBUTTONDOWN:
-            if (ui_titlebar_mouse(cur_stream, &event) || ui_menu_mouse(cur_stream, &event) ||
+            if (ui_rp_mouse(cur_stream, &event) || ui_titlebar_mouse(cur_stream, &event) || ui_menu_mouse(cur_stream, &event) ||
                 ui_window_mouse(cur_stream, &event) || ui_mouse(cur_stream, &event))
                 break;
             if (exit_on_mousedown) {
@@ -26461,6 +26647,7 @@ int main(int argc, char **argv)
     settings_load();
     ui_tabs[0].close_at_end = cfg_tab_close_end;    /* v90: Tab Options default */
     ui_tabs[0].pause_switch = cfg_tab_pause_switch; /* v94 */
+    ui_tabs[0].resume = cfg_tab_resume;             /* v94b */
     ui_key_load();
     SDL_SetHint(SDL_HINT_VIDEODRIVER, "x11,wayland");
     if (SDL_Init (flags)) {
