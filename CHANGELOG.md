@@ -445,5 +445,6 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - v73: small tiles: the highlight frame is thicker, has the corners of the tiles (the roundness setting) and is only on the tile in focus, not on the one under the mouse
 
 - v89: Preferences and Theming is one permanent first tab (docked page, no overlay, cannot be closed); Close tab / Quit count only tabs that play things; Tabs/Classic switch moves the page between the tab and the overlay; Ctrl+, opens it
+- v92: Playback panel: crossfade and sleep timer moved in from the queue panel, Repeat / Shuffle / volume row with mute, Audio / Video / Subtitle rows; Playback row in Classic and on the idle screen
 - v91: Preferences is a window again (gear button in the title bar, Ctrl+,), the Preferences tab and the menu row are gone; Tab Options becomes Playback; no line under the active tab
 - v90: Home button (General > Home button, off by default): one button at the left of the tab strip that stops the tab that is shown and returns it to its idle screen, queue kept. Tab Options in the right-click menu (tabs layout): Close tab at end of queue, per tab, and the value last set is what new tabs start with.
