@@ -171,6 +171,7 @@ typedef struct Frame {
     AVRational sar;
     int uploaded;
     int flip_v;
+    double tempo;         /* v93: how much faster than normal the file's own time ran in this audio frame (1.0 = normal) */
 } Frame;
 
 typedef struct FrameQueue {
@@ -260,6 +261,11 @@ typedef struct VideoState {
     float level;                /* how loud the sound going out is (0 to 1), for the cover art backdrop */
     unsigned stream_id;         /* a number that is different for every stream that is opened */
     int muted;
+    double play_speed;          /* v93: the speed asked for (0.5 to 3) */
+    int64_t play_speed_at;      /* v93: when it was last changed (the audio filters are rebuilt a moment after the last change) */
+    double tempo_graph;         /* v93: the speed the audio filter graph has now */
+    double tempo_start;         /* v93: the time of the first sound out of the graph (the sped up time line starts there) */
+    double tempo_now;           /* v93: the speed of the audio that plays now (the clocks run at this speed) */
     struct AudioParams audio_src;
     struct AudioParams audio_filter_src;
     struct AudioParams audio_tgt;
@@ -421,6 +427,7 @@ typedef struct Tab {
     int parked_paused;                  /* v87: 1 = the tab was left while playing, so it was paused (coming back plays it on) */
     int q_home;                         /* v90: 1 = the Home button sent this tab to its idle screen (Play there goes on with the item it was on) */
     int close_at_end;                   /* v90: Tab Options: 1 = the tab closes when its queue ends */
+    double speed;                       /* v93: playback speed of this tab (0 = normal), kept across its queue */
 } Tab;
 
 #define UI_TAB_MAX 16
@@ -4373,6 +4380,7 @@ enum { UI_IC_OPEN, UI_IC_FOLDER, UI_IC_FILE, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR
        UI_IC_ARW_L, UI_IC_ARW_R, UI_IC_ARW_U, UI_IC_ARW_D, UI_IC_PLAY,
        UI_IC_TRI_R, UI_IC_TRI_D, UI_IC_VIDEO, UI_IC_MUSIC, UI_IC_USB, UI_IC_DISK, UI_IC_PLAYLIST, UI_IC_PLNEW,      /* v54 */
        UI_IC_TSIZE,                             /* v76 */
+       UI_IC_SPEED,                             /* v93 */
        UI_IC_N };
 #define UI_IC_MAXS 80
 typedef struct { float a, b, c, d, e, f; int arc; } UiStroke;       /* a line (a,b to c,d) or an arc (centre a,b, radius c, angles e to f) */
@@ -4659,6 +4667,12 @@ static void ui_icon_build(int id)
     case UI_IC_X:
         ic_seg(7, 7, 17, 17);
         ic_seg(17, 7, 7, 17);
+        break;
+    case UI_IC_SPEED:                           /* v93: a gauge: an arch with a needle */
+        ic_arc(12, 14, 8.5f, 180, 360);
+        ic_seg(3.5f, 14, 5.5f, 14);
+        ic_seg(18.5f, 14, 20.5f, 14);
+        ic_seg(12, 14, 16.5f, 8.5f);
         break;
     case UI_IC_MOON:
         ic_arc(12, 12, 9, 5, 265);
@@ -8749,13 +8763,44 @@ static void ui_sleep_text(char *out, size_t size)
     }
 }
 
+/* ----- v93: playback speed -----
+   One speed per tab (0.5x to 3x, steps of 0.05), kept across its queue and used by the next file. The sound goes through the
+   atempo filter, which keeps the pitch. The audio filter graph is built again when the speed changes (a moment after the last
+   change, so dragging the slider does not rebuild it at every step). Atempo's times run on the sped up time line, so every sound
+   frame is stamped back to the file's own time (Frame.tempo says how much) and the clocks run that much faster. */
+#define UI_SPEED_MIN 0.5
+#define UI_SPEED_MAX 3.0
+
+static double ui_tab_speed(void)
+{
+    return cur_tab->speed > 0.0 ? cur_tab->speed : 1.0;
+}
+
+static void ui_speed_set(double s)
+{
+    int64_t now = av_gettime_relative();
+
+    s = av_clipd(floor(s * 20.0 + 0.5) / 20.0, UI_SPEED_MIN, UI_SPEED_MAX);
+    if (s == ui_tab_speed())
+        return;
+    cur_tab->speed = s;
+    if (cur_tab->is) {
+        cur_tab->is->play_speed = s;
+        cur_tab->is->play_speed_at = now;
+    }
+    if (xf_stream) {                            /* the next item, already playing quietly under the end of this one */
+        xf_stream->play_speed = s;
+        xf_stream->play_speed_at = now;
+    }
+}
+
 /* ----- v48: Crossfade and Sleep timer in the queue panel are sliders, like the ones in Preferences -----
    No cascade any more: the track and its fill (a lighter shade of the bar color), the value at the end, and the name nudges in
    from the left margin while the mouse is on the row. The sleep timer slider has its own stops: Off, End of track, then minutes. */
 #define UI_QS_N 10
 static const int ui_qs_min[UI_QS_N] = { 0, 0, 5, 10, 15, 30, 45, 60, 90, 120 };
 static int ui_qs_drag = -1;             /* the slider being dragged: 0 = crossfade, 1 = sleep timer, -1 = none */
-static double ui_qs_nud[2];             /* 0 to 1: how far the name of each row has moved for the mouse on it */
+static double ui_qs_nud[3];             /* 0 to 1: how far the name of each row has moved for the mouse on it (v93: row 2 = speed) */
 
 /* The stop the sleep timer is at: it follows the timer that runs (the nearest stop to the minutes left) */
 static int ui_qs_stop_cur(void)
@@ -8808,7 +8853,9 @@ static void ui_qs_drag_to(const SDL_Rect *p, int row, int x)
 
     ui_qs_geom(p, &x0, &x1, &xr);
     t = av_clipd((double)(x - x0) / FFMAX(x1 - x0, 1), 0.0, 1.0);
-    if (row == 0)
+    if (row == 2)
+        ui_speed_set(UI_SPEED_MIN + t * (UI_SPEED_MAX - UI_SPEED_MIN));     /* v93 */
+    else if (row == 0)
         cfg_crossfade = av_clip((int)(t * 10.0 + 0.5), 0, 10);
     else
         ui_qs_set_stop((int)(t * (UI_QS_N - 1) + 0.5));
@@ -8816,6 +8863,10 @@ static void ui_qs_drag_to(const SDL_Rect *p, int row, int x)
 
 static void ui_qs_nudge(int row, int dir)
 {
+    if (row == 2) {                             /* v93: speed, a step of 0.05 (it is not a saved setting) */
+        ui_speed_set(ui_tab_speed() + dir * 0.05);
+        return;
+    }
     if (row == 0)
         cfg_crossfade = av_clip(cfg_crossfade + dir, 0, 10);
     else
@@ -9096,7 +9147,7 @@ static int ui_info_collect(VideoState *is)
 #define UI_PB_TRANS 48          /* the Repeat, Shuffle and volume row */
 #define UI_PB_HEAD  34          /* the title of the "This tab" part */
 #define UI_PB_MAXR  12
-enum { UI_PB_XF, UI_PB_SLEEP, UI_PB_TRANSPORT, UI_PB_AUDIO, UI_PB_VIDEO, UI_PB_SUB, UI_PB_TABHEAD, UI_PB_OPT };
+enum { UI_PB_XF, UI_PB_SLEEP, UI_PB_TRANSPORT, UI_PB_AUDIO, UI_PB_VIDEO, UI_PB_SUB, UI_PB_TABHEAD, UI_PB_OPT, UI_PB_SPEED };
 
 typedef struct {
     int type;                   /* UI_PB_* */
@@ -9137,6 +9188,7 @@ static int ui_pb_rows(UiPbRow *r)
     VideoState *is = cur_tab->is;
     int n = 0, i;
 
+    ui_pb_add(r, &n, UI_PB_SPEED, 2, UI_PB_ROW);            /* v93 */
     ui_pb_add(r, &n, UI_PB_XF, 0, UI_PB_ROW);
     ui_pb_add(r, &n, UI_PB_SLEEP, 1, UI_PB_ROW);
     ui_pb_add(r, &n, UI_PB_TRANSPORT, 0, UI_PB_TRANS);
@@ -9308,10 +9360,13 @@ static void ui_pb_slider(const SDL_Rect *p, const SDL_Rect *r, int row, int hot,
     if (mv)
         ui_xf_anim = 1;
     nudge = (int)(UI_PREF_NUDGE * ne + 0.5);
-    ui_icon(row ? UI_IC_MOON : UI_IC_FADE, p->x + 20 + nudge, rcy, 18, 240, 240, 240, hot ? 255 : 190);
-    ui_label(p->x + 20 + UI_Q_ICW + nudge, rcy, row ? "Sleep timer" : "Crossfade", 18, 240, 240, 240, hot ? 255 : 210);
+    ui_icon(row == 2 ? UI_IC_SPEED : row ? UI_IC_MOON : UI_IC_FADE, p->x + 20 + nudge, rcy, 18, 240, 240, 240, hot ? 255 : 190);
+    ui_label(p->x + 20 + UI_Q_ICW + nudge, rcy, row == 2 ? "Speed" : row ? "Sleep timer" : "Crossfade", 18, 240, 240, 240, hot ? 255 : 210);
     ui_qs_geom(p, &x0, &x1, &xr);
-    t = row ? ui_qs_stop_cur() / (double)(UI_QS_N - 1) : cfg_crossfade / 10.0;
+    if (row == 2)
+        t = (ui_tab_speed() - UI_SPEED_MIN) / (UI_SPEED_MAX - UI_SPEED_MIN);
+    else
+        t = row ? ui_qs_stop_cur() / (double)(UI_QS_N - 1) : cfg_crossfade / 10.0;
     tr.x = x0;
     tr.h = hot ? 8 : 6;
     tr.y = rcy - tr.h / 2;
@@ -9324,7 +9379,9 @@ static void ui_pb_slider(const SDL_Rect *p, const SDL_Rect *r, int row, int hot,
                            av_clip(cfg_bar_b + 60, 0, 255), hot ? 235 : 200);
     if (fill.w > 0)
         ui_pill(&fill);
-    if (row == 0) {
+    if (row == 2) {
+        snprintf(text, sizeof(text), "%gx", ui_tab_speed());
+    } else if (row == 0) {
         if (cfg_crossfade)
             snprintf(text, sizeof(text), "%d s", cfg_crossfade);
         else
@@ -9457,6 +9514,7 @@ static void ui_pb_draw(int ww, int wh)
         r = ui_pb_rect(&p, rows, i);
         hot = mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h;
         switch (rows[i].type) {
+        case UI_PB_SPEED:
         case UI_PB_XF:
         case UI_PB_SLEEP:
             ui_pb_slider(&p, &r, rows[i].idx, hot, dt);
@@ -9497,12 +9555,15 @@ static void ui_pb_click(VideoState *is, const SDL_Rect *p, int x, int y)
         if (y < r.y || y >= r.y + r.h)
             continue;
         switch (rows[i].type) {
+        case UI_PB_SPEED:
         case UI_PB_XF:
         case UI_PB_SLEEP:
             if (ui_qs_hit(p, x)) {              /* v48: the slider takes the mouse until the button is let go */
                 ui_qs_drag = rows[i].idx;
                 SDL_CaptureMouse(SDL_TRUE);
                 ui_qs_drag_to(p, ui_qs_drag, x);
+            } else if (rows[i].type == UI_PB_SPEED) {
+                ui_speed_set(1.0);              /* v93: a click on the name: back to normal speed */
             }
             break;
         case UI_PB_TRANSPORT: {
@@ -9559,7 +9620,7 @@ static int ui_pb_wheel(SDL_Event *ev)
         r = ui_pb_rect(&p, rows, i);
         if (my < r.y || my >= r.y + r.h)
             continue;
-        if (rows[i].type == UI_PB_XF || rows[i].type == UI_PB_SLEEP)
+        if (rows[i].type == UI_PB_XF || rows[i].type == UI_PB_SLEEP || rows[i].type == UI_PB_SPEED)
             ui_qs_nudge(rows[i].idx, y > 0 ? -1 : 1);       /* the same way round as in Preferences */
         else if (rows[i].type == UI_PB_TRANSPORT && is)
             update_volume(is, y > 0 ? 1 : -1, 0);
@@ -16596,6 +16657,20 @@ static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
     }
 }
 
+/* v93: how much faster than normal the file's own time runs now: the speed of the sound that plays (audio is the master), or the
+   chosen speed when the picture is the master (a file without sound) */
+static double ui_vtempo(VideoState *is)
+{
+    double t = 1.0;
+
+    switch (get_master_sync_type(is)) {
+    case AV_SYNC_AUDIO_MASTER: t = is->tempo_now; break;
+    case AV_SYNC_VIDEO_MASTER: t = is->play_speed; break;
+    default: break;
+    }
+    return t > 0.0 ? t : 1.0;
+}
+
 /* pause or resume the video */
 static void stream_toggle_pause(VideoState *is)
 {
@@ -16712,7 +16787,7 @@ retry:
         if (frame_queue_nb_remaining(&is->pictq) == 0) {
             // nothing to do, no picture to display in the queue
         } else {
-            double last_duration, duration, delay;
+            double last_duration, duration, delay, tp;
             Frame *vp, *lastvp;
 
             /* dequeue the picture */
@@ -16730,9 +16805,12 @@ retry:
             if (is->paused)
                 goto display;
 
+            tp = ui_vtempo(is);                 /* v93: a picture lasts its own time divided by the speed */
+            if (is->vidclk.speed != tp)
+                set_clock_speed(&is->vidclk, tp);
             /* compute nominal last_duration */
             last_duration = vp_duration(is, lastvp, vp);
-            delay = compute_target_delay(last_duration, is);
+            delay = compute_target_delay(last_duration, is) / tp;
 
             time= av_gettime_relative()/1000000.0;
             if (time < is->frame_timer + delay) {
@@ -16751,7 +16829,7 @@ retry:
 
             if (frame_queue_nb_remaining(&is->pictq) > 1) {
                 Frame *nextvp = frame_queue_peek_next(&is->pictq);
-                duration = vp_duration(is, vp, nextvp);
+                duration = vp_duration(is, vp, nextvp) / tp;
                 if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                     is->frame_drops_late++;
                     frame_queue_next(&is->pictq);
@@ -17214,7 +17292,9 @@ static int audio_thread(void *arg)
                                    frame->format, frame->ch_layout.nb_channels)    ||
                     av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
                     is->audio_filter_src.freq           != frame->sample_rate ||
-                    is->auddec.pkt_serial               != last_serial;
+                    is->auddec.pkt_serial               != last_serial ||
+                    (is->play_speed > 0.0 && fabs(is->play_speed - is->tempo_graph) > 0.001 &&
+                     av_gettime_relative() - is->play_speed_at > 150000);      /* v93: the speed changed and stayed */
 
                 if (reconfigure) {
                     char buf1[1024], buf2[1024];
@@ -17232,8 +17312,26 @@ static int audio_thread(void *arg)
                     is->audio_filter_src.freq           = frame->sample_rate;
                     last_serial                         = is->auddec.pkt_serial;
 
-                    if ((ret = configure_audio_filters(is, afilters, 1)) < 0)
-                        goto the_end;
+                    {                           /* v93: atempo at the end of the user's filters when the speed is not 1 */
+                        char chain[1024];
+                        double tempo = is->play_speed > 0.0 ? is->play_speed : 1.0;
+                        const char *use = afilters;
+
+                        if (fabs(tempo - 1.0) > 0.001) {
+                            snprintf(chain, sizeof(chain), "%s%satempo=%.4f", afilters ? afilters : "", afilters ? "," : "", tempo);
+                            use = chain;
+                        }
+                        ret = configure_audio_filters(is, use, 1);
+                        if (ret < 0 && use != afilters) {       /* no atempo in this build: normal speed */
+                            tempo = 1.0;
+                            is->play_speed = 1.0;
+                            ret = configure_audio_filters(is, afilters, 1);
+                        }
+                        if (ret < 0)
+                            goto the_end;
+                        is->tempo_graph = tempo;
+                        is->tempo_start = NAN;
+                    }
                 }
 
             if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
@@ -17246,6 +17344,12 @@ static int audio_thread(void *arg)
                     goto the_end;
 
                 af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
+                af->tempo = is->tempo_graph;
+                if (is->tempo_graph != 1.0 && !isnan(af->pts)) {        /* v93: atempo's time line is sped up: back to the file's own time */
+                    if (isnan(is->tempo_start))
+                        is->tempo_start = af->pts;
+                    af->pts = is->tempo_start + (af->pts - is->tempo_start) * is->tempo_graph;
+                }
                 af->pos = fd ? fd->pkt_pos : -1;
                 af->serial = is->auddec.pkt_serial;
                 af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
@@ -17575,9 +17679,10 @@ static int audio_decode_frame(VideoState *is)
     audio_clock0 = is->audio_clock;
     /* update the audio clock with the pts */
     if (!isnan(af->pts))
-        is->audio_clock = af->pts + (double) af->frame->nb_samples / af->frame->sample_rate;
+        is->audio_clock = af->pts + (double) af->frame->nb_samples / af->frame->sample_rate * (af->tempo > 0.0 ? af->tempo : 1.0);
     else
         is->audio_clock = NAN;
+    is->tempo_now = af->tempo > 0.0 ? af->tempo : 1.0;      /* v93 */
     is->audio_clock_serial = af->serial;
 #ifdef DEBUG
     {
@@ -17642,7 +17747,8 @@ static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
     is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
     /* Let's assume the audio driver that is used by SDL has two periods. */
     if (!isnan(is->audio_clock)) {
-        set_clock_at(&is->audclk, is->audio_clock - (double)(2 * is->audio_hw_buf_size + is->audio_write_buf_size) / is->audio_tgt.bytes_per_sec, is->audio_clock_serial, audio_callback_time / 1000000.0);
+        set_clock_at(&is->audclk, is->audio_clock - (double)(2 * is->audio_hw_buf_size + is->audio_write_buf_size) / is->audio_tgt.bytes_per_sec * is->tempo_now, is->audio_clock_serial, audio_callback_time / 1000000.0);
+        is->audclk.speed = is->tempo_now;       /* v93: the file's time runs this much faster than the clock of the computer */
         sync_clock_to_slave(&is->extclk, &is->audclk);
     }
 }
@@ -18327,6 +18433,11 @@ static VideoState *stream_open(const char *filename,
     startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
     is->audio_volume = volume_load(startup_volume);
     is->muted = 0;
+    is->play_speed = ui_tab_speed();            /* v93: the speed of the tab it opens in */
+    is->play_speed_at = 0;
+    is->tempo_graph = 1.0;
+    is->tempo_start = NAN;
+    is->tempo_now = 1.0;
     is->xf_gain = xf_open_gain;
     is->stream_id = ++ui_stream_serial;
     is->av_sync_type = av_sync_type;
@@ -18620,7 +18731,7 @@ static void ui_xfade_tick(VideoState *is)
     if (is->ic->start_time != AV_NOPTS_VALUE)
         pos -= is->ic->start_time / (double)AV_TIME_BASE;
     dur = is->ic->duration > 0 ? is->ic->duration / (double)AV_TIME_BASE : 0;
-    rem = dur - pos;
+    rem = (dur - pos) / ui_vtempo(is);          /* v93: seconds of real time (at 2x the last 4 s of a file last 2 s) */
     next = queue_next();
 
     if (xf) {
@@ -24316,6 +24427,7 @@ static void ui_tab_new(void)                    /* a new tab next to this one, o
     t->used = 1;
     t->parked_paused = 0;
     t->close_at_end = cfg_tab_close_end;        /* v90: Tab Options: the copy above would carry this tab's own value over */
+    t->speed = 0.0;                             /* v93: a new tab plays at normal speed */
     p = ui_tab_cur_pos() + 1;
     for (i = ui_ntabs; i > p; i--)
         ui_tab_order[i] = ui_tab_order[i - 1];
