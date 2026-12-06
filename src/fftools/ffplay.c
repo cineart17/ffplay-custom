@@ -462,6 +462,7 @@ static void ui_bg_tick(void);                   /* v94: the tabs in the backgrou
 static int  ui_resume_has(const char *path);   /* v94b */
 static void ui_rp_draw(VideoState *is);        /* v94b: the resume prompt */
 static int  ui_rp_mouse(VideoState *is, SDL_Event *ev);
+static int  ui_rp_key(VideoState *is, SDL_Event *ev);
 static void ui_rp_tick(VideoState *is);
 static void ui_resume_save(VideoState *is);     /* v94: resume per file */
 
@@ -1521,6 +1522,8 @@ static int     cfg_tab_close_end = 0;       /* v90: Tab Options default for new 
 static int     cfg_tab_resume = 1;          /* v94b: Tab Options default for new tabs: offer to resume where a file was left */
 static int     cfg_tab_pause_switch = 0;    /* v94: Tab Options default for new tabs: pause the tab when it is left */
 static int     cfg_drop_add = 0;            /* v94: a dropped file: 0 = plays right away, 1 = is added to the queue */
+static int     cfg_resume_ask = 1;          /* v94c: 1 = a file left part-way asks (the resume card), 0 = it goes on from there at once */
+static int     cfg_resume_min = 10;         /* v94c: minutes: shorter files are not remembered (0 = every file) */
 static int     cfg_resume = 1;              /* v94: 1 = a long file starts again where it was left */
 static int     cfg_tabs = 1;                /* v87: 1 = the tab strip, 0 = the classic layout (one tab, no strip) */
 static int     cfg_wheel = 2;               /* scroll action (wheel and two finger swipes): 0 = seek, 1 = volume, 2 = navigation */
@@ -1672,8 +1675,14 @@ static const Setting settings_table[] = {
       "A file or folder dropped on the window: 0 = it plays right away (the queue is kept), 1 = it is added to the end of the queue of the tab it is dropped on",
       "Dropping a file", SC_GENERAL, 16 },
     { "resume_files", ST_BOOL, &cfg_resume, 1, 0, 1, 0,
-      "1 = a file longer than 10 minutes remembers where it was left and offers to go on from there (a prompt that waits 5 seconds), 0 = nothing is remembered or offered. Each tab also has its own switch in the Playback panel. The places are kept in resume.conf",
+      "1 = a long file (see Resume files longer than) remembers where it was left and goes on from there (see Ask before resuming), 0 = nothing is remembered or offered. Each tab also has its own switch in the Playback panel. The places are kept in resume.conf",
       "Resume files", SC_GENERAL, 17 },
+    { "resume_ask", ST_BOOL, &cfg_resume_ask, 1, 0, 1, 0,
+      "1 = a file that was left part-way asks first (a card with Resume and an x that waits 5 seconds), 0 = it goes on from there at once, without asking",
+      "Ask before resuming", SC_GENERAL, 18 },
+    { "resume_min_minutes", ST_INT, &cfg_resume_min, 10, 0, 600, 0,
+      "The shortest file, in minutes, that is remembered where it was left: shorter files always start from the beginning (0 = every file)",
+      "Resume files longer than", SC_GENERAL, 19 },
     { "crossfade", ST_INT, &cfg_crossfade, 0, 0, 10, 0,
       "Seconds the end of one item and the start of the next overlap (0 = off, 10 at most)" },
     { "music_folder", ST_STR, cfg_music_dir, 0, 0, 0, sizeof(cfg_music_dir),
@@ -5708,7 +5717,7 @@ static void ui_blobs(void)
 }
 
 /* ----- the Preferences panel ----- */
-#define UI_PREF_ROWS 18                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
+#define UI_PREF_ROWS 20                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
 #define UI_ROW_BAR 13                   /* v84: the row that is the control bar editor */
 static int ui_be_height(int qw);
 #define UI_PREF_SHOWN 7                 /* v83: the rows of the page that show at the full size (the page scrolls when it has more) */
@@ -5799,7 +5808,7 @@ static const char *ui_pref_name[UI_PREF_ROWS] = {
     "Volume step", "Hide bars after", "Start fullscreen",
     "Accent color", "Remember volume", "Quit when the queue ends", "Scroll action",
     "Crossfade", "Sleep timer", "Glass tint", "Roundness", "Interface style", "Colour picker", "Control bar",
-    "Interface layout", "Home button", "Dropping a file", "Resume files"
+    "Interface layout", "Home button", "Dropping a file", "Resume files", "Ask before resuming", "Resume files longer than"
 };
 /* v82: pink and brighter colors in place of Blue, Green, Red and Amber (ten at most: the row holds ten choices) */
 static const struct { const char *name; int r, g, b; } ui_colors[] = {
@@ -5866,6 +5875,7 @@ static int ui_step_list(const int *list, int n, double value, int dir)
 
 
 /* The choices of a row, for the list that shows when the mouse is on it. Returns how many; sel = the one that is on (or -1) */
+static const int ui_res_mins[6] = { 0, 5, 10, 20, 30, 60 };       /* v94c: Resume files longer than (minutes; 0 = any length) */
 static const double ui_seek_choices[] = { 0.3, 0.5, 1, 2, 3, 5, 10, 15, 30 };
 
 static int ui_pref_choices(int row, const char *names[10], char store[10][20], int *sel)
@@ -5946,6 +5956,26 @@ static int ui_pref_choices(int row, const char *names[10], char store[10][20], i
         snprintf(store[1], 20, "On");
         n = 2;
         *sel = cfg_resume ? 1 : 0;
+        break;
+    case 19:                                    /* v94c: Ask before resuming */
+        snprintf(store[0], 20, "Ask");
+        snprintf(store[1], 20, "Resume at once");
+        n = 2;
+        *sel = cfg_resume_ask ? 0 : 1;
+        break;
+    case 20:                                    /* v94c: Resume files longer than */
+        for (i = 0; i < 6; i++) {
+            if (!ui_res_mins[i])
+                snprintf(store[i], 20, "Any length");
+            else if (ui_res_mins[i] >= 60)
+                snprintf(store[i], 20, "%d hour", ui_res_mins[i] / 60);
+            else
+                snprintf(store[i], 20, "%d min", ui_res_mins[i]);
+            if (abs(ui_res_mins[i] - cfg_resume_min) < abs(ui_res_mins[b] - cfg_resume_min))
+                b = i;
+        }
+        n = 6;
+        *sel = b;
         break;
     default:                                    /* the switches: Off and On */
         snprintf(store[0], 20, "Off");
@@ -6113,6 +6143,8 @@ static void ui_pref_choose(int row, int idx)
     case 16: cfg_home = idx != 0; break;        /* v90: Home button */
     case 17: cfg_drop_add = idx != 0; break;    /* v94: Dropping a file: Play or Add to queue */
     case 18: cfg_resume = idx != 0; break;      /* v94: Resume files */
+    case 19: cfg_resume_ask = idx == 0; break;  /* v94c: Ask before resuming: Ask or Resume at once */
+    case 20: cfg_resume_min = ui_res_mins[av_clip(idx, 0, 5)]; break;   /* v94c: Resume files longer than */
     default: cfg_wheel = av_clip(idx, 0, 2); break;
     }
     settings_save();
@@ -6322,7 +6354,9 @@ static const char *const ui_pref_keys[UI_PREF_ROWS] = {
     "interface layout tabs classic strip browser title bar",                                     /* 14 Interface layout */
     "home button tab strip stop idle screen browser queue",                                      /* 15 Home button (v90) */
     "drop dropping drag file folder play add queue tab open",                                    /* 16 Dropping a file (v94) */
-    "resume continue where left off position remember video file film restart beginning"         /* 17 Resume files (v94) */
+    "resume continue where left off position remember video file film restart beginning",        /* 17 Resume files (v94) */
+    "resume ask prompt card question silently automatic at once continue where left off",         /* 18 Ask before resuming (v94c) */
+    "resume longer length minutes hour short song minimum remember file film audiobook"           /* 19 Resume files longer than (v94c) */
 };
 
 static int ui_ps_active(void)                   /* search is on: the box has the focus or something is typed */
@@ -7813,7 +7847,7 @@ static void ui_prefs_draw(void)
         static const int pic[UI_PREF_ROWS] = { UI_IC_VOLUME, UI_IC_EYE, UI_IC_EXPAND, UI_IC_DROP,
                                                UI_IC_BOOKMARK, UI_IC_EXIT, UI_IC_MOUSE, UI_IC_FADE, UI_IC_MOON,
                                                UI_IC_DROP, UI_IC_EXPAND, UI_IC_GEAR, UI_IC_DROP, UI_IC_SKIP, UI_IC_FILE,
-                                               UI_IC_BOOKMARK, UI_IC_OPEN, UI_IC_BOOKMARK };
+                                               UI_IC_BOOKMARK, UI_IC_OPEN, UI_IC_BOOKMARK, UI_IC_BOOKMARK, UI_IC_VIDEO };
         double hv;
         int nudge, gr;
 
@@ -24703,7 +24737,7 @@ static void ui_tab_resume(VideoState *is)
    there next time. The places are in ~/.config/ffplay-custom/resume.conf, one line each: seconds, a tab, the path. The 100 files
    used last are kept. A file that is left in its first or last 20 seconds is forgotten (it starts from the top again). */
 #define UI_RES_MAX    100
-#define UI_RES_MINLEN 600.0             /* seconds: shorter files always start from the beginning */
+/* v94c: files shorter than Preferences > Resume files longer than (10 minutes at first) always start from the beginning */
 #define UI_RES_EDGE   20.0              /* seconds at the start and at the end of a file that are not worth keeping */
 
 static char *ui_res_path_v[UI_RES_MAX];
@@ -24817,7 +24851,7 @@ static void ui_resume_save(VideoState *is)
     if (!is->ic || is->ic->duration <= 0)
         return;
     dur = is->ic->duration / (double)AV_TIME_BASE;
-    if (dur < UI_RES_MINLEN)
+    if (dur < cfg_resume_min * 60.0)
         return;                                 /* a song: always from the beginning */
     pos = get_master_clock(is);
     if (isnan(pos))
@@ -24841,7 +24875,9 @@ static void ui_resume_apply(VideoState *is)
         return;
     ui_res_load();
     i = ui_res_find(is->filename);
-    if (i >= 0) {
+    if (i >= 0 && !cfg_resume_ask) {            /* v94c: Resume at once: it goes to the place without the card */
+        stream_seek(is, (int64_t)(ui_res_pos_v[i] * AV_TIME_BASE), 0, 0);
+    } else if (i >= 0) {
         is->ui_rp_pos = is->ui_rp_was = ui_res_pos_v[i];
         is->ui_rp_until = 0;                    /* its 5 seconds start when the tab is shown */
     }
@@ -24963,6 +24999,26 @@ static void ui_rp_draw(VideoState *is)
     }
     ui_fade = fade_keep;
     ui_ink_dark = ink_keep;
+}
+
+/* v94c: Enter goes to the place, Esc declines (the same as the x). Returns 1 if the key was used. */
+static int ui_rp_key(VideoState *is, SDL_Event *ev)
+{
+    SDL_Keycode k;
+
+    if (ev->type != SDL_KEYDOWN || ev->key.repeat || !ui_rp_on(is))
+        return 0;
+    k = ev->key.keysym.sym;
+    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+        stream_seek(is, (int64_t)(is->ui_rp_pos * AV_TIME_BASE), 0, 0);
+        ui_rp_done(is);
+        return 1;
+    }
+    if (k == SDLK_ESCAPE) {
+        ui_rp_done(is);
+        return 1;
+    }
+    return 0;
 }
 
 /* A click: on the x it is declined, on the rest of the card the file goes to the place. Returns 1 if the click was used. */
@@ -26070,6 +26126,8 @@ static void event_loop(VideoState *cur_stream)
                 cur_stream->force_refresh = 1;
             break;
         case SDL_KEYDOWN:
+            if (ui_rp_key(cur_stream, &event))      /* v94c: the resume card takes Enter and Esc while it is up */
+                break;
             if (ui_tv_key(cur_stream, &event)) {    /* v37: the tiled view uses the keys (the letters are the search) */
                 cur_stream->force_refresh = 1;
                 break;

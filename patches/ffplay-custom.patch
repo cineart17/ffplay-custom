@@ -97,7 +97,7 @@
  static int exit_on_keydown;
  static int exit_on_mousedown;
  static int loop = 1;
-@@ -352,15 +384,118 @@
+@@ -352,15 +384,119 @@
  static int filter_nbthreads = 0;
  
  /* current context */
@@ -180,6 +180,7 @@
 +static int  ui_resume_has(const char *path);   /* v94b */
 +static void ui_rp_draw(VideoState *is);        /* v94b: the resume prompt */
 +static int  ui_rp_mouse(VideoState *is, SDL_Event *ev);
++static int  ui_rp_key(VideoState *is, SDL_Event *ev);
 +static void ui_rp_tick(VideoState *is);
 +static void ui_resume_save(VideoState *is);     /* v94: resume per file */
 +
@@ -221,7 +222,7 @@
  
  static const struct TextureFormatEntry {
      enum AVPixelFormat format;
-@@ -947,6 +1082,43 @@
+@@ -947,6 +1083,43 @@
  #endif
  }
  
@@ -265,7 +266,7 @@
  static void video_image_display(VideoState *is)
  {
      Frame *vp;
-@@ -1011,7 +1183,13 @@
+@@ -1011,7 +1184,13 @@
          vp->flip_v = vp->frame->linesize[0] < 0;
      }
  
@@ -280,7 +281,7 @@
      set_sdl_yuv_conversion_mode(NULL);
      if (sp) {
  #if USE_ONEPASS_SUBTITLE_RENDER
-@@ -1037,6 +1215,9 @@
+@@ -1037,6 +1216,9 @@
      return a < 0 ? a%b + b : a%b;
  }
  
@@ -290,7 +291,7 @@
  static void video_audio_display(VideoState *s)
  {
      int i, i_start, x, y1, y, ys, delay, n, nb_display_channels;
-@@ -1044,6 +1225,9 @@
+@@ -1044,6 +1226,9 @@
      int64_t time_diff;
      int rdft_bits, nb_freq;
  
@@ -300,7 +301,7 @@
      for (rdft_bits = 1; (1 << rdft_bits) < 2 * s->height; rdft_bits++)
          ;
      nb_freq = 1 << (rdft_bits - 1);
-@@ -1200,7 +1384,7 @@
+@@ -1200,7 +1385,7 @@
      switch (codecpar->codec_type) {
      case AVMEDIA_TYPE_AUDIO:
          decoder_abort(&is->auddec, &is->sampq);
@@ -309,7 +310,7 @@
          decoder_destroy(&is->auddec);
          swr_free(&is->swr_ctx);
          av_freep(&is->audio_buf1);
-@@ -1282,15 +1466,655 @@
+@@ -1282,15 +1467,663 @@
      av_free(is);
  }
  
@@ -368,6 +369,8 @@
 +static int     cfg_tab_resume = 1;          /* v94b: Tab Options default for new tabs: offer to resume where a file was left */
 +static int     cfg_tab_pause_switch = 0;    /* v94: Tab Options default for new tabs: pause the tab when it is left */
 +static int     cfg_drop_add = 0;            /* v94: a dropped file: 0 = plays right away, 1 = is added to the queue */
++static int     cfg_resume_ask = 1;          /* v94c: 1 = a file left part-way asks (the resume card), 0 = it goes on from there at once */
++static int     cfg_resume_min = 10;         /* v94c: minutes: shorter files are not remembered (0 = every file) */
 +static int     cfg_resume = 1;              /* v94: 1 = a long file starts again where it was left */
 +static int     cfg_tabs = 1;                /* v87: 1 = the tab strip, 0 = the classic layout (one tab, no strip) */
 +static int     cfg_wheel = 2;               /* scroll action (wheel and two finger swipes): 0 = seek, 1 = volume, 2 = navigation */
@@ -519,8 +522,14 @@
 +      "A file or folder dropped on the window: 0 = it plays right away (the queue is kept), 1 = it is added to the end of the queue of the tab it is dropped on",
 +      "Dropping a file", SC_GENERAL, 16 },
 +    { "resume_files", ST_BOOL, &cfg_resume, 1, 0, 1, 0,
-+      "1 = a file longer than 10 minutes remembers where it was left and offers to go on from there (a prompt that waits 5 seconds), 0 = nothing is remembered or offered. Each tab also has its own switch in the Playback panel. The places are kept in resume.conf",
++      "1 = a long file (see Resume files longer than) remembers where it was left and goes on from there (see Ask before resuming), 0 = nothing is remembered or offered. Each tab also has its own switch in the Playback panel. The places are kept in resume.conf",
 +      "Resume files", SC_GENERAL, 17 },
++    { "resume_ask", ST_BOOL, &cfg_resume_ask, 1, 0, 1, 0,
++      "1 = a file that was left part-way asks first (a card with Resume and an x that waits 5 seconds), 0 = it goes on from there at once, without asking",
++      "Ask before resuming", SC_GENERAL, 18 },
++    { "resume_min_minutes", ST_INT, &cfg_resume_min, 10, 0, 600, 0,
++      "The shortest file, in minutes, that is remembered where it was left: shorter files always start from the beginning (0 = every file)",
++      "Resume files longer than", SC_GENERAL, 19 },
 +    { "crossfade", ST_INT, &cfg_crossfade, 0, 0, 10, 0,
 +      "Seconds the end of one item and the start of the next overlap (0 = off, 10 at most)" },
 +    { "music_folder", ST_STR, cfg_music_dir, 0, 0, 0, sizeof(cfg_music_dir),
@@ -967,7 +976,7 @@
      uninit_opts();
      av_freep(&vfilters_list);
      avformat_network_deinit();
-@@ -1298,7 +2122,7 @@
+@@ -1298,7 +2131,7 @@
          printf("\n");
      SDL_Quit();
      av_log(NULL, AV_LOG_QUIET, "%s", "");
@@ -976,7 +985,7 @@
  }
  
  static void sigterm_handler(int sig)
-@@ -1318,6 +2142,121 @@
+@@ -1318,6 +2151,121 @@
      default_height = rect.h;
  }
  
@@ -1098,7 +1107,7 @@
  static int video_open(VideoState *is)
  {
      int w,h;
-@@ -1327,13 +2266,44 @@
+@@ -1327,13 +2275,44 @@
  
      if (!window_title)
          window_title = input_filename;
@@ -1149,7 +1158,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2311,14302 @@
+@@ -1341,19 +2320,14327 @@
      return 0;
  }
  
@@ -1706,7 +1715,7 @@
 +{
 +    return ui_hover && ui_hover_x >= r->x - 6 && ui_hover_x <= r->x + r->w + 6;
 +}
- 
++
 +static void ui_seek_bar(VideoState *is, SDL_Rect *sk, double frac)
 +{
 +    double dur = is->ic->duration / (double)AV_TIME_BASE, f;
@@ -3125,7 +3134,7 @@
 +    snprintf(ui_font_path, sizeof(ui_font_path), "%s", path);
 +    ui_ttf_state = 1;
 +}
-+
+ 
 +/* The font at a given pixel height (opened once, then kept) */
 +static TTF_Font *ui_font(int px)
 +{
@@ -4555,7 +4564,7 @@
 +}
 +
 +/* ----- the Preferences panel ----- */
-+#define UI_PREF_ROWS 18                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
++#define UI_PREF_ROWS 20                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
 +#define UI_ROW_BAR 13                   /* v84: the row that is the control bar editor */
 +static int ui_be_height(int qw);
 +#define UI_PREF_SHOWN 7                 /* v83: the rows of the page that show at the full size (the page scrolls when it has more) */
@@ -4646,7 +4655,7 @@
 +    "Volume step", "Hide bars after", "Start fullscreen",
 +    "Accent color", "Remember volume", "Quit when the queue ends", "Scroll action",
 +    "Crossfade", "Sleep timer", "Glass tint", "Roundness", "Interface style", "Colour picker", "Control bar",
-+    "Interface layout", "Home button", "Dropping a file", "Resume files"
++    "Interface layout", "Home button", "Dropping a file", "Resume files", "Ask before resuming", "Resume files longer than"
 +};
 +/* v82: pink and brighter colors in place of Blue, Green, Red and Amber (ten at most: the row holds ten choices) */
 +static const struct { const char *name; int r, g, b; } ui_colors[] = {
@@ -4713,6 +4722,7 @@
 +
 +
 +/* The choices of a row, for the list that shows when the mouse is on it. Returns how many; sel = the one that is on (or -1) */
++static const int ui_res_mins[6] = { 0, 5, 10, 20, 30, 60 };       /* v94c: Resume files longer than (minutes; 0 = any length) */
 +static const double ui_seek_choices[] = { 0.3, 0.5, 1, 2, 3, 5, 10, 15, 30 };
 +
 +static int ui_pref_choices(int row, const char *names[10], char store[10][20], int *sel)
@@ -4793,6 +4803,26 @@
 +        snprintf(store[1], 20, "On");
 +        n = 2;
 +        *sel = cfg_resume ? 1 : 0;
++        break;
++    case 19:                                    /* v94c: Ask before resuming */
++        snprintf(store[0], 20, "Ask");
++        snprintf(store[1], 20, "Resume at once");
++        n = 2;
++        *sel = cfg_resume_ask ? 0 : 1;
++        break;
++    case 20:                                    /* v94c: Resume files longer than */
++        for (i = 0; i < 6; i++) {
++            if (!ui_res_mins[i])
++                snprintf(store[i], 20, "Any length");
++            else if (ui_res_mins[i] >= 60)
++                snprintf(store[i], 20, "%d hour", ui_res_mins[i] / 60);
++            else
++                snprintf(store[i], 20, "%d min", ui_res_mins[i]);
++            if (abs(ui_res_mins[i] - cfg_resume_min) < abs(ui_res_mins[b] - cfg_resume_min))
++                b = i;
++        }
++        n = 6;
++        *sel = b;
 +        break;
 +    default:                                    /* the switches: Off and On */
 +        snprintf(store[0], 20, "Off");
@@ -4960,6 +4990,8 @@
 +    case 16: cfg_home = idx != 0; break;        /* v90: Home button */
 +    case 17: cfg_drop_add = idx != 0; break;    /* v94: Dropping a file: Play or Add to queue */
 +    case 18: cfg_resume = idx != 0; break;      /* v94: Resume files */
++    case 19: cfg_resume_ask = idx == 0; break;  /* v94c: Ask before resuming: Ask or Resume at once */
++    case 20: cfg_resume_min = ui_res_mins[av_clip(idx, 0, 5)]; break;   /* v94c: Resume files longer than */
 +    default: cfg_wheel = av_clip(idx, 0, 2); break;
 +    }
 +    settings_save();
@@ -5169,7 +5201,9 @@
 +    "interface layout tabs classic strip browser title bar",                                     /* 14 Interface layout */
 +    "home button tab strip stop idle screen browser queue",                                      /* 15 Home button (v90) */
 +    "drop dropping drag file folder play add queue tab open",                                    /* 16 Dropping a file (v94) */
-+    "resume continue where left off position remember video file film restart beginning"         /* 17 Resume files (v94) */
++    "resume continue where left off position remember video file film restart beginning",        /* 17 Resume files (v94) */
++    "resume ask prompt card question silently automatic at once continue where left off",         /* 18 Ask before resuming (v94c) */
++    "resume longer length minutes hour short song minimum remember file film audiobook"           /* 19 Resume files longer than (v94c) */
 +};
 +
 +static int ui_ps_active(void)                   /* search is on: the box has the focus or something is typed */
@@ -6660,7 +6694,7 @@
 +        static const int pic[UI_PREF_ROWS] = { UI_IC_VOLUME, UI_IC_EYE, UI_IC_EXPAND, UI_IC_DROP,
 +                                               UI_IC_BOOKMARK, UI_IC_EXIT, UI_IC_MOUSE, UI_IC_FADE, UI_IC_MOON,
 +                                               UI_IC_DROP, UI_IC_EXPAND, UI_IC_GEAR, UI_IC_DROP, UI_IC_SKIP, UI_IC_FILE,
-+                                               UI_IC_BOOKMARK, UI_IC_OPEN, UI_IC_BOOKMARK };
++                                               UI_IC_BOOKMARK, UI_IC_OPEN, UI_IC_BOOKMARK, UI_IC_BOOKMARK, UI_IC_VIDEO };
 +        double hv;
 +        int nudge, gr;
 +
@@ -15458,7 +15492,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +16709,14 @@
+@@ -1456,9 +16743,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -15473,7 +15507,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +16725,20 @@
+@@ -1467,6 +16759,20 @@
      }
  }
  
@@ -15494,7 +15528,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +16766,11 @@
+@@ -1494,9 +16800,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -15509,7 +15543,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +16855,7 @@
+@@ -1581,7 +16889,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -15518,7 +15552,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +16873,12 @@
+@@ -1599,9 +16907,12 @@
              if (is->paused)
                  goto display;
  
@@ -15532,7 +15566,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +16897,7 @@
+@@ -1620,7 +16931,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -15541,7 +15575,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1757,6 +17034,30 @@
+@@ -1757,6 +17068,30 @@
      return 0;
  }
  
@@ -15572,7 +15606,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +17073,11 @@
+@@ -1772,6 +17107,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -15584,7 +15618,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +17347,11 @@
+@@ -2041,6 +17381,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -15596,7 +15630,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2049,7 +17360,9 @@
+@@ -2049,7 +17394,9 @@
                                     frame->format, frame->ch_layout.nb_channels)    ||
                      av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
                      is->audio_filter_src.freq           != frame->sample_rate ||
@@ -15607,7 +15641,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,8 +17380,26 @@
+@@ -2067,8 +17414,26 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -15636,7 +15670,7 @@
                  }
  
              if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
-@@ -2081,6 +17412,12 @@
+@@ -2081,6 +17446,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -15649,7 +15683,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2410,9 +17747,10 @@
+@@ -2410,9 +17781,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -15661,7 +15695,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +17768,7 @@
+@@ -2430,7 +17802,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -15670,7 +15704,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2451,12 +17789,24 @@
+@@ -2451,12 +17823,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -15697,7 +15731,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +17815,8 @@
+@@ -2465,7 +17849,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -15707,7 +15741,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +18020,8 @@
+@@ -2669,7 +18054,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -15717,7 +15751,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +18086,15 @@
+@@ -2734,6 +18120,15 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -15733,7 +15767,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +18210,7 @@
+@@ -2849,6 +18244,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -15741,7 +15775,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +18308,10 @@
+@@ -2946,6 +18342,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -15752,7 +15786,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +18331,19 @@
+@@ -2965,6 +18365,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -15772,7 +15806,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +18379,14 @@
+@@ -3000,8 +18413,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -15789,7 +15823,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +18442,11 @@
+@@ -3057,6 +18476,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -15801,7 +15835,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +18501,17 @@
+@@ -3111,8 +18535,17 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -15820,7 +15854,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +18523,7 @@
+@@ -3124,7 +18557,7 @@
      return is;
  }
  
@@ -15829,7 +15863,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +18602,83 @@
+@@ -3203,13 +18636,83 @@
  }
  
  
@@ -15886,9 +15920,8 @@
 +        ui_pip_left_fs();
 +    if (!is_full_screen && ui_maxed)
 +        ui_max_set(1);
- }
- 
--static void toggle_audio_display(VideoState *is)
++}
++
 +/* A double tap in the picture: window or filled window -> complete full screen (no bars at all) -> the filled window,
 +   with the title bar and the panel of the window manager, where the corners can be dragged -> complete full screen... */
 +static void ui_fs_cycle(VideoState *is)
@@ -15909,13 +15942,14 @@
 +        is_full_screen = 1;
 +        SDL_SetWindowFullscreen(cur_tab->window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 +    }
-+}
-+
+ }
+ 
+-static void toggle_audio_display(VideoState *is)
 +static av_unused void toggle_audio_display(VideoState *is)
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +18690,5132 @@
+@@ -3221,24 +18724,5132 @@
      }
  }
  
@@ -21051,7 +21085,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +23843,2211 @@
+@@ -3266,6 +23877,2233 @@
  }
  
  /* handle an event sent by the GUI */
@@ -21915,7 +21949,7 @@
 +   there next time. The places are in ~/.config/ffplay-custom/resume.conf, one line each: seconds, a tab, the path. The 100 files
 +   used last are kept. A file that is left in its first or last 20 seconds is forgotten (it starts from the top again). */
 +#define UI_RES_MAX    100
-+#define UI_RES_MINLEN 600.0             /* seconds: shorter files always start from the beginning */
++/* v94c: files shorter than Preferences > Resume files longer than (10 minutes at first) always start from the beginning */
 +#define UI_RES_EDGE   20.0              /* seconds at the start and at the end of a file that are not worth keeping */
 +
 +static char *ui_res_path_v[UI_RES_MAX];
@@ -22029,7 +22063,7 @@
 +    if (!is->ic || is->ic->duration <= 0)
 +        return;
 +    dur = is->ic->duration / (double)AV_TIME_BASE;
-+    if (dur < UI_RES_MINLEN)
++    if (dur < cfg_resume_min * 60.0)
 +        return;                                 /* a song: always from the beginning */
 +    pos = get_master_clock(is);
 +    if (isnan(pos))
@@ -22053,7 +22087,9 @@
 +        return;
 +    ui_res_load();
 +    i = ui_res_find(is->filename);
-+    if (i >= 0) {
++    if (i >= 0 && !cfg_resume_ask) {            /* v94c: Resume at once: it goes to the place without the card */
++        stream_seek(is, (int64_t)(ui_res_pos_v[i] * AV_TIME_BASE), 0, 0);
++    } else if (i >= 0) {
 +        is->ui_rp_pos = is->ui_rp_was = ui_res_pos_v[i];
 +        is->ui_rp_until = 0;                    /* its 5 seconds start when the tab is shown */
 +    }
@@ -22175,6 +22211,26 @@
 +    }
 +    ui_fade = fade_keep;
 +    ui_ink_dark = ink_keep;
++}
++
++/* v94c: Enter goes to the place, Esc declines (the same as the x). Returns 1 if the key was used. */
++static int ui_rp_key(VideoState *is, SDL_Event *ev)
++{
++    SDL_Keycode k;
++
++    if (ev->type != SDL_KEYDOWN || ev->key.repeat || !ui_rp_on(is))
++        return 0;
++    k = ev->key.keysym.sym;
++    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
++        stream_seek(is, (int64_t)(is->ui_rp_pos * AV_TIME_BASE), 0, 0);
++        ui_rp_done(is);
++        return 1;
++    }
++    if (k == SDLK_ESCAPE) {
++        ui_rp_done(is);
++        return 1;
++    }
++    return 0;
 +}
 +
 +/* A click: on the x it is declined, on the rest of the card the file goes to the place. Returns 1 if the click was used. */
@@ -23263,7 +23319,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +26056,106 @@
+@@ -3274,86 +26112,108 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -23282,6 +23338,8 @@
 +            break;
          case SDL_KEYDOWN:
 -            if (exit_on_keydown || event.key.keysym.sym == SDLK_ESCAPE || event.key.keysym.sym == SDLK_q) {
++            if (ui_rp_key(cur_stream, &event))      /* v94c: the resume card takes Enter and Esc while it is up */
++                break;
 +            if (ui_tv_key(cur_stream, &event)) {    /* v37: the tiled view uses the keys (the letters are the search) */
 +                cur_stream->force_refresh = 1;
 +                break;
@@ -23420,7 +23478,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +26172,86 @@
+@@ -3370,40 +26230,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -23519,7 +23577,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +26288,23 @@
+@@ -3440,9 +26346,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -23543,7 +23601,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +26314,32 @@
+@@ -3452,9 +26372,32 @@
              }
              break;
          case SDL_QUIT:
@@ -23577,7 +23635,7 @@
          default:
              break;
          }
-@@ -3524,17 +26409,70 @@
+@@ -3524,17 +26467,70 @@
      return 0;
  }
  
@@ -23655,7 +23713,7 @@
  
      return 0;
  }
-@@ -3678,13 +26616,7 @@
+@@ -3678,13 +26674,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -23670,7 +23728,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,6 +26632,24 @@
+@@ -3700,6 +26690,24 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -23695,7 +23753,7 @@
      if (SDL_Init (flags)) {
          av_log(NULL, AV_LOG_FATAL, "Could not initialize SDL - %s\n", SDL_GetError());
          av_log(NULL, AV_LOG_FATAL, "(Did you set the DISPLAY variable?)\n");
-@@ -3717,40 +26667,154 @@
+@@ -3717,40 +26725,154 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
