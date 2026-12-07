@@ -525,6 +525,7 @@ static void ui_pip_tick(void);
 static int  ui_pip_event(SDL_Event *ev);
 static void ui_pip_free_window(Tab *t);
 static void ui_pip_placeholder(VideoState *is);
+static void ui_pip_standin(VideoState *is);     /* v96c */
 static int  ui_pip_music_now(VideoState *is);   /* v95b */
 static int  ui_pip_hover_any(void);             /* v95b */
 static int ui_pip_thbusy = 0;           /* v95b: 1 while the seek bar of a PiP window is hovered: the seek previews belong to its stream, the shown tab does not take them back */
@@ -1191,6 +1192,8 @@ static SDL_Rect ui_live_rect;           /* where the video is drawn full screen 
 static int ui_live_ok = 0;              /* 1 = the frame on screen was copied into ui_live_tex in this drawing */
 static SDL_Texture *ui_live_tex = NULL; /* the frame on screen, as a picture of its own for the tile */
 static int ui_live_w = 0, ui_live_h = 0;
+static int ui_live_note = 0;            /* v96c: 1 = ui_live_tex holds the PiP note (not a video frame) */
+static int ui_flow_n;                   /* v96c: (defined further down; the menu drawing above it clears it too) */
 static void ui_flow_swipe(VideoState *is, SDL_Event *ev, int vertical);
 static int ui_tv_on(VideoState *is);                    /* v37: the tiled queue view */
 static int ui_tv_cap(VideoState *is);
@@ -8552,6 +8555,72 @@ static void ui_drop_draw(int w, int h)
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 }
 
+/* v96c: a drag that is over the window. SDL2 tells us about a drop only when the file is let go (SDL_DROPBEGIN is posted with
+   the first file), never while it hovers, so the drop screen could not come up. On X11 the file manager talks to our window with
+   the XDND messages XdndEnter / XdndPosition (it is over us) and XdndLeave / XdndDrop (it left, or let go). SDL can hand those on
+   as SDL_SYSWMEVENT; an event filter reads them before they are queued, so nothing is left in the queue. libX11 is opened with
+   dlopen like the other X11 calls, so nothing new is linked. A Wayland session has no such message: there it stays off. */
+#ifdef SDL_VIDEO_DRIVER_X11
+static void ui_dnd_x11(const SDL_SysWMmsg *m)
+{
+    static void *xlib = NULL;
+    static unsigned long (*x_atom)(void *, const char *, int) = NULL;
+    static unsigned long a_enter = 0, a_pos = 0, a_leave = 0, a_drop = 0;
+    static int tried = 0;
+    const XClientMessageEvent *c;
+    unsigned long mt;
+
+    if (!m || m->subsystem != SDL_SYSWM_X11 || m->msg.x11.event.type != ClientMessage)
+        return;
+    c = &m->msg.x11.event.xclient;
+    if (!a_enter) {
+        if (!tried) {                           /* (looked for once) */
+            tried = 1;
+            xlib = dlopen("libX11.so.6", RTLD_LAZY);
+            if (xlib)
+                *(void **)&x_atom = dlsym(xlib, "XInternAtom");
+        }
+        if (!x_atom)
+            return;
+        a_enter = x_atom(c->display, "XdndEnter", 0);
+        a_pos = x_atom(c->display, "XdndPosition", 0);
+        a_leave = x_atom(c->display, "XdndLeave", 0);
+        a_drop = x_atom(c->display, "XdndDrop", 0);
+    }
+    mt = c->message_type;
+    if (mt == a_enter || mt == a_pos) {         /* over the window: the screen comes in (it only shows on the idle window) */
+        ui_drop_on = 1;
+        ui_drop_since = av_gettime_relative();
+    } else if (mt == a_leave || mt == a_drop) { /* gone, or let go (the file comes next) */
+        ui_drop_on = 0;
+    }
+}
+#endif
+
+static int SDLCALL ui_dnd_filter(void *data, SDL_Event *ev)
+{
+    (void)data;
+    if (ev->type != SDL_SYSWMEVENT)
+        return 1;                               /* every other event goes on as usual */
+#ifdef SDL_VIDEO_DRIVER_X11
+    ui_dnd_x11(ev->syswm.msg);
+#endif
+    return 0;                                   /* raw window system events are never queued */
+}
+
+/* v96c: what the main window draws as its picture: the same rule for the plain picture and for the menu / Preferences drawing */
+static void ui_picture_draw(VideoState *is)
+{
+    if (ui_pip_music_now(is))
+        ui_pip_placeholder(is);                 /* v95b: the music is in its PiP window */
+    else if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
+        video_audio_display(is);
+    else if (is->video_st && cur_tab->pip_win)
+        ui_pip_standin(is);                     /* v96c: the video is in its PiP window: the note stands in for it */
+    else if (is->video_st)
+        video_image_display(is);
+}
+
 static void ui_glass_frame(VideoState *is)
 {
     int ww, wh;
@@ -8567,11 +8636,11 @@ static void ui_glass_frame(VideoState *is)
     ui_live_ok = 0;                             /* set again if a video frame is copied for its tile in this drawing */
     if (!is)
         ui_blobs();
-    else if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
-        video_audio_display(is);
-    else if (is->video_st)
-        video_image_display(is);
-    if (is)
+    else
+        ui_picture_draw(is);                    /* v96c: a picture that is in a PiP window stays there (a menu does not bring it back) */
+    if (is && ui_pip_music_now(is))
+        ui_flow_n = 0;                          /* v96c: the music tiles are in the PiP window */
+    else if (is)
         ui_flow_draw(is);
     if (is)
         ui_draw(is);
@@ -11830,6 +11899,7 @@ static void ui_live_grab(VideoState *is, const SDL_Rect *rect, int flip)
     int w, h;
 
     ui_live_ok = 0;
+    ui_live_note = 0;                           /* v96c: the picture is a video frame again */
     if (!ui_flow_video(is) || !is->vid_texture || rect->w < 16 || rect->h < 16)
         return;
     ui_live_rect = *rect;
@@ -17039,14 +17109,7 @@ static void video_display(VideoState *is)
             int full_h = is->height;
 
             /* The bars float over the video, so the video uses the whole window */
-            if (ui_pip_music_now(is))
-                ui_pip_placeholder(is);         /* v95b: the music is in its PiP window */
-            else if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
-                video_audio_display(is);
-            else if (is->video_st && cur_tab->pip_win)
-                ui_pip_placeholder(is);         /* v95: the picture is in its PiP window */
-            else if (is->video_st)
-                video_image_display(is);
+            ui_picture_draw(is);                /* v96c: the same rule as the menu / Preferences drawing */
             is->height = full_h;
         }
         if (ui_pip_music_now(is))
@@ -26375,7 +26438,17 @@ static void ui_pip_tick(void)                   /* the shown tab's PiP: the loop
     ui_pip_render(t, 0);
 }
 
-/* What the main window shows in place of a picture that is in a PiP window */
+/* The note itself, drawn into a picture of w x h (the window, or the picture the tiles use) */
+static void ui_pip_note(int w, int h)
+{
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    ui_pip_glyph(w / 2, h / 2 - 40, 2.6, 245, 245, 245, 110);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    ui_label_c(w / 2, h / 2 + 6, "Playing in picture in picture", 18, 235, 235, 235, 200);
+    ui_label_c(w / 2, h / 2 + 34, "Click its PiP icon in the tab to bring it back", 13, 235, 235, 235, 120);
+}
+
+/* What the main window shows in place of music that is in a PiP window (its tiles are in the PiP) */
 static void ui_pip_placeholder(VideoState *is)
 {
     int w, h;
@@ -26383,11 +26456,54 @@ static void ui_pip_placeholder(VideoState *is)
     if (!cur_tab->window)
         return;
     SDL_GetWindowSize(cur_tab->window, &w, &h);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    ui_pip_glyph(w / 2, h / 2 - 40, 2.6, 245, 245, 245, 110);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
-    ui_label_c(w / 2, h / 2 + 6, "Playing in picture in picture", 18, 235, 235, 235, 200);
-    ui_label_c(w / 2, h / 2 + 34, "Click its PiP icon in the tab to bring it back", 13, 235, 235, 235, 120);
+    ui_pip_note(w, h);
+}
+
+/* v96c: what stands in for a video's picture while the video is in its PiP window. It is the same kind of thing the video is:
+   a picture in ui_live_tex at the place the video would be drawn (ui_live_rect). The full window draws it there; the
+   Stripfilm, the tiles and their strip use it as the playing item's tile (ui_live_ok), so every move between the views is
+   the one the video makes, only with the note inside. The note is drawn once; the texture is redrawn if its size changes. */
+static void ui_pip_standin(VideoState *is)
+{
+    SDL_Rect rect;
+    SDL_Texture *prev;
+    AVCodecParameters *cp = is->video_st->codecpar;
+    int w, h;
+
+    ui_live_ok = 0;
+    calculate_display_rect(&rect, is->xleft, is->ytop, is->width, is->height,
+                           cp->width > 0 ? cp->width : 16, cp->height > 0 ? cp->height : 9, cp->sample_aspect_ratio);
+    if (rect.w < 16 || rect.h < 16)
+        return;
+    w = FFMIN(rect.w, 1920);
+    h = (int)((double)w * rect.h / rect.w);
+    if (!ui_live_tex || ui_live_w != w || ui_live_h != h) {
+        if (ui_live_tex)
+            SDL_DestroyTexture(ui_live_tex);
+        ui_live_tex = ui_make_target(w, h);
+        ui_live_w = w;
+        ui_live_h = h;
+        ui_live_note = 0;
+        if (ui_live_tex)
+            SDL_SetTextureBlendMode(ui_live_tex, SDL_BLENDMODE_BLEND);
+    }
+    if (!ui_live_tex)
+        return;
+    if (!ui_live_note) {
+        prev = SDL_GetRenderTarget(renderer);
+        SDL_SetRenderTarget(renderer, ui_live_tex);
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+        SDL_SetRenderDrawColor(renderer, 14, 14, 16, 255);      /* a very dark panel: it is the video's shape on the black window */
+        SDL_RenderClear(renderer);
+        ui_pip_note(w, h);
+        SDL_SetRenderTarget(renderer, prev);
+        ui_live_note = 1;
+    }
+    ui_live_rect = rect;
+    if (ui_flow_video(is))
+        ui_live_ok = 1;                         /* the queue views draw it as the tile of the playing item */
+    else
+        SDL_RenderCopy(renderer, ui_live_tex, NULL, &rect);     /* the full window: in the video's place */
 }
 
 /* v96: the title of the window (what the dock and the window switcher show): the name of what plays; with more than one tab
@@ -28131,7 +28247,7 @@ static void ui_drop_event(SDL_Event *ev, VideoState *shown)
     if (ev->type == SDL_DROPBEGIN || ev->type == SDL_DROPCOMPLETE) {
         ui_drop_slot = -1;                      /* a new drop starts, or this one is over */
         ui_drop_n = 0;
-        ui_drop_on = ev->type == SDL_DROPBEGIN && !shown;   /* v96b: the drop screen: only for an idle window */
+        ui_drop_on = 0;                         /* v96c: SDL posts this with the first file (the drag is over): the screen is lit by the drag hook */
         ui_drop_since = av_gettime_relative();
         return;
     }
@@ -29061,7 +29177,8 @@ int main(int argc, char **argv)
         exit(1);
     }
 
-    SDL_EventState(SDL_SYSWMEVENT, SDL_IGNORE);
+    SDL_EventState(SDL_SYSWMEVENT, SDL_ENABLE);     /* v96c: read by the filter only (the drag over the window), never queued */
+    SDL_SetEventFilter(ui_dnd_filter, NULL);
     SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
 
     if (!display_disable) {

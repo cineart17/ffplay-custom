@@ -97,7 +97,7 @@
  static int exit_on_keydown;
  static int exit_on_mousedown;
  static int loop = 1;
-@@ -352,15 +384,213 @@
+@@ -352,15 +384,214 @@
  static int filter_nbthreads = 0;
  
  /* current context */
@@ -243,6 +243,7 @@
 +static int  ui_pip_event(SDL_Event *ev);
 +static void ui_pip_free_window(Tab *t);
 +static void ui_pip_placeholder(VideoState *is);
++static void ui_pip_standin(VideoState *is);     /* v96c */
 +static int  ui_pip_music_now(VideoState *is);   /* v95b */
 +static int  ui_pip_hover_any(void);             /* v95b */
 +static int ui_pip_thbusy = 0;           /* v95b: 1 while the seek bar of a PiP window is hovered: the seek previews belong to its stream, the shown tab does not take them back */
@@ -316,7 +317,7 @@
  
  static const struct TextureFormatEntry {
      enum AVPixelFormat format;
-@@ -947,6 +1177,55 @@
+@@ -947,6 +1178,57 @@
  #endif
  }
  
@@ -334,6 +335,8 @@
 +static int ui_live_ok = 0;              /* 1 = the frame on screen was copied into ui_live_tex in this drawing */
 +static SDL_Texture *ui_live_tex = NULL; /* the frame on screen, as a picture of its own for the tile */
 +static int ui_live_w = 0, ui_live_h = 0;
++static int ui_live_note = 0;            /* v96c: 1 = ui_live_tex holds the PiP note (not a video frame) */
++static int ui_flow_n;                   /* v96c: (defined further down; the menu drawing above it clears it too) */
 +static void ui_flow_swipe(VideoState *is, SDL_Event *ev, int vertical);
 +static int ui_tv_on(VideoState *is);                    /* v37: the tiled queue view */
 +static int ui_tv_cap(VideoState *is);
@@ -372,7 +375,7 @@
  static void video_image_display(VideoState *is)
  {
      Frame *vp;
-@@ -1011,7 +1290,13 @@
+@@ -1011,7 +1293,13 @@
          vp->flip_v = vp->frame->linesize[0] < 0;
      }
  
@@ -387,7 +390,7 @@
      set_sdl_yuv_conversion_mode(NULL);
      if (sp) {
  #if USE_ONEPASS_SUBTITLE_RENDER
-@@ -1037,6 +1322,9 @@
+@@ -1037,6 +1325,9 @@
      return a < 0 ? a%b + b : a%b;
  }
  
@@ -397,7 +400,7 @@
  static void video_audio_display(VideoState *s)
  {
      int i, i_start, x, y1, y, ys, delay, n, nb_display_channels;
-@@ -1044,6 +1332,9 @@
+@@ -1044,6 +1335,9 @@
      int64_t time_diff;
      int rdft_bits, nb_freq;
  
@@ -407,7 +410,7 @@
      for (rdft_bits = 1; (1 << rdft_bits) < 2 * s->height; rdft_bits++)
          ;
      nb_freq = 1 << (rdft_bits - 1);
-@@ -1200,7 +1491,7 @@
+@@ -1200,7 +1494,7 @@
      switch (codecpar->codec_type) {
      case AVMEDIA_TYPE_AUDIO:
          decoder_abort(&is->auddec, &is->sampq);
@@ -416,7 +419,7 @@
          decoder_destroy(&is->auddec);
          swr_free(&is->swr_ctx);
          av_freep(&is->audio_buf1);
-@@ -1282,15 +1573,676 @@
+@@ -1282,15 +1576,676 @@
      av_free(is);
  }
  
@@ -1095,7 +1098,7 @@
      uninit_opts();
      av_freep(&vfilters_list);
      avformat_network_deinit();
-@@ -1298,7 +2250,7 @@
+@@ -1298,7 +2253,7 @@
          printf("\n");
      SDL_Quit();
      av_log(NULL, AV_LOG_QUIET, "%s", "");
@@ -1104,7 +1107,7 @@
  }
  
  static void sigterm_handler(int sig)
-@@ -1318,6 +2270,121 @@
+@@ -1318,6 +2273,121 @@
      default_height = rect.h;
  }
  
@@ -1226,7 +1229,7 @@
  static int video_open(VideoState *is)
  {
      int w,h;
-@@ -1327,13 +2394,44 @@
+@@ -1327,13 +2397,44 @@
  
      if (!window_title)
          window_title = input_filename;
@@ -1277,7 +1280,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2439,14648 @@
+@@ -1341,19 +2442,14708 @@
      return 0;
  }
  
@@ -3805,7 +3808,7 @@
 +        break;
 +    }
 +}
-+
+ 
 +static float ui_ic_dist(const UiStroke *s, float px, float py)
 +{
 +    if (!s->arc) {
@@ -4020,8 +4023,9 @@
 +    if (!ui_bd_tex)
 +        return;
 +    SDL_SetRenderTarget(renderer, ui_bd_tex);
-+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-+    SDL_RenderClear(renderer);
+     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+     SDL_RenderClear(renderer);
+-    if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
 +    SDL_RenderCopyEx(renderer, is->vid_texture, NULL, NULL, 0, NULL, flip ? SDL_FLIP_VERTICAL : 0);
 +    ok = SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_ARGB8888, px, TW * 4) == 0;
 +    SDL_SetRenderTarget(renderer, prev);
@@ -7231,7 +7235,7 @@
 +    }
 +    if (ev->type == SDL_MOUSEMOTION && ui_cp_drag) {
 +        SDL_Rect q;
- 
++
 +        if (ui_pg_picker_rect(&q)) {
 +            UiCpGeom G;
 +
@@ -7398,6 +7402,73 @@
 +    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 +}
 +
++/* v96c: a drag that is over the window. SDL2 tells us about a drop only when the file is let go (SDL_DROPBEGIN is posted with
++   the first file), never while it hovers, so the drop screen could not come up. On X11 the file manager talks to our window with
++   the XDND messages XdndEnter / XdndPosition (it is over us) and XdndLeave / XdndDrop (it left, or let go). SDL can hand those on
++   as SDL_SYSWMEVENT; an event filter reads them before they are queued, so nothing is left in the queue. libX11 is opened with
++   dlopen like the other X11 calls, so nothing new is linked. A Wayland session has no such message: there it stays off. */
++#ifdef SDL_VIDEO_DRIVER_X11
++static void ui_dnd_x11(const SDL_SysWMmsg *m)
++{
++    static void *xlib = NULL;
++    static unsigned long (*x_atom)(void *, const char *, int) = NULL;
++    static unsigned long a_enter = 0, a_pos = 0, a_leave = 0, a_drop = 0;
++    static int tried = 0;
++    const XClientMessageEvent *c;
++    unsigned long mt;
++
++    if (!m || m->subsystem != SDL_SYSWM_X11 || m->msg.x11.event.type != ClientMessage)
++        return;
++    c = &m->msg.x11.event.xclient;
++    if (!a_enter) {
++        if (!tried) {                           /* (looked for once) */
++            tried = 1;
++            xlib = dlopen("libX11.so.6", RTLD_LAZY);
++            if (xlib)
++                *(void **)&x_atom = dlsym(xlib, "XInternAtom");
++        }
++        if (!x_atom)
++            return;
++        a_enter = x_atom(c->display, "XdndEnter", 0);
++        a_pos = x_atom(c->display, "XdndPosition", 0);
++        a_leave = x_atom(c->display, "XdndLeave", 0);
++        a_drop = x_atom(c->display, "XdndDrop", 0);
++    }
++    mt = c->message_type;
++    if (mt == a_enter || mt == a_pos) {         /* over the window: the screen comes in (it only shows on the idle window) */
++        ui_drop_on = 1;
++        ui_drop_since = av_gettime_relative();
++    } else if (mt == a_leave || mt == a_drop) { /* gone, or let go (the file comes next) */
++        ui_drop_on = 0;
++    }
++}
++#endif
++
++static int SDLCALL ui_dnd_filter(void *data, SDL_Event *ev)
++{
++    (void)data;
++    if (ev->type != SDL_SYSWMEVENT)
++        return 1;                               /* every other event goes on as usual */
++#ifdef SDL_VIDEO_DRIVER_X11
++    ui_dnd_x11(ev->syswm.msg);
++#endif
++    return 0;                                   /* raw window system events are never queued */
++}
++
++/* v96c: what the main window draws as its picture: the same rule for the plain picture and for the menu / Preferences drawing */
++static void ui_picture_draw(VideoState *is)
++{
++    if (ui_pip_music_now(is))
++        ui_pip_placeholder(is);                 /* v95b: the music is in its PiP window */
++    else if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
+         video_audio_display(is);
++    else if (is->video_st && cur_tab->pip_win)
++        ui_pip_standin(is);                     /* v96c: the video is in its PiP window: the note stands in for it */
+     else if (is->video_st)
+         video_image_display(is);
+-    SDL_RenderPresent(renderer);
++}
++
 +static void ui_glass_frame(VideoState *is)
 +{
 +    int ww, wh;
@@ -7408,18 +7479,16 @@
 +    /* Draw the picture into a texture first, so it can be blurred for the glass */
 +    if (ui_scene_tex)
 +        SDL_SetRenderTarget(renderer, ui_scene_tex);
-     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-     SDL_RenderClear(renderer);
--    if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
++    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
++    SDL_RenderClear(renderer);
 +    ui_live_ok = 0;                             /* set again if a video frame is copied for its tile in this drawing */
 +    if (!is)
 +        ui_blobs();
-+    else if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
-         video_audio_display(is);
-     else if (is->video_st)
-         video_image_display(is);
--    SDL_RenderPresent(renderer);
-+    if (is)
++    else
++        ui_picture_draw(is);                    /* v96c: a picture that is in a PiP window stays there (a menu does not bring it back) */
++    if (is && ui_pip_music_now(is))
++        ui_flow_n = 0;                          /* v96c: the music tiles are in the PiP window */
++    else if (is)
 +        ui_flow_draw(is);
 +    if (is)
 +        ui_draw(is);
@@ -10678,6 +10747,7 @@
 +    int w, h;
 +
 +    ui_live_ok = 0;
++    ui_live_note = 0;                           /* v96c: the picture is a video frame again */
 +    if (!ui_flow_video(is) || !is->vid_texture || rect->w < 16 || rect->h < 16)
 +        return;
 +    ui_live_rect = *rect;
@@ -15887,14 +15957,7 @@
 +            int full_h = is->height;
 +
 +            /* The bars float over the video, so the video uses the whole window */
-+            if (ui_pip_music_now(is))
-+                ui_pip_placeholder(is);         /* v95b: the music is in its PiP window */
-+            else if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
-+                video_audio_display(is);
-+            else if (is->video_st && cur_tab->pip_win)
-+                ui_pip_placeholder(is);         /* v95: the picture is in its PiP window */
-+            else if (is->video_st)
-+                video_image_display(is);
++            ui_picture_draw(is);                /* v96c: the same rule as the menu / Preferences drawing */
 +            is->height = full_h;
 +        }
 +        if (ui_pip_music_now(is))
@@ -15932,7 +15995,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +17183,14 @@
+@@ -1456,9 +17246,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -15947,7 +16010,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +17199,20 @@
+@@ -1467,6 +17262,20 @@
      }
  }
  
@@ -15968,7 +16031,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +17240,11 @@
+@@ -1494,9 +17303,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -15983,7 +16046,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +17329,7 @@
+@@ -1581,7 +17392,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -15992,7 +16055,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +17347,12 @@
+@@ -1599,9 +17410,12 @@
              if (is->paused)
                  goto display;
  
@@ -16006,7 +16069,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +17371,7 @@
+@@ -1620,7 +17434,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -16015,7 +16078,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1757,6 +17508,30 @@
+@@ -1757,6 +17571,30 @@
      return 0;
  }
  
@@ -16046,7 +16109,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +17547,11 @@
+@@ -1772,6 +17610,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -16058,7 +16121,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +17821,11 @@
+@@ -2041,6 +17884,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -16070,7 +16133,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2049,7 +17834,9 @@
+@@ -2049,7 +17897,9 @@
                                     frame->format, frame->ch_layout.nb_channels)    ||
                      av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
                      is->audio_filter_src.freq           != frame->sample_rate ||
@@ -16081,7 +16144,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,8 +17854,26 @@
+@@ -2067,8 +17917,26 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -16110,7 +16173,7 @@
                  }
  
              if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
-@@ -2081,6 +17886,12 @@
+@@ -2081,6 +17949,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -16123,7 +16186,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2410,9 +18221,10 @@
+@@ -2410,9 +18284,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -16135,7 +16198,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +18242,7 @@
+@@ -2430,7 +18305,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -16144,7 +16207,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2451,12 +18263,24 @@
+@@ -2451,12 +18326,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -16171,7 +16234,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +18289,8 @@
+@@ -2465,7 +18352,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -16181,7 +16244,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +18494,8 @@
+@@ -2669,7 +18557,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -16191,7 +16254,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +18560,15 @@
+@@ -2734,6 +18623,15 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -16207,7 +16270,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +18684,7 @@
+@@ -2849,6 +18747,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -16215,7 +16278,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +18782,10 @@
+@@ -2946,6 +18845,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -16226,7 +16289,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +18805,19 @@
+@@ -2965,6 +18868,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -16246,7 +16309,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +18853,14 @@
+@@ -3000,8 +18916,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -16263,7 +16326,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +18916,11 @@
+@@ -3057,6 +18979,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -16275,7 +16338,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +18975,17 @@
+@@ -3111,8 +19038,17 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -16294,7 +16357,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +18997,7 @@
+@@ -3124,7 +19060,7 @@
      return is;
  }
  
@@ -16303,7 +16366,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +19076,83 @@
+@@ -3203,13 +19139,83 @@
  }
  
  
@@ -16360,8 +16423,9 @@
 +        ui_pip_left_fs();
 +    if (!is_full_screen && ui_maxed)
 +        ui_max_set(1);
-+}
-+
+ }
+ 
+-static void toggle_audio_display(VideoState *is)
 +/* A double tap in the picture: window or filled window -> complete full screen (no bars at all) -> the filled window,
 +   with the title bar and the panel of the window manager, where the corners can be dragged -> complete full screen... */
 +static void ui_fs_cycle(VideoState *is)
@@ -16382,14 +16446,13 @@
 +        is_full_screen = 1;
 +        SDL_SetWindowFullscreen(cur_tab->window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 +    }
- }
- 
--static void toggle_audio_display(VideoState *is)
++}
++
 +static av_unused void toggle_audio_display(VideoState *is)
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +19164,5155 @@
+@@ -3221,24 +19227,5155 @@
      }
  }
  
@@ -21548,7 +21611,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +24340,4114 @@
+@@ -3266,6 +24403,4167 @@
  }
  
  /* handle an event sent by the GUI */
@@ -23587,7 +23650,17 @@
 +    ui_pip_render(t, 0);
 +}
 +
-+/* What the main window shows in place of a picture that is in a PiP window */
++/* The note itself, drawn into a picture of w x h (the window, or the picture the tiles use) */
++static void ui_pip_note(int w, int h)
++{
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++    ui_pip_glyph(w / 2, h / 2 - 40, 2.6, 245, 245, 245, 110);
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
++    ui_label_c(w / 2, h / 2 + 6, "Playing in picture in picture", 18, 235, 235, 235, 200);
++    ui_label_c(w / 2, h / 2 + 34, "Click its PiP icon in the tab to bring it back", 13, 235, 235, 235, 120);
++}
++
++/* What the main window shows in place of music that is in a PiP window (its tiles are in the PiP) */
 +static void ui_pip_placeholder(VideoState *is)
 +{
 +    int w, h;
@@ -23595,11 +23668,54 @@
 +    if (!cur_tab->window)
 +        return;
 +    SDL_GetWindowSize(cur_tab->window, &w, &h);
-+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-+    ui_pip_glyph(w / 2, h / 2 - 40, 2.6, 245, 245, 245, 110);
-+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
-+    ui_label_c(w / 2, h / 2 + 6, "Playing in picture in picture", 18, 235, 235, 235, 200);
-+    ui_label_c(w / 2, h / 2 + 34, "Click its PiP icon in the tab to bring it back", 13, 235, 235, 235, 120);
++    ui_pip_note(w, h);
++}
++
++/* v96c: what stands in for a video's picture while the video is in its PiP window. It is the same kind of thing the video is:
++   a picture in ui_live_tex at the place the video would be drawn (ui_live_rect). The full window draws it there; the
++   Stripfilm, the tiles and their strip use it as the playing item's tile (ui_live_ok), so every move between the views is
++   the one the video makes, only with the note inside. The note is drawn once; the texture is redrawn if its size changes. */
++static void ui_pip_standin(VideoState *is)
++{
++    SDL_Rect rect;
++    SDL_Texture *prev;
++    AVCodecParameters *cp = is->video_st->codecpar;
++    int w, h;
++
++    ui_live_ok = 0;
++    calculate_display_rect(&rect, is->xleft, is->ytop, is->width, is->height,
++                           cp->width > 0 ? cp->width : 16, cp->height > 0 ? cp->height : 9, cp->sample_aspect_ratio);
++    if (rect.w < 16 || rect.h < 16)
++        return;
++    w = FFMIN(rect.w, 1920);
++    h = (int)((double)w * rect.h / rect.w);
++    if (!ui_live_tex || ui_live_w != w || ui_live_h != h) {
++        if (ui_live_tex)
++            SDL_DestroyTexture(ui_live_tex);
++        ui_live_tex = ui_make_target(w, h);
++        ui_live_w = w;
++        ui_live_h = h;
++        ui_live_note = 0;
++        if (ui_live_tex)
++            SDL_SetTextureBlendMode(ui_live_tex, SDL_BLENDMODE_BLEND);
++    }
++    if (!ui_live_tex)
++        return;
++    if (!ui_live_note) {
++        prev = SDL_GetRenderTarget(renderer);
++        SDL_SetRenderTarget(renderer, ui_live_tex);
++        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
++        SDL_SetRenderDrawColor(renderer, 14, 14, 16, 255);      /* a very dark panel: it is the video's shape on the black window */
++        SDL_RenderClear(renderer);
++        ui_pip_note(w, h);
++        SDL_SetRenderTarget(renderer, prev);
++        ui_live_note = 1;
++    }
++    ui_live_rect = rect;
++    if (ui_flow_video(is))
++        ui_live_ok = 1;                         /* the queue views draw it as the tile of the playing item */
++    else
++        SDL_RenderCopy(renderer, ui_live_tex, NULL, &rect);     /* the full window: in the video's place */
 +}
 +
 +/* v96: the title of the window (what the dock and the window switcher show): the name of what plays; with more than one tab
@@ -25343,7 +25459,7 @@
 +    if (ev->type == SDL_DROPBEGIN || ev->type == SDL_DROPCOMPLETE) {
 +        ui_drop_slot = -1;                      /* a new drop starts, or this one is over */
 +        ui_drop_n = 0;
-+        ui_drop_on = ev->type == SDL_DROPBEGIN && !shown;   /* v96b: the drop screen: only for an idle window */
++        ui_drop_on = 0;                         /* v96c: SDL posts this with the first file (the drag is over): the screen is lit by the drag hook */
 +        ui_drop_since = av_gettime_relative();
 +        return;
 +    }
@@ -25663,7 +25779,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +28456,110 @@
+@@ -3274,86 +28572,110 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -25824,7 +25940,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +28576,86 @@
+@@ -3370,40 +28692,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -25923,7 +26039,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +28692,23 @@
+@@ -3440,9 +28808,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -25947,7 +26063,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +28718,32 @@
+@@ -3452,9 +28834,32 @@
              }
              break;
          case SDL_QUIT:
@@ -25981,7 +26097,7 @@
          default:
              break;
          }
-@@ -3524,17 +28813,70 @@
+@@ -3524,17 +28929,70 @@
      return 0;
  }
  
@@ -26059,7 +26175,7 @@
  
      return 0;
  }
-@@ -3678,13 +29020,7 @@
+@@ -3678,13 +29136,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -26074,7 +26190,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,6 +29036,25 @@
+@@ -3700,13 +29152,33 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -26100,7 +26216,16 @@
      if (SDL_Init (flags)) {
          av_log(NULL, AV_LOG_FATAL, "Could not initialize SDL - %s\n", SDL_GetError());
          av_log(NULL, AV_LOG_FATAL, "(Did you set the DISPLAY variable?)\n");
-@@ -3717,40 +29072,154 @@
+         exit(1);
+     }
+ 
+-    SDL_EventState(SDL_SYSWMEVENT, SDL_IGNORE);
++    SDL_EventState(SDL_SYSWMEVENT, SDL_ENABLE);     /* v96c: read by the filter only (the drag over the window), never queued */
++    SDL_SetEventFilter(ui_dnd_filter, NULL);
+     SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
+ 
+     if (!display_disable) {
+@@ -3717,40 +29189,154 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
