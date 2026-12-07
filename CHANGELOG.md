@@ -2,6 +2,26 @@
 
 - v95b: PiP corner resize, seek bar and volume slider in the PiP, PiP for songs, tab switching fixes. The PiP window resizes from its corners only and keeps its shape, like the old miniplayer (diagonal arrows over a corner). The cursor no longer hides while it is over a PiP window. PiP foot: the seek bar along the bottom (no knob; it thickens under the mouse) shows the exact time under the mouse, with the preview picture when the window is big enough, and a volume slider at its right end in wider windows. The wheel changes the volume, left and right seek 10 s (or change song). A tab in the background gets its own previews while its PiP seek bar is hovered. Songs have a PiP: the music tiles. Swipe them (drag, or two fingers sideways, they scroll freely and settle on an item), tap a tile to play it, tap the middle one to pause; a press that is not on a tile moves the window. The main window shows the same note as for a video. Switching tabs: a song's tab keeps its queue view (tiles) on all the time, and it was carried over to the next tab, so a video opened as small tiles. The queue view now belongs to each tab. The row of tiles no longer glides from the other tab's place, the backdrop colours are taken again, the pause view of one tab is not mixed up with the next one's, and the seek previews of a tab come back after another tab or a PiP used them.
 - v95: picture in picture per tab, tab mute icons, the tab's right-click menu, drag to reorder. Picture in picture, one window per tab: a video tab leaves the main window for its own small borderless window (on top, resizable, dragged by the picture, remembers its place). The main window shows a note in its place. PiP header: Play / Pause, speaker, Back to tab and Close (closes the tab it came from; the only tab goes to its idle screen). A right click on the header opens the window manager's menu, as on the main window. A progress line along the foot seeks. The tab strip: the PiP sign sits on the focused tab and shows on other tabs under the mouse (pink while that tab is in PiP); a speaker on audible tabs, struck through when muted, a click mutes that tab. Tabs are 110 px wide at least. Tab Options: Continue in PiP when switching tabs (always off in a new tab, not saved): leaving the tab moves it to PiP, showing it again brings the picture back. A tab in PiP is never paused by switching. Right click on a tab: Picture in picture, Mute tab, New tab, Close tab, Close other tabs. Drag a tab sideways to reorder. Tabs layout: the whole-window PiP button is gone and the gear sits next to full screen. Classic keeps the old button.
+## v96
+
+### Added
+- Picture in picture button in the transport row, between Shuffle and the speaker: sends the tab to its own small window and back.
+- New icons: house (Home), picture in picture, plus.
+- Window title follows what plays; with more than one tab open it reads "ffplay-custom : Multiple Tabs".
+- Mouse wheel over the hue strip of the colour picker turns the hue.
+- The scroll bar of the small tiles can be taken and dragged: thumb grabs where it is, clicking the track jumps. It thickens and brightens under the mouse.
+
+### Changed
+- Tab right-click menu redone: larger rows, an icon in front of each, wider card, rows in three groups (PiP and Mute, New tab, Close tab and Close other tabs) split by a thin line.
+- New tabs open to the right of the tab that is shown (or the one a fast + click is already going to).
+- Playback panel shows three tab options instead of four; "Resume from last position" now lives in Preferences only (Preferences > Resume files decides).
+- Preferences: a slider under the mouse always takes the wheel; the page scrolls anywhere else. The Home button row uses the house icon.
+- Small tiles to Stripfilm transition: the tiles of all fade out first, then the strip comes in. The fade now comes after the hover brightening, so a tile under the mouse no longer stays behind as a ghost.
+
+### Fixed
+- File picker scroll bar is let go when the mouse button comes up (it used to stay stuck to the mouse).
+- No live preview starts under the mouse while the view is changing between tiles and Stripfilm.
+
 ## v90c
 
 - Open Media: the header is split in two. The folder tree has its own header with the title; the list has floating pills (back/forward/up, path, Sort, list/grid, search, close) and its rows scroll behind them.

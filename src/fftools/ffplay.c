@@ -1204,6 +1204,18 @@ static void ui_tv_draw(VideoState *is);
 static int ui_tv_click(VideoState *is, int x, int y);
 static int ui_tv_motion(VideoState *is, int x, int y);
 static int ui_tv_release(VideoState *is, int x, int y);
+static int ui_tab_pip_show(Tab *t);                     /* v96 */
+static void ui_pip_toggle_tab(Tab *t);                  /* v96 */
+static void ui_pip_toggle(VideoState *is);              /* v96 */
+static void ui_set_title(const char *t);                /* v96: the window title ("ffplay-custom : Multiple Tabs" with several tabs) */
+static void ui_title_show(void);
+/* v96: how far the strip is in (0 to 1), later than the layout itself: the tiles of all are gone first, then the strip comes in */
+static double ui_sf_stage(double p)
+{
+    double t = av_clipd((p - 0.4) / 0.6, 0.0, 1.0);
+
+    return t * t * (3.0 - 2.0 * t);
+}
 static int ui_tvc_open = 0;                             /* v39: the right-click menu of a tile is showing */
 static void ui_pv_request(const char *path);            /* the tile that plays while the mouse rests on it */
 static void ui_tv_hover_preview(int hs, int hi, int64_t now);
@@ -2376,7 +2388,7 @@ static int video_open(VideoState *is)
 
     if (!window_title)
         window_title = input_filename;
-    SDL_SetWindowTitle(cur_tab->window, window_title);
+    ui_set_title(window_title);
 
     {
         int tiled = 0, cw = 0, ch = 0;
@@ -4529,6 +4541,7 @@ enum { UI_IC_OPEN, UI_IC_FOLDER, UI_IC_FILE, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR
        UI_IC_TRI_R, UI_IC_TRI_D, UI_IC_VIDEO, UI_IC_MUSIC, UI_IC_USB, UI_IC_DISK, UI_IC_PLAYLIST, UI_IC_PLNEW,      /* v54 */
        UI_IC_TSIZE,                             /* v76 */
        UI_IC_SPEED,                             /* v93 */
+       UI_IC_HOME, UI_IC_PIP, UI_IC_PLUS,       /* v96 */
        UI_IC_N };
 #define UI_IC_MAXS 80
 typedef struct { float a, b, c, d, e, f; int arc; } UiStroke;       /* a line (a,b to c,d) or an arc (centre a,b, radius c, angles e to f) */
@@ -4821,6 +4834,30 @@ static void ui_icon_build(int id)
         ic_seg(3.5f, 14, 5.5f, 14);
         ic_seg(18.5f, 14, 20.5f, 14);
         ic_seg(12, 14, 16.5f, 8.5f);
+        break;
+    case UI_IC_HOME:                            /* v96: a house: the roof, the walls and a door */
+        ic_seg(3, 11.5f, 12, 4);
+        ic_seg(12, 4, 21, 11.5f);
+        ic_seg(5.5f, 10, 5.5f, 20);
+        ic_seg(5.5f, 20, 18.5f, 20);
+        ic_seg(18.5f, 20, 18.5f, 10);
+        ic_seg(10, 20, 10, 14.5f);
+        ic_seg(10, 14.5f, 14, 14.5f);
+        ic_seg(14, 14.5f, 14, 20);
+        break;
+    case UI_IC_PIP:                             /* v96: a window with a small window in its corner */
+        ic_seg(3, 5.5f, 21, 5.5f);
+        ic_seg(3, 18.5f, 21, 18.5f);
+        ic_seg(3, 5.5f, 3, 18.5f);
+        ic_seg(21, 5.5f, 21, 18.5f);
+        ic_seg(12, 11.5f, 18, 11.5f);
+        ic_seg(12, 15.5f, 18, 15.5f);
+        ic_seg(12, 11.5f, 12, 15.5f);
+        ic_seg(18, 11.5f, 18, 15.5f);
+        break;
+    case UI_IC_PLUS:                            /* v96 */
+        ic_seg(12, 5, 12, 19);
+        ic_seg(5, 12, 19, 12);
         break;
     case UI_IC_MOON:
         ic_arc(12, 12, 9, 5, 265);
@@ -7950,7 +7987,7 @@ static void ui_prefs_draw(void)
         static const int pic[UI_PREF_ROWS] = { UI_IC_VOLUME, UI_IC_EYE, UI_IC_EXPAND, UI_IC_DROP,
                                                UI_IC_BOOKMARK, UI_IC_EXIT, UI_IC_MOUSE, UI_IC_FADE, UI_IC_MOON,
                                                UI_IC_DROP, UI_IC_EXPAND, UI_IC_GEAR, UI_IC_DROP, UI_IC_SKIP, UI_IC_FILE,
-                                               UI_IC_BOOKMARK, UI_IC_OPEN, UI_IC_BOOKMARK, UI_IC_BOOKMARK, UI_IC_VIDEO };
+                                               UI_IC_HOME, UI_IC_OPEN, UI_IC_BOOKMARK, UI_IC_BOOKMARK, UI_IC_VIDEO };    /* v96: row 15 (Home button) is the house */
         double hv;
         int nudge, gr;
 
@@ -8170,6 +8207,25 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
    goes outside the panel goes on. v83: a scrolling choice row takes the wheel and the Left/Right keys when the mouse is on it, the
    page scrolls with the wheel when it is taller than the room, and the hex field of the picker takes the keys and the typing while
    it has the focus. Returns 1 if the event was used. */
+/* v96: the wheel over the hue strip of the colour picker turns the hue (up = the way the volume swipe goes) */
+static int ui_cp_wheel_hue(double ay)
+{
+    SDL_Rect q;
+    UiCpGeom G;
+    int mx, my;
+
+    if (!ui_pg_picker_rect(&q))
+        return 0;
+    ui_cp_geom(&q, &G);
+    SDL_GetMouseState(&mx, &my);
+    if (!ui_pf_in(&G.hue, mx, my))
+        return 0;
+    ui_cp_hue = av_clipd(ui_cp_hue - ay * 6.0, 0.0, 359.99);
+    ui_cp_apply();
+    settings_save();
+    return 1;
+}
+
 static int ui_prefs_event(VideoState *is, SDL_Event *ev)
 {
     static double acc = 0.0;
@@ -8321,7 +8377,9 @@ static int ui_prefs_event(VideoState *is, SDL_Event *ev)
         }
         if (r >= 0 && ui_pref_scrolls(r)) {
             ui_sr_scroll(&ui_pref_sr[r], fabs(ax) > fabs(ay) ? ax * 52.0 : -ay * 52.0);     /* sideways, by a swipe or by the wheel */
-        } else if (r >= 0 && ui_pref_slider(r) && ui_pg_max <= 0) {
+        } else if (r >= 0 && r == UI_ROW_PICKER && ui_cp_wheel_hue(ay)) {
+            ;                                   /* v96: the wheel on the hue strip turns the hue */
+        } else if (r >= 0 && ui_pref_slider(r)) {   /* v96: a slider under the mouse always takes the wheel (the page scrolls anywhere else) */
             if (ay * acc < 0.0)
                 acc = 0.0;
             acc += ay;
@@ -9348,9 +9406,9 @@ typedef struct {
 
 static int ui_pb_vdrag = 0;     /* 1 while the volume bar is being dragged */
 
-static int ui_tabopt_n(void)    /* how many options of the tab there are (v95: four) */
+static int ui_tabopt_n(void)    /* how many options of the tab the panel shows (v96: three: Resume from last position lives in Preferences only) */
 {
-    return 4;
+    return 3;
 }
 
 /* How many streams of this kind the playing file has */
@@ -9391,8 +9449,11 @@ static int ui_pb_rows(UiPbRow *r)
         ui_pb_add(r, &n, UI_PB_SUB, 0, UI_PB_ROW);
     if (cfg_tabs) {                                         /* the options of the tab: the tabs layout only */
         ui_pb_add(r, &n, UI_PB_TABHEAD, 0, UI_PB_HEAD);
-        for (i = 0; i < ui_tabopt_n(); i++)
-            ui_pb_add(r, &n, UI_PB_OPT, i, UI_PB_ROW);
+        for (i = 0; i < ui_tabopt_n(); i++) {
+            static const int shown[3] = { 0, 1, 3 };    /* v96: close at end, pause when switching, continue in PiP */
+
+            ui_pb_add(r, &n, UI_PB_OPT, shown[i], UI_PB_ROW);
+        }
     }
     return n;
 }
@@ -9492,7 +9553,7 @@ static void ui_pb_trans_geom(const SDL_Rect *r, SDL_Rect *rep, SDL_Rect *shu, SD
     rep->h = 30;
     *shu = *rep;
     shu->x = rep->x + 54;
-    spk->x = shu->x + 66;
+    spk->x = shu->x + 54 + 38;                  /* v96: the PiP button sits between Shuffle and the speaker */
     spk->y = cy - 15;
     spk->w = 30;
     spk->h = 30;
@@ -9500,6 +9561,19 @@ static void ui_pb_trans_geom(const SDL_Rect *r, SDL_Rect *rep, SDL_Rect *shu, SD
     bar->w = FFMAX(r->x + r->w - 20 - bar->x, 40);
     bar->y = cy - 3;
     bar->h = 6;
+}
+
+/* v96: the PiP button of the transport row: before the speaker */
+static SDL_Rect ui_pb_pip_rect(const SDL_Rect *r)
+{
+    SDL_Rect rep, shu, spk, bar, q;
+
+    ui_pb_trans_geom(r, &rep, &shu, &spk, &bar);
+    q.x = shu.x + 54;
+    q.y = spk.y;
+    q.w = 30;
+    q.h = 30;
+    return q;
 }
 
 /* The volume: of the stream that plays, or of the idle tab (the next stream starts at it) */
@@ -9638,6 +9712,21 @@ static void ui_pb_transport(const SDL_Rect *r, int mx, int my)
     else
         ui_shuffle_icon(c, cy, 235, 235, 235, hot ? 220 : 150);
 
+    {                                                   /* v96: picture in picture: this tab goes to its own small window (and back) */
+        SDL_Rect pp = ui_pb_pip_rect(r);
+        int can = cfg_tabs ? ui_tab_pip_show(cur_tab) : is != NULL, lit = cfg_tabs ? cur_tab->pip_win != NULL : ui_pip;
+
+        hot = can && ui_pf_in(&pp, mx, my);
+        if (hot) {
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 28);
+            ui_pill(&pp);
+        }
+        if (lit)
+            ui_icon(UI_IC_PIP, pp.x + 6, cy, 18, vr, vg, vb, 255);
+        else
+            ui_icon(UI_IC_PIP, pp.x + 6, cy, 18, 245, 245, 245, can ? (hot ? 255 : 210) : 90);
+    }
+
     hot = ui_pf_in(&spk, mx, my) && is;                 /* the speaker: mute (nothing to mute on the idle screen) */
     ui_icon(UI_IC_VOLUME, spk.x + 6, cy, 18, 245, 245, 245, is ? (hot ? 255 : 210) : 90);
     if (is && is->muted) {
@@ -9773,13 +9862,20 @@ static void ui_pb_click(VideoState *is, const SDL_Rect *p, int x, int y)
             }
             break;
         case UI_PB_TRANSPORT: {
-            SDL_Rect rep, shu, spk, bar;
+            SDL_Rect rep, shu, spk, bar, pp = ui_pb_pip_rect(&r);
 
             ui_pb_trans_geom(&r, &rep, &shu, &spk, &bar);
             if (ui_pf_in(&rep, x, y)) {
                 q_repeat = (q_repeat + 1) % 3;
             } else if (ui_pf_in(&shu, x, y)) {
                 queue_set_shuffle(!q_shuffle);
+            } else if (ui_pf_in(&pp, x, y)) {       /* v96: picture in picture */
+                if (cfg_tabs) {
+                    if (ui_tab_pip_show(cur_tab))
+                        ui_pip_toggle_tab(cur_tab);
+                } else if (is) {
+                    ui_pip_toggle(is);
+                }
             } else if (ui_pf_in(&spk, x, y)) {
                 if (is)
                     toggle_mute(is);
@@ -14091,8 +14187,6 @@ static void ui_tv_row_draw(VideoState *is, const UiTvRow *R, int hov_sec, int ho
         if (vm && R->sec < 0 && !play)
             al = (int)(al * ep);                /* the other tiles fade in while the video shrinks */
         al = (int)(al * en);
-        if (vm)
-            al = (int)(al * ui_tile_p);         /* v59: the tiles come in with the second step (Stripfilm -> tiles of all) */
         ti = (int)(((R->sec + 1) * 1031 + item) % 4093);        /* v39: one slot for each tile */
         goal = (hov_sec == R->sec && hov_item == item) ? 1.0 : 0.0;
         lf = ui_tv_lift[ti];
@@ -14103,6 +14197,8 @@ static void ui_tv_row_draw(VideoState *is, const UiTvRow *R, int hov_sec, int ho
             ui_tv_moving = 1;
         ui_tv_lift[ti] = lf;
         al += (int)((255 - al) * lf);           /* v39: the tile under the mouse brightens like the one that plays */
+        if (vm)                                 /* v96: the fade comes after the brightening: a tile under the mouse no longer stays behind as a ghost */
+            al = (int)(al * ui_tile_p);         /* v59: the tiles come in with the second step (Stripfilm -> tiles of all) */
         md += (int)((255 - md) * lf);
         nw += (int)(nw * 0.05 * lf);
         nh += (int)(nh * 0.05 * lf);
@@ -14349,7 +14445,7 @@ static double ui_sf_smooth(double x)
 static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs, int hi)
 {
     int W = is->width, H = is->height, band_h, y0, y1, c0, k0, k1, K, dd, dn, tw, th, margin = 14;
-    double fa = ui_sf_p * ep, aw, ah, asp, bwid, bhgt, pitch, sy, cy, half, cmin, cmax, bm = av_clipd(1.0 - ui_sf_p, 0.0, 1.0);
+    double fa = ui_sf_stage(ui_sf_p) * ep, aw, ah, asp, bwid, bhgt, pitch, sy, cy, half, cmin, cmax, bm = av_clipd(1.0 - ui_sf_p, 0.0, 1.0);
     SDL_Rect bt, r, band, sfr[96];
     int sfi[96], sfn = 0;
     char name[320];
@@ -14483,8 +14579,8 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
                 ui_tv_moving = 1;
             ui_tv_lift[ti] = lf;
             selw = av_clipd(1.0 - fabs(i - ui_sf_sel), 0.0, 1.0);        /* v69: the tile the highlight is on is the bright one */
-            al = (int)((205 + 50 * selw) * ui_sf_p);
-            al += (int)((255 * ui_sf_p - al) * lf);
+            al = (int)((205 + 50 * selw) * ui_sf_stage(ui_sf_p));       /* v96 */
+            al += (int)((255 * ui_sf_stage(ui_sf_p) - al) * lf);
             md = 175 + (int)(80 * FFMAX(selw, lf));
             tcx = x;
             tcy = sy;
@@ -14520,7 +14616,7 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
 
                 ui_tv_theme(&mr, &mg, &mb);
                 SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-                SDL_SetRenderDrawColor(renderer, mr, mg, mb, (int)(235 * ui_sf_p * sl));
+                SDL_SetRenderDrawColor(renderer, mr, mg, mb, (int)(235 * ui_sf_stage(ui_sf_p) * sl));
                 SDL_RenderFillRect(renderer, &mk);
             }
             if (ui_tvh_n < UI_TVH_MAX) {
@@ -14551,7 +14647,7 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
             rh.y = sfr[a].y + (int)((sfr[b].y - sfr[a].y) * f + 0.5);
             rh.w = sfr[a].w + (int)((sfr[b].w - sfr[a].w) * f + 0.5);
             rh.h = sfr[a].h + (int)((sfr[b].h - sfr[a].h) * f + 0.5);
-            ui_thumb_frame_hl(&rh, (int)(255 * ui_sf_p * av_clipd(1.0 - 2.0 * bm, 0.0, 1.0)));
+            ui_thumb_frame_hl(&rh, (int)(255 * ui_sf_stage(ui_sf_p) * av_clipd(1.0 - 2.0 * bm, 0.0, 1.0)));
         }
     }
 }
@@ -14826,8 +14922,6 @@ static void ui_tv_list_items(VideoState *is, int sec, int count, int ytop, const
         if (vm && sec < 0 && !play)
             al = (int)(al * ep);                                /* over a video the other tiles fade in while it shrinks */
         al = (int)(al * en);
-        if (vm)
-            al = (int)(al * ui_tile_p);
         ti = (int)(((sec + 1) * 1031 + c) % 4093);
         goal = (hov_sec == sec && hov_item == c) ? 1.0 : 0.0;
         lf = ui_tv_lift[ti];
@@ -14838,6 +14932,8 @@ static void ui_tv_list_items(VideoState *is, int sec, int count, int ytop, const
             ui_tv_moving = 1;
         ui_tv_lift[ti] = lf;
         al += (int)((255 - al) * lf);                           /* the tile under the mouse brightens like the one that plays */
+        if (vm)
+            al = (int)(al * ui_tile_p);                         /* v96: after the brightening (see the grid) */
         md += (int)((255 - md) * lf);
         nw += (int)(nw * 0.05 * lf);
         nh += (int)(nh * 0.05 * lf);
@@ -14930,21 +15026,56 @@ static void ui_tv_list_items(VideoState *is, int sec, int count, int ytop, const
 }
 
 /* a thin bar at the right edge shows how far the page is scrolled (only where it can scroll) */
+/* v96: the bar can be taken and dragged: where it was drawn last, and how it moves the page (browsing and searching each have their own) */
+static int ui_tvb_drag = 0, ui_tvb_srch = 0, ui_tvb_W = 0, ui_tvb_bh = 0;
+static double ui_tvb_grab = 0.0, ui_tvb_ctop = 0.0, ui_tvb_avail = 0.0, ui_tvb_maxs = 0.0;
+static int64_t ui_tvb_at = 0;
+
 static void ui_tv_list_bar(int W, int ctop, double avail, double total, double pos, double maxs)
 {
     SDL_Rect b;
     double frac;
+    int hot;
 
+    if (ui_tvb_drag && !(SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK)) {
+        ui_tvb_drag = 0;                        /* the button was let go somewhere the view did not see it */
+        SDL_CaptureMouse(SDL_FALSE);
+    }
     if (maxs < 1.0)
         return;
     frac = av_clipd(avail / total, 0.08, 1.0);
-    b.w = 3;
-    b.x = W - 9;
     b.h = FFMAX((int)(avail * frac), 24);
+    ui_tvb_W = W;
+    ui_tvb_ctop = ctop;
+    ui_tvb_avail = avail;
+    ui_tvb_maxs = maxs;
+    ui_tvb_bh = b.h;
+    ui_tvb_srch = ui_tv_q[0];
+    ui_tvb_at = av_gettime_relative();
+    hot = ui_tvb_drag || (ui_hov_x >= W - UI_SB_HIT && ui_hov_x < W && ui_hov_y >= ctop && ui_hov_y < ctop + avail);
+    b.w = hot ? 5 : 3;
+    b.x = W - 6 - b.w;
     b.y = ctop + (int)((avail - b.h) * av_clipd(pos / maxs, 0.0, 1.0));
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 70);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 150 : 70);
     ui_pill(&b);
+}
+
+static int ui_tvb_hit(int x, int y)             /* v96: is the mouse in the zone of the bar (only while it is drawn) */
+{
+    return av_gettime_relative() - ui_tvb_at < 300000 && x >= ui_tvb_W - UI_SB_HIT && x < ui_tvb_W &&
+           y >= ui_tvb_ctop && y < ui_tvb_ctop + ui_tvb_avail;
+}
+
+static void ui_tvb_to(int y)                    /* v96: the thumb follows the mouse and the page goes with it at once */
+{
+    double room = FFMAX(ui_tvb_avail - ui_tvb_bh, 1.0), t = av_clipd((y - ui_tvb_grab - ui_tvb_ctop) / room, 0.0, 1.0) * ui_tvb_maxs;
+
+    if (ui_tvb_srch)
+        ui_tv_vt = ui_tv_vs = t;
+    else
+        ui_tv_lbt = ui_tv_lbs = t;
+    ui_tv_moving = 1;
 }
 
 /* keeps only the hit rectangles from index h0 on whose middle is inside the page */
@@ -15171,7 +15302,7 @@ static void ui_tv_draw(VideoState *is)
         ui_vflow_ep = ui_lv;
         ep = ui_lv;
         ui_sf_p = ui_lay;                       /* the Stripfilm layout */
-        ui_tile_p = 1.0 - ui_lay;               /* the tiles of all */
+        ui_tile_p = av_clipd(1.0 - ui_lay / 0.5, 0.0, 1.0);     /* the tiles of all (v96: gone by the middle of the move, before the strip is in) */
         ui_vflow_t = now;
     } else {
         ui_sf_p = 0.0;
@@ -15194,7 +15325,7 @@ static void ui_tv_draw(VideoState *is)
             hs = -2;
     if (ui_tvc_open || ui_tvp_open)
         hs = -2;                                /* v39: no tile is under the mouse while its menu is open (v74: also the preferences menu) */
-    ui_tv_hover_preview(hs, hi, now);
+    ui_tv_hover_preview((vm && ui_sf_p > 0.004 && ui_sf_p < 0.996) ? -2 : hs, hi, now);     /* v96: no live preview starts under the mouse while the view changes */
     ui_tvh_n = 0;
 
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -15519,6 +15650,17 @@ static int ui_tv_click(VideoState *is, int x, int y)
 {
     int sec, item;
 
+    if (ui_tvb_hit(x, y) && !ui_tvc_open && !ui_tvp_open) {     /* v96: the scroll bar: the thumb is taken where it is, the track jumps */
+        double pos = ui_tvb_srch ? ui_tv_vs : ui_tv_lbs;
+        double ty = ui_tvb_ctop + (ui_tvb_avail - ui_tvb_bh) * av_clipd(pos / FFMAX(ui_tvb_maxs, 1.0), 0.0, 1.0);
+
+        ui_tvb_grab = (y >= ty && y < ty + ui_tvb_bh) ? y - ty : ui_tvb_bh / 2.0;
+        ui_tvb_drag = 1;
+        SDL_CaptureMouse(SDL_TRUE);
+        ui_tvb_to(y);
+        is->force_refresh = 1;
+        return 1;
+    }
     if (ui_tv_on(is) && ui_tv_cap(is) && !ui_sf_mode && ui_tv_xbtn_ok && !ui_tvc_open && !ui_tvp_open &&
         x >= ui_tv_xbtn.x && x < ui_tv_xbtn.x + ui_tv_xbtn.w && y >= ui_tv_xbtn.y && y < ui_tv_xbtn.y + ui_tv_xbtn.h) {
         ui_tv_q[0] = 0;                         /* v90b: the x: the search ends, as with Esc */
@@ -15565,6 +15707,15 @@ static int ui_tv_motion(VideoState *is, int x, int y)
 {
     ui_hov_x = x;
     ui_hov_y = y;
+    if (ui_tvb_drag) {                          /* v96 */
+        if (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) {
+            ui_tvb_to(y);
+            is->force_refresh = 1;
+            return 1;
+        }
+        ui_tvb_drag = 0;
+        SDL_CaptureMouse(SDL_FALSE);
+    }
     if (ui_tv_press < 0)
         return 0;
     if (!ui_tv_drag && ui_tv_pressec == -1 && (FFABS(x - ui_tv_px) >= 8 || FFABS(y - ui_tv_py) >= 8)) {
@@ -15579,6 +15730,12 @@ static int ui_tv_release(VideoState *is, int x, int y)
 {
     int item = ui_tv_press, sec = ui_tv_pressec, s2, i2;
 
+    if (ui_tvb_drag) {                          /* v96: the scroll bar is let go */
+        ui_tvb_drag = 0;
+        SDL_CaptureMouse(SDL_FALSE);
+        is->force_refresh = 1;
+        return 1;
+    }
     if (item < 0)
         return 0;
     ui_tv_press = -1;
@@ -23707,6 +23864,15 @@ static int ui_pk_event(VideoState *is, SDL_Event *ev)
     UiPkLay L;
     int ww, wh, rows;
 
+    if (ui_pk_sbdrag && (ev->type == SDL_MOUSEBUTTONUP ||     /* v96: the button comes up in this loop, not in the menu's mouse code: the bar was never let go */
+                         (ev->type == SDL_MOUSEMOTION && !(ev->motion.state & SDL_BUTTON_LMASK)) || !ui_pk_open)) {
+        ui_pk_sbdrag = 0;
+        SDL_CaptureMouse(SDL_FALSE);
+        if (is)
+            is->force_refresh = 1;
+        if (ev->type == SDL_MOUSEBUTTONUP)
+            return 1;
+    }
     if (!ui_pk_open)
         return 0;
     SDL_GetWindowSize(cur_tab->window, &ww, &wh);
@@ -26097,6 +26263,24 @@ static void ui_pip_placeholder(VideoState *is)
     ui_label_c(w / 2, h / 2 + 34, "Click its PiP icon in the tab to bring it back", 13, 235, 235, 235, 120);
 }
 
+/* v96: the title of the window (what the dock and the window switcher show): the name of what plays; with more than one tab
+   open it is "ffplay-custom : Multiple Tabs" */
+static char ui_title_plain[400] = "ffplay-custom";
+
+static void ui_title_show(void)
+{
+    const char *want = (cfg_tabs && ui_ntabs > 1) ? "ffplay-custom : Multiple Tabs" : ui_title_plain;
+
+    if (cur_tab && cur_tab->window)
+        SDL_SetWindowTitle(cur_tab->window, want);
+}
+
+static void ui_set_title(const char *t)
+{
+    snprintf(ui_title_plain, sizeof(ui_title_plain), "%s", t ? t : "ffplay-custom");
+    ui_title_show();
+}
+
 static void ui_tab_new(void)                    /* a new tab next to this one, on the idle screen with Open media */
 {
     int s, i, p, vol;
@@ -26147,14 +26331,17 @@ static void ui_tab_new(void)                    /* a new tab next to this one, o
     t->close_at_end = cfg_tab_close_end;        /* v90: Tab Options: the copy above would carry this tab's own value over */
     t->speed = 0.0;                             /* v93: a new tab plays at normal speed */
     t->pause_switch = cfg_tab_pause_switch;     /* v94: Tab Options: the value last set */
-    t->resume = cfg_tab_resume;                 /* v94b */
+    t->resume = 1;                              /* v96: the per-tab switch is gone from the panel; Preferences > Resume files decides */
     t->pip_cont = 0;                            /* v95: always off in a new tab */
     ui_pip_reset(t);                            /* v95: the copy above would carry the PiP window of this tab over */
-    p = ui_tab_cur_pos() + 1;
+    p = ui_tab_pos(ui_tab_want >= 0 && ui_tabs[ui_tab_want].used ? ui_tab_want : (int)(keep - ui_tabs)) + 1;
+    if (p <= 0)                                 /* v96: right of the tab that is shown, or of the one a fast + click is already going to */
+        p = ui_ntabs;
     for (i = ui_ntabs; i > p; i--)
         ui_tab_order[i] = ui_tab_order[i - 1];
     ui_tab_order[p] = s;
     ui_ntabs++;
+    ui_title_show();                            /* v96 */
     ui_tab_request(s);
 }
 
@@ -26188,6 +26375,7 @@ static void ui_tab_destroy(int slot)
             ui_tab_order[i] = ui_tab_order[i + 1];
         ui_ntabs--;
     }
+    ui_title_show();                            /* v96 */
 }
 
 static void ui_tab_close(int pos)               /* close the tab at this place in the strip */
@@ -26382,7 +26570,7 @@ static void ui_tab_resume(VideoState *is)
         snprintf(title, sizeof(title), "ffplay-custom - %s", nm);
         window_title = title;
         if (cur_tab->window)
-            SDL_SetWindowTitle(cur_tab->window, title);
+            ui_set_title(title);
     }
     if (cur_tab->window) {
         SDL_GetWindowSize(cur_tab->window, &w, &h);
@@ -27064,8 +27252,9 @@ static void ui_tabs_draw(int w, int cy)
    Right-click on a tab: Picture in picture (Back from picture in picture), Mute tab (Unmute tab), New tab, Close tab, Close other
    tabs. The rows that do not apply are not there. It floats under the strip with no box behind a row (the row under the mouse is
    brighter and nudges in). A click anywhere else closes it. Dragging a tab sideways puts it in a new place in the strip. */
-#define UI_TCM_ROW 30
-#define UI_TCM_W 232
+#define UI_TCM_ROW 40                   /* v96: larger rows, an icon in front of each */
+#define UI_TCM_W 300
+#define UI_TCM_GAP 11                   /* v96: the room (with a thin line) between two groups of rows */
 static int ui_tcm_pos = -1, ui_tcm_hover = -1, ui_tcm_x = 0;   /* the tab's place in the strip (-1 = closed), the row under the mouse, where it opens */
 static int ui_tdrag = -1, ui_tdrag_x0 = 0, ui_tdrag_on = 0;    /* the slot of the tab pressed (-1 = none), where it was pressed, 1 = it is being moved */
 
@@ -27099,21 +27288,52 @@ static const char *ui_tcm_label(int pos, int id)
     }
 }
 
-static SDL_Rect ui_tcm_rect(int w, int n)
+static int ui_tcm_grp(int id)                   /* v96: the rows are in three groups: PiP and mute, New tab, Close tab and Close other tabs */
+{
+    return id <= 1 ? 0 : id == 2 ? 1 : 2;
+}
+
+static int ui_tcm_ry(const int *id, int i)      /* v96: where row i starts, from the top of the card */
+{
+    int k, g = 0;
+
+    for (k = 1; k <= i; k++)
+        if (ui_tcm_grp(id[k]) != ui_tcm_grp(id[k - 1]))
+            g++;
+    return 10 + i * UI_TCM_ROW + g * UI_TCM_GAP;
+}
+
+static SDL_Rect ui_tcm_rect(int w, const int *id, int n)
 {
     SDL_Rect r;
 
     r.w = UI_TCM_W;
-    r.h = n * UI_TCM_ROW + 16;
+    r.h = ui_tcm_ry(id, n - 1) + UI_TCM_ROW + 10;
     r.x = av_clip(ui_tcm_x, 6, FFMAX(w - r.w - 6, 6));
     r.y = UI_TB_H + 4;
     return r;
+}
+
+static int ui_tcm_row_at(const SDL_Rect *r, const int *id, int n, int x, int y)
+{
+    int i;
+
+    if (x < r->x || x >= r->x + r->w)
+        return -1;
+    for (i = 0; i < n; i++) {
+        int y0 = r->y + ui_tcm_ry(id, i);
+
+        if (y >= y0 && y < y0 + UI_TCM_ROW)
+            return i;
+    }
+    return -1;
 }
 
 static void ui_tcm_draw(int w)
 {
     int id[8], n, i, mx, my;
     SDL_Rect r;
+    Tab *t;
 
     if (ui_tcm_pos < 0)
         return;
@@ -27121,18 +27341,36 @@ static void ui_tcm_draw(int w)
         ui_tcm_pos = -1;
         return;
     }
+    t = &ui_tabs[ui_tab_order[ui_tcm_pos]];
     n = ui_tcm_rows(ui_tcm_pos, id);
-    r = ui_tcm_rect(w, n);
+    r = ui_tcm_rect(w, id, n);
     SDL_GetMouseState(&mx, &my);
-    ui_tcm_hover = (mx >= r.x && mx < r.x + r.w && my >= r.y + 8 && my < r.y + 8 + n * UI_TCM_ROW) ? (my - r.y - 8) / UI_TCM_ROW : -1;
+    ui_tcm_hover = ui_tcm_row_at(&r, id, n, mx, my);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(renderer, 18, 18, 22, 238);
     ui_tab_card(&r);
     for (i = 0; i < n; i++) {
-        int on = i == ui_tcm_hover;
+        int on = i == ui_tcm_hover, ry = r.y + ui_tcm_ry(id, i), cy = ry + UI_TCM_ROW / 2, ic, x0 = r.x + 20 + (on ? 2 : 0);
 
-        ui_label(r.x + 18 + (on ? 3 : 0), r.y + 8 + i * UI_TCM_ROW + UI_TCM_ROW / 2, ui_tcm_label(ui_tcm_pos, id[i]), 13,
-                 240, 240, 240, on ? 255 : 185);
+        if (i > 0 && ui_tcm_grp(id[i]) != ui_tcm_grp(id[i - 1])) {      /* a thin line between the groups */
+            SDL_Rect ln = { r.x + 14, ry - UI_TCM_GAP / 2, r.w - 28, 1 };
+
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 38);
+            SDL_RenderFillRect(renderer, &ln);
+        }
+        if (on) {                               /* the row under the mouse: a soft rounded fill */
+            SDL_Rect hb = { r.x + 6, ry + 2, r.w - 12, UI_TCM_ROW - 4 };
+
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 24);
+            ui_pill(&hb);
+        }
+        ic = id[i] == 0 ? UI_IC_PIP : id[i] == 1 ? UI_IC_VOLUME : id[i] == 2 ? UI_IC_PLUS : id[i] == 3 ? UI_IC_POWER : UI_IC_X;
+        ui_icon(ic, x0, cy, 20, 245, 245, 245, on ? 255 : 205);
+        if (id[i] == 1 && !(t->is && t->is->muted)) {   /* Mute tab: the speaker struck through */
+            SDL_SetRenderDrawColor(renderer, 245, 245, 245, on ? 255 : 205);
+            ui_q_line(x0 + 3, cy + 8, x0 + 17, cy - 8);
+        }
+        ui_label(r.x + 54 + (on ? 2 : 0), cy, ui_tcm_label(ui_tcm_pos, id[i]), 16, 240, 240, 240, on ? 255 : 215);
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 }
@@ -27190,10 +27428,10 @@ static int ui_tcm_mouse(VideoState *is, SDL_Event *ev, int w)
         return 0;
     }
     n = ui_tcm_rows(ui_tcm_pos, id);
-    r = ui_tcm_rect(w, n);
+    r = ui_tcm_rect(w, id, n);
     x = ev->type == SDL_MOUSEMOTION ? ev->motion.x : ev->button.x;
     y = ev->type == SDL_MOUSEMOTION ? ev->motion.y : ev->button.y;
-    row = (x >= r.x && x < r.x + r.w && y >= r.y + 8 && y < r.y + 8 + n * UI_TCM_ROW) ? (y - r.y - 8) / UI_TCM_ROW : -1;
+    row = ui_tcm_row_at(&r, id, n, x, y);
     if (ev->type == SDL_MOUSEMOTION) {
         if (row != ui_tcm_hover && is)
             is->force_refresh = 1;
@@ -27800,7 +28038,7 @@ static void ui_idle_loop(void)
 
     /* The window starts hidden, so show it. Keep its size if it was already open. */
     if (!ui_shown_once && (!SDL_GetWindowFlags(cur_tab->window) || !(SDL_GetWindowFlags(cur_tab->window) & SDL_WINDOW_SHOWN))) {
-        SDL_SetWindowTitle(cur_tab->window, "ffplay-custom");
+        ui_set_title("ffplay-custom");
         if (!is_full_screen)
             SDL_SetWindowSize(cur_tab->window, 960, 540);
         if (ui_start_max)
@@ -27814,7 +28052,7 @@ static void ui_idle_loop(void)
         SDL_ShowCursor(1);
         cursor_hidden = 0;
     }
-    SDL_SetWindowTitle(cur_tab->window, "ffplay-custom");      /* the idle screen has no item name */
+    ui_set_title("ffplay-custom");      /* the idle screen has no item name */
     ui_idle = 1;
     ui_menu_open = 0;
     ui_menu_hover = -1;
@@ -28651,7 +28889,7 @@ int main(int argc, char **argv)
     settings_load();
     ui_tabs[0].close_at_end = cfg_tab_close_end;    /* v90: Tab Options default */
     ui_tabs[0].pause_switch = cfg_tab_pause_switch; /* v94 */
-    ui_tabs[0].resume = cfg_tab_resume;             /* v94b */
+    ui_tabs[0].resume = 1;                          /* v96 */
     ui_key_load();
     SDL_SetHint(SDL_HINT_VIDEODRIVER, "x11,wayland");
     if (SDL_Init (flags)) {
@@ -28778,7 +29016,7 @@ int main(int argc, char **argv)
             snprintf(ui_title, sizeof(ui_title), "ffplay-custom - %s", nm);
             window_title = ui_title;
             if (cur_tab->window)
-                SDL_SetWindowTitle(cur_tab->window, window_title);
+                ui_set_title(window_title);
         }
         if (xf_stream && xf_name == q_items[q_pos]) {
             /* it has been playing quietly under the end of the last item: carry on with it */
