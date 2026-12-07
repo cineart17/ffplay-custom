@@ -1,12 +1,22 @@
 # Changelog
 
+Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
-- Docs: README rewritten for v96d (what the player does now, a five-step install, keys, troubleshooting).
+## Repository (after v96d)
 
-- v95b: PiP corner resize, seek bar and volume slider in the PiP, PiP for songs, tab switching fixes. The PiP window resizes from its corners only and keeps its shape, like the old miniplayer (diagonal arrows over a corner). The cursor no longer hides while it is over a PiP window. PiP foot: the seek bar along the bottom (no knob; it thickens under the mouse) shows the exact time under the mouse, with the preview picture when the window is big enough, and a volume slider at its right end in wider windows. The wheel changes the volume, left and right seek 10 s (or change song). A tab in the background gets its own previews while its PiP seek bar is hovered. Songs have a PiP: the music tiles. Swipe them (drag, or two fingers sideways, they scroll freely and settle on an item), tap a tile to play it, tap the middle one to pause; a press that is not on a tile moves the window. The main window shows the same note as for a video. Switching tabs: a song's tab keeps its queue view (tiles) on all the time, and it was carried over to the next tab, so a video opened as small tiles. The queue view now belongs to each tab. The row of tiles no longer glides from the other tab's place, the backdrop colours are taken again, the pause view of one tab is not mixed up with the next one's, and the seek previews of a tab come back after another tab or a PiP used them.
-- v95: picture in picture per tab, tab mute icons, the tab's right-click menu, drag to reorder. Picture in picture, one window per tab: a video tab leaves the main window for its own small borderless window (on top, resizable, dragged by the picture, remembers its place). The main window shows a note in its place. PiP header: Play / Pause, speaker, Back to tab and Close (closes the tab it came from; the only tab goes to its idle screen). A right click on the header opens the window manager's menu, as on the main window. A progress line along the foot seeks. The tab strip: the PiP sign sits on the focused tab and shows on other tabs under the mouse (pink while that tab is in PiP); a speaker on audible tabs, struck through when muted, a click mutes that tab. Tabs are 110 px wide at least. Tab Options: Continue in PiP when switching tabs (always off in a new tab, not saved): leaving the tab moves it to PiP, showing it again brings the picture back. A tab in PiP is never paused by switching. Right click on a tab: Picture in picture, Mute tab, New tab, Close tab, Close other tabs. Drag a tab sideways to reorder. Tabs layout: the whole-window PiP button is gone and the gear sits next to full screen. Classic keeps the old button.
-## v96d: Dropping files: only audio, video and picture files and folders are taken
-## v96c: Drop screen shows while a file hovers (X11 drag messages), PiP stand-in for the video in full window, Stripfilm, tiles and menus
+- README rewritten: what the player does today, a five-step install, keys and gestures, where it keeps its files, and a short troubleshooting list.
+- `scripts/install.sh` writes the app-menu launcher once (it used to write it twice, and the second copy lost its `TryExec` line). The Desktop shortcut is still added on first install when there is a `~/Desktop` folder.
+- CHANGELOG tidied: one list, newest first, every version under its own heading. Nothing was removed.
+- `scripts/make-deb.sh` packs a finished build into a `.deb` (dependencies are worked out from the binary and pulled in by apt; it never ships an `ffplay`, `ffmpeg` or FFmpeg libraries, and never conflicts with or replaces them). README has an easy-install section for it.
+
+## v96d
+
+- Dropping files: only audio, video and picture files and folders are taken
+
+## v96c
+
+- Drop screen shows while a file hovers (X11 drag messages), PiP stand-in for the video in full window, Stripfilm, tiles and menus
+
 ## v96b
 
 ### Added
@@ -41,6 +51,38 @@
 - File picker scroll bar is let go when the mouse button comes up (it used to stay stuck to the mouse).
 - No live preview starts under the mouse while the view is changing between tiles and Stripfilm.
 
+## v95b
+
+- PiP corner resize, seek bar and volume slider in the PiP, PiP for songs, tab switching fixes. The PiP window resizes from its corners only and keeps its shape, like the old miniplayer (diagonal arrows over a corner). The cursor no longer hides while it is over a PiP window. PiP foot: the seek bar along the bottom (no knob; it thickens under the mouse) shows the exact time under the mouse, with the preview picture when the window is big enough, and a volume slider at its right end in wider windows. The wheel changes the volume, left and right seek 10 s (or change song). A tab in the background gets its own previews while its PiP seek bar is hovered. Songs have a PiP: the music tiles. Swipe them (drag, or two fingers sideways, they scroll freely and settle on an item), tap a tile to play it, tap the middle one to pause; a press that is not on a tile moves the window. The main window shows the same note as for a video. Switching tabs: a song's tab keeps its queue view (tiles) on all the time, and it was carried over to the next tab, so a video opened as small tiles. The queue view now belongs to each tab. The row of tiles no longer glides from the other tab's place, the backdrop colours are taken again, the pause view of one tab is not mixed up with the next one's, and the seek previews of a tab come back after another tab or a PiP used them.
+
+## v95
+
+- picture in picture per tab, tab mute icons, the tab's right-click menu, drag to reorder. Picture in picture, one window per tab: a video tab leaves the main window for its own small borderless window (on top, resizable, dragged by the picture, remembers its place). The main window shows a note in its place. PiP header: Play / Pause, speaker, Back to tab and Close (closes the tab it came from; the only tab goes to its idle screen). A right click on the header opens the window manager's menu, as on the main window. A progress line along the foot seeks. The tab strip: the PiP sign sits on the focused tab and shows on other tabs under the mouse (pink while that tab is in PiP); a speaker on audible tabs, struck through when muted, a click mutes that tab. Tabs are 110 px wide at least. Tab Options: Continue in PiP when switching tabs (always off in a new tab, not saved): leaving the tab moves it to PiP, showing it again brings the picture back. A tab in PiP is never paused by switching. Right click on a tab: Picture in picture, Mute tab, New tab, Close tab, Close other tabs. Drag a tab sideways to reorder. Tabs layout: the whole-window PiP button is gone and the gear sits next to full screen. Classic keeps the old button.
+
+## v94c
+
+- Preferences > General: Ask before resuming (Ask shows the resume card, Resume at once goes to the place without it) and Resume files longer than (Any length, 5 min, 10 min, 20 min, 30 min, 1 hour; 10 minutes as before). The resume card takes Enter (Resume) and Esc (the x).
+
+## v94b
+
+- Playback panel > This tab: Resume from last position (per tab, new tabs start with the value last set). A file that was left part-way shows a prompt, Continue from 1:23:45?, with Resume and an x: it waits 5 seconds (a thin line runs down), a click on the card goes to the place, the x or the end of the time plays the file from the start; a file closed in its first 20 seconds keeps its old place. Tabs in the background now crossfade into the next item like the shown tab does.
+
+## v94
+
+- Tabs keep playing in the background (concurrent audio), with a per-tab option Pause when switching to another tab in the Playback panel; dropping a file or folder on the window plays it or adds it to the queue (Preferences > Dropping a file; a drop on a tab goes to that tab); a long file starts where it was left (Preferences > Resume files).
+
+## v93
+
+- Playback speed. A Speed slider is the first row of the Playback panel (0.5x to 3x in steps of 0.05, wheel steps 0.05, a click on the name goes back to 1x). The speed belongs to the tab and carries over to the next files of its queue; a new tab starts at 1x. The sound goes through atempo (pitch stays), the clocks and the picture follow, and the crossfade starts when the real time left is the crossfade length.
+
+## v92
+
+- Playback panel: crossfade and sleep timer moved in from the queue panel, Repeat / Shuffle / volume row with mute, Audio / Video / Subtitle rows; Playback row in Classic and on the idle screen
+
+## v91
+
+- Preferences is a window again (gear button in the title bar, Ctrl+,), the Preferences tab and the menu row are gone; Tab Options becomes Playback; no line under the active tab
+
 ## v90c
 
 - Open Media: the header is split in two. The folder tree has its own header with the title; the list has floating pills (back/forward/up, path, Sort, list/grid, search, close) and its rows scroll behind them.
@@ -56,10 +98,22 @@
 - Search boxes float as glass pills with an x beside them: tiled view (new x), file picker, Preferences. Rows scroll under the pill.
 - Preferences: Home button row is greyed (and inert) in the Classic layout.
 
-Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
+## v90
 
-## v88: Tabs / Classic moved from the right-click menu to Preferences > General > Interface layout; the tab cards are rounded and follow the Roundness setting (square at 0)
-## v87: Tab strip: browser-style tabs in the title bar (+ button, Ctrl+T / Ctrl+W / Ctrl+Tab, middle-click close), each tab with its own queue and its own idle screen; leaving a tab pauses it, coming back plays it on; menu: Media Info only while playing, Quit reads Close tab with several tabs, new Interface row (Tabs / Classic)
+- Home button (General > Home button, off by default): one button at the left of the tab strip that stops the tab that is shown and returns it to its idle screen, queue kept. Tab Options in the right-click menu (tabs layout): Close tab at end of queue, per tab, and the value last set is what new tabs start with.
+
+## v89
+
+- Preferences and Theming is one permanent first tab (docked page, no overlay, cannot be closed); Close tab / Quit count only tabs that play things; Tabs/Classic switch moves the page between the tab and the overlay; Ctrl+, opens it
+
+## v88
+
+- Tabs / Classic moved from the right-click menu to Preferences > General > Interface layout; the tab cards are rounded and follow the Roundness setting (square at 0)
+
+## v87
+
+- Tab strip: browser-style tabs in the title bar (+ button, Ctrl+T / Ctrl+W / Ctrl+Tab, middle-click close), each tab with its own queue and its own idle screen; leaving a tab pauses it, coming back plays it on; menu: Media Info only while playing, Quit reads Close tab with several tabs, new Interface row (Tabs / Classic)
+
 ## v86: the Tab struct (still one tab)
 
 - Everything that belongs to one playing thing now lives in struct Tab: window, renderer, audio device, the playing stream, the play queue (shuffle, repeat, forced item, removed items), the sleep timer, the crossfade state and the volume kept from item to item.
@@ -90,15 +144,15 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - Interface style: Glass or Solid (plain fill, no blur, text light or dark by brightness)
 
 ## Repository (after v82)
+
 - Settings table: every setting is one line in a table that loading, saving and resetting all read. Old settings files load as before; a folder path with a comma is no longer changed.
 - Split colours: new settings.conf lines seek_color, volume_color and glass_color (red green blue, or follow = the accent color); they follow the accent until set.
 - New colour presets (Accent color): Bubblegum, Hot Pink, Sakura, Orchid, Sunset, Mint, Electric Cyan, Gold, Teal, Gray, in place of Blue, Green, Red and Amber. A new settings file starts with Hot Pink; a saved bar_color is kept.
 
-## Repository (after v22)
-- `assets/logo.png`: the ffplay-custom logo, so a fresh setup does not end up with the plain badge.
-- `scripts/install.sh` installs the player, the media-controls helper, the app-menu launcher and the logo.
+## v81
 
-## v81: the idle screen makes room in a small window: Open Media, Queue, Media Info and Preferences grow the window around its centre and put it back when they close; the idle menu always fits (Quit is no longer cut off); hovering Queue or Media Info in a small window no longer opens a cramped panel
+- the idle screen makes room in a small window: Open Media, Queue, Media Info and Preferences grow the window around its centre and put it back when they close; the idle menu always fits (Quit is no longer cut off); hovering Queue or Media Info in a small window no longer opens a cramped panel
+
 ## v80
 
 - Video lengths on the tiles now use the same text, size and brightness as the titles. In v79 they could fall back to the pixel font because the player held only 8 text sizes; it holds 32 now.
@@ -142,6 +196,50 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - List view: smaller small tiles with only the title under them, close together, packed into the window and scrolling up and down. The page scrolls with the wheel and two-finger swipes (a swipe down from the top still closes the view), and the arrow keys move by tile and by row.
 - Searching keeps the sections (In this queue, In Videos, In Music, Elsewhere) in both views; in List view they are stacked on one page, each as its own block of small tiles.
 
+## v73
+
+- small tiles: the highlight frame is thicker, has the corners of the tiles (the roundness setting) and is only on the tile in focus, not on the one under the mouse
+
+## v72
+
+- miniplayer: the music tiles scroll and stay where they are left (the row was put back on the playing item in every picture); the highlight frame is a little brighter and is on the small tiles too
+
+## v71
+
+- tile view back for a queue of songs only (two rows, swipe up or Tab); tight spacing that is not crammed and the tile in focus only a little larger, for videos, songs and both; repeat the queue goes back to the top
+
+## v70
+
+- music tiles: no room for the disc on a tile that does not play (the room opens smoothly, the tiles to the right glide); miniplayer: a sideways drag or swipe scrolls the music tiles and they stay where they are left
+
+## v69
+
+- Stripfilm view: the highlight is the frame of the seek bar's preview pictures and moves along the tiles; the strip scrolls only when the highlight nears an edge, and picks up speed; no more ghosts of the tiles in the band behind the strip
+
+## v68
+
+- Stripfilm view: typing no longer starts a search, every key binding works as with the view closed (Tab, Esc, Enter, Left, Right, Up and Home/End still move the view; Tab closes it)
+
+## v67
+
+- tiled view (two rows and the search sections): tiles closer together and bigger; miniplayer: the music tiles scroll freely with the wheel / two-finger swipe and settle on the nearest item
+
+## v66
+
+- the small tile view has two rows at most; it does not open for a queue of songs only; in a queue with videos and songs, two songs take the room of one video tile, sit on the videos' bottom line and show only the title of the song
+
+## v65
+
+- a tap on the search box starts the search (blinking caret); while a search is on, two finger swipes only scroll the sections and never close the tiles, Esc ends the search and the usual swipes (tiles -> strip -> full video) work again; pausing in a Stripfilm view you opened yourself stays in it (the Space key's typed space was sending it to the tiles)
+
+## v64
+
+- search results in sections one under the other on a page that scrolls (wheel or two finger swipe, the arrow keys bring a section into sight), each title above its row with the items starting at the far left; a right-click menu action while searching (Play next, Add to queue, Remove) no longer refreshes the view
+
+## v63
+
+- text drawn naturally (no extra sharpening); tiles-view search box with its own background, a search icon and text that stays inside; search sections In this queue / In Videos / In Music / Elsewhere; exit at the end of the queue closes the window, off pauses at the end (songs too); repeat fixed (a normal end of file was counted as a failed file); miniplayer music tiles swipe through the queue; up/down wheel and two finger swipes on the seek and volume bars always adjust; tiles of all -> strip -> full video (never straight to the video)
+
 ## v62
 
 - The "may be truncated" compiler warnings are gone: the file picker now joins and copies paths with FFmpeg's av_strlcpy and av_strlcat, which cut an over-long path at the same place as before. Nothing the player does changes.
@@ -184,15 +282,18 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - Stripfilm view for videos: a two finger swipe up opens a strip of small tiles below a large tile that keeps playing, with the seek and volume bars between them; swipe up again (or one hard swipe) for all the small tiles; spring loaded scrolling in both views (tiles squeeze with the speed and slowly spring back)
 
 ## v56
+
 - Add to playlist works from the tiled view: the playlist chooser (and its "Added to" message) is now drawn there, where it was open but invisible
 
 ## v55
+
 - Open Media has one play button: Play for a file, Play folder for a folder (or for the folder you are in when nothing is chosen), Play selected for several files
 - The Open folder button is gone: double-click a folder or press Enter to open it
 - In a playlist the button reads Play playlist, and a chosen song shows Play with Play playlist beside it
 - The play button is narrower, and the status text gets the room that Open folder used to take
 
 ## v54
+
 - Playlists are kept in ~/.config/ffplay-custom/playlists and can be filled from the picker, queue or tile menus
 - Add to playlist offers existing lists or a new one, and a click on a playlist in the tree plays it
 - Playlists can be renamed and deleted from their right-click menu
@@ -202,10 +303,12 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - ExtDrive, Music, Movies, Videos and Pictures are no longer listed as devices
 
 ## v53
+
 - Ctrl+click in the file picker keeps the file you clicked before, so click one file and Ctrl+click two more and all three play in that order
 - The 11 old compiler warnings (unused functions and variables) are gone
 
 ## v52
+
 - Open Media is one menu choice: the picker shows files and folders, with no separate Open File or Open Folder
 - A folder has Open folder (go into it) and Play folder; a file has Play file, with a play triangle on the button
 - Ctrl+click or Space ticks files and Ctrl+A ticks all; Play selected files plays them in the order they were ticked
@@ -213,6 +316,7 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - Sharp arrows in the file picker instead of chevrons; the sort order and direction survive a restart
 
 ## v51
+
 - Thumbnails in the grid view: a picture from the video, the cover of a song, and for a folder a picture of something inside it (Ctrl+T turns them off)
 - The tree opens itself down to the open folder
 - Recent places: the folders something was played or added from
@@ -220,6 +324,7 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - A mounted drive has an eject mark in the tree: a click unmounts it
 
 ## v50
+
 - Grid view: a button in the top row switches between the list and the grid (Ctrl+1 list, Ctrl+2 grid); it is remembered
 - Drop downs: the left side is a folder tree, every folder opens with its arrow; drives that are not mounted are under Devices and a click mounts them
 - Search by typing: In this folder, Below this folder, Above this folder, Elsewhere; the right click menu (Play now, Play next, Add to queue) works on every result
@@ -227,6 +332,7 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - Sort is one button in the top row (Name, Modified, Size); the choices are remembered
 
 ## v49
+
 - One top row: Back, Forward, Up, the title, the path, Name / Modified / Size and a close button (Cancel is gone)
 - Back and Forward history (Alt+Left, Alt+Right and the side buttons of a mouse)
 - The main button follows the row: Open on a folder, Play on a file; Open Folder has Open and Play side by side
@@ -234,12 +340,14 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - The foot gives the item count of the folder, or the size of the chosen file
 
 ## v48
+
 - Crossfade and Sleep timer in the queue menu are sliders now, like the ones in Preferences: the track and its fill, the value at the end, no cascade. The name nudges in from the left margin while the mouse is on the row, and the wheel moves the slider while the mouse is on it.
 - The Sleep timer slider has the stops Off, End of track, 5, 10, 15, 30, 45, 60, 90 and 120 min.
 - The file picker's right-click menu has "Play next" (and "Play folder next" for folders). What you pick goes right after the item that plays now, in the order you chose them.
 - Scrolling the file picker with the wheel or the touchpad glides, like the list queue.
 
 ## v47
+
 - The Preferences sliders have no knob: just the track and the fill, like the seek bar. The track is a little thicker under the mouse.
 - Tiles follow the Roundness setting all the way: their soft shadows are rounded like them (they were plain rectangles with square corners showing), and the file icon uses the same corner radius.
 - Crossfade and Sleep timer are only in the Queue menu (Sleep timer: Off, End of track, then the minutes).
@@ -249,38 +357,46 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - The placeholder in the tiled view's search box is brighter and a size larger.
 
 ## v46
+
 - Preferences has sliders, in the seek bar's style (a lighter shade of the bar color) with the value at the end: Volume step (1 to 16), Hide bars after (0.5 to 30 s, finer at the short end), Crossfade (Off to 10 s, whole seconds), Sleep timer (Off to 120 min, it follows the timer that runs). Drag one, or rest the mouse on its row and use the wheel, a two finger swipe up or down (up = more, like the volume swipe) or the Up, Down, Left and Right keys.
 - Glass tint: how strong the smoked veil under the glass is (panels, menus and the bar); 50% is as it was. Roundness: the corner radius of panels, menus, tiles, buttons and bars together; 100% is as it was, 0 makes everything square. Both are seen live in the Preferences panel while the slider moves, and are kept in settings.conf (glass_tint, roundness).
 
 ## v45
+
 - The file picker sorts by Name, Date or Size (buttons on the path bar; a click on the active one turns the order round; folders stay first; ticked files stay ticked). Right click on a row opens a small menu instead of going up a folder: Play now / Add to queue for a file, Open folder / Play folder / Add folder to queue for a folder.
 - The x of a queue item shows only on the row the mouse is on, and it is a smooth one.
 - The arrows at the end of the menu rows and the separators in the picker's path are soft curves with no corners.
 - Crisper text: letters are placed with sub-pixel accuracy, which tightens the spacing in titles. crisp_text = 0 in settings.conf brings back the old rendering.
 
 ## v44
+
 - Our own file picker: Open File, Open Folder and Add to Queue open a picker in the player's glass style, drawn over the blurred player, so it cannot open behind the player and needs no zenity. Places on the left, a clickable path and an Up button on top, the folders and the music and videos in them with size and date. Type to filter; Up, Down, PageUp, PageDown, Home, End; Enter opens a folder or plays a file; Left or Backspace goes up; Esc clears the filter, then closes; Tab shows all files; Ctrl+H shows hidden ones; the wheel scrolls. Add to Queue: Space or a click ticks a file, Ctrl+A ticks all, Enter adds what is ticked, "Add this folder" adds the open one. It starts where it was last. picker = 0 in settings.conf brings the system dialog back.
 - The seek code nothing used any more is gone: the held-key steps and ui_scrub_draw (the warning in the build).
 
 ## v43
+
 - Rearranging in the tiled view: while a tile is held and dragged, the view scrolls when the mouse is near the left or right edge (along the rows) or the top or bottom (between the rows), faster the nearer the edge, so a tile can be dropped beyond the ones in sight.
 - The tiles that are not in focus are lighter: less fading with the distance from the focus and from the row in focus, and less dimming, so their pictures and titles can be read.
 - Leaving the tiled view over a video: the title (with its dot and glow) of the playing tile fades with the video growing back instead of staying on the picture, and the growing back ends sooner.
 
 ## v42
+
 - The file and folder dialogs (Open File, Open Folder, Add to Queue) stay above the player. They are the system's zenity dialogs; on X11 the player now makes the dialog a child of its window and asks the window manager to bring it to the front, so it can no longer open behind an always-on-top miniplayer or a full screen window. On Wayland nothing changes.
 
 ## v41
+
 - Fine seek steps where they are cheap: in a file whose key frames are close together (9 gaps in 10 of 3 seconds or less, and not heavy to decode) the Left and Right keys step 1 second and land exactly on their time; every other file keeps v40's step and ffplay's own seek. Sound-only files step 1 second. exact_seek = 0 in settings.conf turns the exact landing off.
 - A small miniplayer (under 700 x 420) opens no menus: the right-click menu, queue, Preferences, Media Info, the tiled view and the menus of tiles and queue items wait until it is made larger, and the ones that are open close when it gets small (UI_FIT_W / UI_FIT_H).
 - The miniplayer can be dragged by pressing on the picture and moving; it keeps its new place. A press without moving is still a tap, and a double tap still goes to full screen.
 
 ## v40
+
 - The player always starts in the conventional full screen (the window that fills the screen under the panel, with our title bar), never in the borderless full screen. The idle screen too. A double tap in the picture goes to complete full screen and back, as before.
 - Preferences, "Start fullscreen": On = that conventional full screen, Off = a normal window of at most 70% of the screen (also the size it goes back to when taken out of the conventional full screen).
 - The seek step of the Left and Right keys (and the wheel on the seek bar) is the smallest one that moves smoothly for each file: about the usual gap between key frames, between 2 and 10 seconds; sound-only files 2 seconds; files without a key frame index keep ffplay's 10 seconds. -seek_interval still overrides it.
 
 ## v39
+
 - Seeking is ffplay's own again: the Left and Right keys jump 10 s (or -seek_interval), the seek lands on the key frame, and there is no quiet gap, no preview picture and no held-key stepping. The wheel on the seek bar uses the same step. The "Seek step" preference and seek_seconds are gone (an old line is ignored). The live frames when the mouse is on the seek bar stay.
 - Tiled view: a video tile plays at its own frame rate while the mouse rests on it (only that tile is decoded), the tile under the mouse brightens like the one that plays, music tiles sit closer together, and the rows that are not in focus start at the far left.
 - Titles: (Official Music Video), [1080P HD], (Audio), (Lyrics), "SMS ..." promos and the like are left out in the tiles, the search, the queue panel and the title bar.
@@ -289,12 +405,14 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - A view opened by a pause scrolls, swipes and has the tile menu, and the previews play there too.
 
 ## v38
+
 - New preference, Scroll action, with Seek, Volume and Navigation. It decides what the mouse wheel and a two finger swipe up or down do. Navigation: a swipe up opens the tiled queue view; inside it, up and down move between rows or sections and sideways moves along them. On the volume bar the scroll always changes the volume and on the seek bar it always seeks. Saved as scroll_action in settings.conf (the old mouse_wheel line is ignored).
 - The swipe up now opens the tiled view: v37 guessed touchpad or wheel from fractional scroll values, which this session does not send.
 - Searching: In this queue, In Music and In Videos each move on their own, the one the mouse is resting on.
 - Bigger tiles in the rows and in the search sections.
 
 ## v37
+
 - The miniplayer remembers where you left it (position and width), also between runs (~/.config/ffplay-custom/miniplayer.conf). A spot that is off every screen falls back to the bottom right corner.
 - Full screen from the miniplayer: the window grows out of the miniplayer in one eased motion instead of jumping, and the miniplayer's always on top and show on all workspaces are switched off. Esc from that full screen still goes back to the window the miniplayer was entered from.
 - Seeking: the blur came from small preview pictures stretched over the window. They are 320 x 180 now, they are only used when the jump is bigger than the gap between two previews, and the seek bar tooltip keeps its old size.
@@ -304,6 +422,7 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - Many tile titles no longer overflow the text cache.
 
 ## v36
+
 - The seek and volume bar is the old flat strip again: a short dark frosted bar, edge to edge and flush with the bottom of the window.
 - Preferences: the choice under the mouse rises a little and gets brighter (no pill any more).
 - Queue panel: the Crossfade and Sleep timer rows nudge their names and their choices rise under the mouse, like the preference rows.
@@ -311,18 +430,21 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - Line icons in the right-click menu, Open, the queue item menu, the Crossfade and Sleep timer rows and every preference row.
 
 ## v35
+
 - The miniplayer returns to exactly the state it was entered from, including a window that filled the screen and the always-on-top setting.
 - Esc in complete full screen goes to the conventional window that fills the screen; Esc in the miniplayer leaves it.
 - F or a double tap in the miniplayer goes to complete full screen.
 - The soft return from out of sight has a switch (UI_WBLUR_RETURN), the smoked glass veil is a little stronger, and the log file starts each run with the session type, video driver, renderer and SDL version.
 
 ## v34
+
 - The picture follows the real window size: after a size change that the player missed, the picture no longer stays small in a corner.
 - Picture in picture: a title bar button makes the window a small miniplayer on top, in the video's shape at the bottom right; it can be resized and moved, the queue keeps its size, and the button again gives the window back.
 - The waveform shows the played part in the bar color, the rest dim, with the time played and the time left beside it.
 - Generic liquid glass for the menus, preferences and panels: the blurred picture behind a smoked veil, no rim, white text.
 
 ## v33
+
 - Background stutter: the player never waits for the screen (vsync is always off) and draws at most about 60 pictures a second, so a window the window manager does not show can no longer hold it back. The screen-sleep switch changes only after 1.5 s. The blur while another window has the focus is off. The lines that start with "ffplay-custom:" are also written to ~/.cache/ffplay-custom/log.txt.
 - Liquid glass without a lens: no bent edge, no highlight, no bright rim, an even haze, a lighter blur and a sharper edge.
 - Preferences: the name nudges and the choices slide in one after another, with a soft pill under the one the mouse is on.
@@ -332,6 +454,7 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - The stock keys 0, 9, *, /, s, a, v, c, t, w, < and > are off.
 
 ## v32
+
 - Key O (always on top) is gone.
 - The picture softens a little while another window has the focus and sharpens when the mouse or focus comes back; after a window was out of sight it returns soft and clears, so the redraw is not seen.
 - Liquid glass: lens-bent edges, highlight and bright rim on the bars pill, menus and panels.
@@ -341,11 +464,13 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - In Preferences the name and the choices of the hovered row form one centred row with equal gaps, and glide in and out.
 
 ## v31
+
 - Background stutter: when the window manager holds a frame back (another workspace, the Multitasking view), the player stops drawing and tests once in 8 s whether the window is back; the pictures and sound go on in sync meanwhile.
 - No seek previews are made while the window is out of sight.
 - The slow-moment log only names steps over 150 ms.
 
 ## v30
+
 - A "Back to playing" hint shows when the queue view is away from the playing item.
 - Hover previews carry on from tile to tile without a wait.
 - The Remember window setting is gone: the window position and size are no longer saved between runs (a resized window still keeps its size through the queue).
@@ -355,10 +480,12 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - Slow moments in the player loop are named in the terminal (to track down stutter); the seek previews start later and take less CPU.
 
 ## v29
+
 - The queue view no longer snaps back to the playing item after a few seconds; swipe and preview as many tiles as you like.
 - A tap outside the tiles glides the row back to the playing item.
 
 ## v28
+
 - The sound goes quiet while seeking, so there is no scratching.
 - Page Up and Page Down are off; only the window corners resize.
 - A tap on the playing tile fills the window instead of the screen; the size you gave the window is kept for every item, and full screen can no longer change it.
@@ -367,22 +494,26 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - Neighbour video tiles are nearly as big as the middle one and lean toward it.
 
 ## v27
+
 - Playing again from the tiled view closes it sooner, and the video grows back a little quicker.
 - The screen-sleep check repeats every 2 s and the terminal says when the screen may sleep.
 
 ## v26
+
 - Previews on the seek bar: a picture of the video at the time under the mouse or the dragging, made in the background from key frames.
 - Remember window: the window's size and place are saved when the player closes; once you resize or tile the window the next items keep its size (new Preferences row).
 - Always on top with the O key (or a right click on the title bar when the window manager has no menu), with a dot in the title bar.
 - Song tiles are smaller than video tiles in the queue view while a video plays.
 
 ## v25
+
 - Preferences: the mouse on a setting shows all its choices in that row, click one to pick it; the rows glide between value and choices, and the sleep timer row glides too.
 - Seeking in small steps: the bar follows every step at once and seeks are sent as fast as pictures arrive.
 - The video crossfade shows in the queue view tiles too.
 - Smooth slanted edges for the tiles; bigger video tiles; a tap on the playing tile grows the video first, then goes full screen.
 
 ## v24
+
 - Background playback no longer stutters: a window the window manager holds back stops waiting for the screen, and the packet queue is bigger so audio keeps flowing.
 - The window is shown once, so new items and the idle screen no longer raise it or re-center it; a tiled or maximized window keeps its size.
 - Window title is `ffplay-custom - name`; right click on the title bar opens the window manager's menu (X11).
@@ -391,105 +522,112 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - Video crossfade, no flash of the last picture on close, seek steps of 0.3 and 0.5 s with exact landing.
 
 ## v23
+
 - Translucent top title bar in windowed mode (hides with the seek bar), with close on the left, fullscreen on the right, centered title, and native window-manager dragging/tiling via `SDL_SetWindowHitTest`.
 - Reworked `Esc` key behaviour: closes open menus/panels or exits fullscreen instead of quitting the player.
 - Moved the currently playing indicator dot to sit right before the track/video title in both card and large-title views.
 - Installer creates an application entry and Desktop shortcut on first install.
 
+## Repository (after v22)
+
+- `assets/logo.png`: the ffplay-custom logo, so a fresh setup does not end up with the plain badge.
+- `scripts/install.sh` installs the player, the media-controls helper, the app-menu launcher and the logo.
+
 ## v22
+
 - Key `l`: the playing video keeps playing live in its own tile, with an animated change from and to the full-screen video.
 - Videos keep their own shape in the queue view for playlists with both audio and video, and the view stays when a video follows a song.
 - A paused player keeps responding: the bar shows when the mouse moves and hides after the hide delay.
 - The frosted glass (menus, queue panel, media info, Open, preferences) is light, with dark text.
 
 ## v21
+
 - The sleep timer's "end of track" pauses just before the end of the item instead of going to the idle screen.
 - Key `l` shows the videos of the queue as tiles in their own shape, with a dot on the video that plays and no disc.
 - The waveform bars sit in the middle of the space between the queue view and the seek bar and grow up and down from the middle.
 
 ## Repository (after v20)
+
 - `scripts/build.sh` links SDL2_ttf (it was missing from the link line) and builds in `~/ffplay-custom-build`, so it cannot overwrite a working tree in `~/build`.
 - `REQUIREMENTS.md` and `scripts/install-deps.sh` list and install everything the player needs.
 - README tidied: Requirements moved up, and the build steps no longer repeat the python3-gi install.
 
 ## v20
+
 - A "modified by" notice under the license header of `ffplay.c`.
 
 ## v19
+
 - The waveform bars are dimmer again (white, alpha 90) and stretch across the whole window, above the volume bar too.
 
 ## v18
+
 - The waveform bars are one color, with no "played" part in the bar color.
 - The disc label is a round, cropped piece of the cover again.
 
 ## v17
+
 - The waveform bars are always shown, even when the seek bar hides.
 - The waveform bars no longer get flat tops (soft loudness curve, more room to grow).
 
 ## v16
+
 - No black dot in the middle of the disc.
 - No black shadows under menus, panels, floating text, the volume number or the covers. One switch,
   `ui_shadows_on` in `ffplay.c`, brings them back.
 
 ## v15
+
 - Each side cover turns by its own amount, and its width and title follow its angle.
 - Shadows follow the cover's own shape. The waveform bars move with the music again.
 
 ## v14
+
 - Titles under side covers tilt with their covers. Turned covers are slightly narrower.
 - The disc turns slowly. The bars above the seek line show the shape of the whole track.
 
 ## v13
+
 - The disc label is large and shows the cover. Side covers tilt. The file icon is a picture, so it tilts too.
 
 ## v12
+
 - Rounded equaliser bars. The disc takes its color from the cover and has a solid look with a cover label.
 
 ## v11
+
 - More solid frosted file icon. Covers overlap again but are cut where a nearer cover is in front.
 
 ## v10
+
 - Rounded covers, frosted file icon, arrowhead bars on the buttons, quieter drag marker.
 - Faster scrolling at the window edge while dragging. The queue menu list glides when it scrolls.
 
 ## v9
+
 - Square pictures with frosted bars for video thumbnails. Covers with small titles.
 - Click, drag and drop in the cover flow.
 
 ## v8
+
 - The cover-flow queue. Buttons on the bar row, sideways swipes, repeat handling.
 
 ## v7
+
 - A bubble party backdrop for audio without a cover.
 
 ## v6
+
 - The queue panel rows fade in one after another.
 
 ## v5
+
 - Opening a file while something plays adds it to the queue. Glass menus tinted with the bar color.
 
 ## v4
+
 - Cleaner menus without highlight boxes, a sectioned chapter bar, a cover backdrop and desktop media controls (MPRIS).
 
 ## Earlier
-- The first versions, before the patch queue numbering reached v4.
-- v63: text drawn naturally (no extra sharpening); tiles-view search box with its own background, a search icon and text that stays inside; search sections In this queue / In Videos / In Music / Elsewhere; exit at the end of the queue closes the window, off pauses at the end (songs too); repeat fixed (a normal end of file was counted as a failed file); miniplayer music tiles swipe through the queue; up/down wheel and two finger swipes on the seek and volume bars always adjust; tiles of all -> strip -> full video (never straight to the video)
-- v64: search results in sections one under the other on a page that scrolls (wheel or two finger swipe, the arrow keys bring a section into sight), each title above its row with the items starting at the far left; a right-click menu action while searching (Play next, Add to queue, Remove) no longer refreshes the view
-- v65: a tap on the search box starts the search (blinking caret); while a search is on, two finger swipes only scroll the sections and never close the tiles, Esc ends the search and the usual swipes (tiles -> strip -> full video) work again; pausing in a Stripfilm view you opened yourself stays in it (the Space key's typed space was sending it to the tiles)
-- v66: the small tile view has two rows at most; it does not open for a queue of songs only; in a queue with videos and songs, two songs take the room of one video tile, sit on the videos' bottom line and show only the title of the song
-- v67: tiled view (two rows and the search sections): tiles closer together and bigger; miniplayer: the music tiles scroll freely with the wheel / two-finger swipe and settle on the nearest item
-- v68: Stripfilm view: typing no longer starts a search, every key binding works as with the view closed (Tab, Esc, Enter, Left, Right, Up and Home/End still move the view; Tab closes it)
-- v69: Stripfilm view: the highlight is the frame of the seek bar's preview pictures and moves along the tiles; the strip scrolls only when the highlight nears an edge, and picks up speed; no more ghosts of the tiles in the band behind the strip
-- v70: music tiles: no room for the disc on a tile that does not play (the room opens smoothly, the tiles to the right glide); miniplayer: a sideways drag or swipe scrolls the music tiles and they stay where they are left
-- v71: tile view back for a queue of songs only (two rows, swipe up or Tab); tight spacing that is not crammed and the tile in focus only a little larger, for videos, songs and both; repeat the queue goes back to the top
-- v72: miniplayer: the music tiles scroll and stay where they are left (the row was put back on the playing item in every picture); the highlight frame is a little brighter and is on the small tiles too
-- v73: small tiles: the highlight frame is thicker, has the corners of the tiles (the roundness setting) and is only on the tile in focus, not on the one under the mouse
 
-- v89: Preferences and Theming is one permanent first tab (docked page, no overlay, cannot be closed); Close tab / Quit count only tabs that play things; Tabs/Classic switch moves the page between the tab and the overlay; Ctrl+, opens it
-- v92: Playback panel: crossfade and sleep timer moved in from the queue panel, Repeat / Shuffle / volume row with mute, Audio / Video / Subtitle rows; Playback row in Classic and on the idle screen
-- v91: Preferences is a window again (gear button in the title bar, Ctrl+,), the Preferences tab and the menu row are gone; Tab Options becomes Playback; no line under the active tab
-- v90: Home button (General > Home button, off by default): one button at the left of the tab strip that stops the tab that is shown and returns it to its idle screen, queue kept. Tab Options in the right-click menu (tabs layout): Close tab at end of queue, per tab, and the value last set is what new tabs start with.
-- v94c: Preferences > General: Ask before resuming (Ask shows the resume card, Resume at once goes to the place without it) and Resume files longer than (Any length, 5 min, 10 min, 20 min, 30 min, 1 hour; 10 minutes as before). The resume card takes Enter (Resume) and Esc (the x).
-- v94b: Playback panel > This tab: Resume from last position (per tab, new tabs start with the value last set). A file that was left part-way shows a prompt, Continue from 1:23:45?, with Resume and an x: it waits 5 seconds (a thin line runs down), a click on the card goes to the place, the x or the end of the time plays the file from the start; a file closed in its first 20 seconds keeps its old place. Tabs in the background now crossfade into the next item like the shown tab does.
-- v94: Tabs keep playing in the background (concurrent audio), with a per-tab option Pause when switching to another tab in the Playback panel; dropping a file or folder on the window plays it or adds it to the queue (Preferences > Dropping a file; a drop on a tab goes to that tab); a long file starts where it was left (Preferences > Resume files).
-- v93: Playback speed. A Speed slider is the first row of the Playback panel (0.5x to 3x in steps of 0.05, wheel steps 0.05, a click on the name goes back to 1x). The speed belongs to the tab and carries over to the next files of its queue; a new tab starts at 1x. The sound goes through atempo (pitch stays), the clocks and the picture follow, and the crossfade starts when the real time left is the crossfade length.
+- The first versions, before the patch queue numbering reached v4.

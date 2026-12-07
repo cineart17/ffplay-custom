@@ -62,8 +62,29 @@ Every change, version by version, is in the [CHANGELOG](CHANGELOG.md).
 
 ## Install it and try it
 
-This is tested on **Ubuntu 24.04**. It should work on elementary OS and other Ubuntu-based systems too. The build downloads
-FFmpeg and compiles it, so the first build takes a while. Put the kettle on.
+### The easy way: download the package (Ubuntu and similar)
+
+Go to the [Releases page](../../releases/latest), download the `.deb` file, and install it from the folder you saved it in:
+
+```bash
+sudo apt install ./ffplay-custom_*.deb
+```
+
+That's it. Apt fetches everything the player needs by itself, so there is nothing else to install. Then open
+**ffplay-custom** from your app menu, or run `ffplay-custom ~/Music`.
+
+It installs next to anything you already have. If FFmpeg or `ffplay` is already on your computer, it is not touched, replaced or
+patched: the player is called `ffplay-custom` and keeps its own settings in `~/.config/ffplay-custom/`.
+
+Built and tested on **Ubuntu 24.04**, so use 24.04 or newer (or a system based on it, such as elementary OS).
+
+To remove it later: `sudo apt remove ffplay-custom`.
+
+### Or build it yourself
+
+Use this on other systems, or if you want the very latest changes. It is tested on **Ubuntu 24.04**, and it should work on
+elementary OS and other Ubuntu-based systems too. The build downloads FFmpeg and compiles it, so the first build takes a while.
+Put the kettle on.
 
 **1. Get the code**
 
@@ -84,7 +105,7 @@ cd ffplay-custom
 ./scripts/build.sh
 ```
 
-**4. Install it** (puts it in `~/.local/bin`, adds it to your app menu and sets up the logo)
+**4. Install it** (puts it in `~/.local/bin`, adds it to your app menu, sets up the logo, and adds a Desktop shortcut if you have a `~/Desktop` folder)
 
 ```bash
 ./scripts/install.sh
@@ -114,7 +135,9 @@ git pull
 ./scripts/install.sh
 ```
 
-### Uninstalling
+### Uninstalling a build you made yourself
+
+(If you installed the `.deb`, it is just `sudo apt remove ffplay-custom`.)
 
 ```bash
 rm -f ~/.local/bin/ffplay-custom ~/.local/bin/ffplay-mpris ~/.local/share/applications/ffplay-custom.desktop
@@ -178,7 +201,7 @@ system. That is why the repo is shaped the way it is.
 | `patches/ffplay-custom.patch` | Every change as a single patch against the original FFmpeg 6.1.1 `ffplay.c`. `build.sh` applies it. |
 | `patch_queue/` | The update scripts (`patch_queue_vN.py`) the project was built with, one per version. Kept as history. |
 | `tools/ffplay-mpris` | Small Python helper that connects the player to your desktop's media controls. |
-| `scripts/` | `install-deps.sh`, `build.sh`, `install.sh`, and `sync.sh` for maintainers. |
+| `scripts/` | `install-deps.sh`, `build.sh` and `install.sh` for visitors. `sync.sh` and `make-deb.sh` (builds the `.deb` for a release) are for maintainers. |
 | `assets/logo.png` | The logo. |
 | `CHANGELOG.md`, `REQUIREMENTS.md`, `NOTICE.md`, `LICENSE` | What changed, what you need, credits and licence. |
 

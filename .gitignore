@@ -16,3 +16,7 @@ ffplay-custom.bin.*
 *~
 .vscode/
 .idea/
+
+# Packages built by scripts/make-deb.sh (they go on the GitHub Releases page, not in the repo)
+dist/
+*.deb
