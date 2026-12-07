@@ -28235,18 +28235,64 @@ static void ui_room_finish(void)                /* leaving the idle screen (some
    Preferences > Dropping a file: Play = it plays right away (the queue is kept: the dropped items are added at its end and the
    first one is played), Add to queue = it is only added. Several files dropped together: the first one plays, the others follow
    it in the queue. Works on an idle tab and on a tab that plays. */
+/* v96d: what a dropped path is: 0 = nothing the player can open (a document, a script...), 1 = an audio, video or picture file
+   (or a URL), 2 = a folder (its media files are taken). The extension decides; a file with an extension we do not know is asked
+   directly: it counts if it holds an audio or video stream. (Picture files are video streams to FFmpeg.) */
+static int ui_drop_kind(const char *path)
+{
+    static const char *exts[] = {
+        ".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp", ".ogv",   /* video */
+        ".mp3", ".flac", ".wav", ".m4a", ".opus", ".ogg", ".oga", ".aac", ".wma", ".aiff", ".aif", ".ape", ".mka",        /* audio */
+        ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff", NULL };                                           /* pictures */
+    struct stat st;
+    const char *dot;
+    AVFormatContext *ic = NULL;
+    unsigned k;
+    int i, ok = 0;
+
+    if (strstr(path, "://"))
+        return 1;
+    if (stat(path, &st) != 0)
+        return 0;
+    if (S_ISDIR(st.st_mode))
+        return 2;
+    if (!S_ISREG(st.st_mode))
+        return 0;
+    dot = strrchr(path, '.');
+    if (dot && !strchr(dot, '/'))
+        for (i = 0; exts[i]; i++)
+            if (!av_strcasecmp(dot, exts[i]))
+                return 1;
+    if (avformat_open_input(&ic, path, NULL, NULL) == 0) {      /* an unknown extension (.mts, .vob, none): ask the file itself */
+        if (avformat_find_stream_info(ic, NULL) >= 0)
+            for (k = 0; k < ic->nb_streams; k++) {
+                enum AVCodecID id = ic->streams[k]->codecpar->codec_id;
+
+                if (id == AV_CODEC_ID_ANSI || id == AV_CODEC_ID_BINTEXT || id == AV_CODEC_ID_XBIN || id == AV_CODEC_ID_IDF)
+                    continue;                   /* (FFmpeg reads any plain text file as ANSI art: that is no video) */
+                if (ic->streams[k]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO ||
+                    ic->streams[k]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO)
+                    ok = 1;
+            }
+        avformat_close_input(&ic);
+    }
+    return ok;
+}
+
 static int ui_drop_slot = -1;           /* the tab the files of this drop go to (-1 = not known yet) */
+static int ui_drop_bad = 0;             /* v96d: how many files of this drop were skipped (they are no media) */
 static int ui_drop_n = 0;               /* how many files of this drop were taken so far */
 
 static void ui_drop_event(SDL_Event *ev, VideoState *shown)
 {
     Tab *keep = cur_tab, *t;
-    int gx, gy, wx, wy, w = 0, ti = 0, tk, seq0, n0, i, play = 0;
+    int gx, gy, wx, wy, w = 0, ti = 0, tk, seq0, n0, i, play = 0, kind;
     char *path;
 
     if (ev->type == SDL_DROPBEGIN || ev->type == SDL_DROPCOMPLETE) {
         ui_drop_slot = -1;                      /* a new drop starts, or this one is over */
         ui_drop_n = 0;
+        ui_drop_bad = 0;
         ui_drop_on = 0;                         /* v96c: SDL posts this with the first file (the drag is over): the screen is lit by the drag hook */
         ui_drop_since = av_gettime_relative();
         return;
@@ -28255,6 +28301,16 @@ static void ui_drop_event(SDL_Event *ev, VideoState *shown)
     path = ev->drop.file;
     if (!path)
         return;
+    kind = ui_drop_kind(path);
+    if (!kind) {                                /* v96d: a document, a script...: the player cannot open it, so it is not queued */
+        ui_drop_bad++;
+        if (ui_drop_bad == 1)
+            ui_apl_say("That file is not audio, video or a picture");
+        else
+            ui_apl_say("%d files skipped: they are not audio, video or pictures", ui_drop_bad);
+        SDL_free(path);
+        return;
+    }
     if (ui_drop_slot < 0) {                     /* the first file: which tab is it dropped on? */
         ui_drop_slot = (int)(keep - ui_tabs);
         if (cfg_tabs && keep->window) {
@@ -28295,6 +28351,8 @@ static void ui_drop_event(SDL_Event *ev, VideoState *shown)
             }
         }
         ui_drop_n++;
+    } else if (kind == 2) {
+        ui_apl_say("No audio or video in that folder");        /* v96d */
     }
     cur_tab = keep;
     if (play && t == keep && shown)

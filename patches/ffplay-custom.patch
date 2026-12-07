@@ -3499,7 +3499,7 @@
 +            ic_seg(lo, y, hi, y);
 +    }
 +}
-+
+ 
 +static void ui_icon_build(int id)
 +{
 +    ui_is_n = 0;
@@ -3808,7 +3808,7 @@
 +        break;
 +    }
 +}
- 
++
 +static float ui_ic_dist(const UiStroke *s, float px, float py)
 +{
 +    if (!s->arc) {
@@ -21611,7 +21611,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +24403,4167 @@
+@@ -3266,6 +24403,4225 @@
  }
  
  /* handle an event sent by the GUI */
@@ -25447,18 +25447,64 @@
 +   Preferences > Dropping a file: Play = it plays right away (the queue is kept: the dropped items are added at its end and the
 +   first one is played), Add to queue = it is only added. Several files dropped together: the first one plays, the others follow
 +   it in the queue. Works on an idle tab and on a tab that plays. */
++/* v96d: what a dropped path is: 0 = nothing the player can open (a document, a script...), 1 = an audio, video or picture file
++   (or a URL), 2 = a folder (its media files are taken). The extension decides; a file with an extension we do not know is asked
++   directly: it counts if it holds an audio or video stream. (Picture files are video streams to FFmpeg.) */
++static int ui_drop_kind(const char *path)
++{
++    static const char *exts[] = {
++        ".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp", ".ogv",   /* video */
++        ".mp3", ".flac", ".wav", ".m4a", ".opus", ".ogg", ".oga", ".aac", ".wma", ".aiff", ".aif", ".ape", ".mka",        /* audio */
++        ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff", NULL };                                           /* pictures */
++    struct stat st;
++    const char *dot;
++    AVFormatContext *ic = NULL;
++    unsigned k;
++    int i, ok = 0;
++
++    if (strstr(path, "://"))
++        return 1;
++    if (stat(path, &st) != 0)
++        return 0;
++    if (S_ISDIR(st.st_mode))
++        return 2;
++    if (!S_ISREG(st.st_mode))
++        return 0;
++    dot = strrchr(path, '.');
++    if (dot && !strchr(dot, '/'))
++        for (i = 0; exts[i]; i++)
++            if (!av_strcasecmp(dot, exts[i]))
++                return 1;
++    if (avformat_open_input(&ic, path, NULL, NULL) == 0) {      /* an unknown extension (.mts, .vob, none): ask the file itself */
++        if (avformat_find_stream_info(ic, NULL) >= 0)
++            for (k = 0; k < ic->nb_streams; k++) {
++                enum AVCodecID id = ic->streams[k]->codecpar->codec_id;
++
++                if (id == AV_CODEC_ID_ANSI || id == AV_CODEC_ID_BINTEXT || id == AV_CODEC_ID_XBIN || id == AV_CODEC_ID_IDF)
++                    continue;                   /* (FFmpeg reads any plain text file as ANSI art: that is no video) */
++                if (ic->streams[k]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO ||
++                    ic->streams[k]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO)
++                    ok = 1;
++            }
++        avformat_close_input(&ic);
++    }
++    return ok;
++}
++
 +static int ui_drop_slot = -1;           /* the tab the files of this drop go to (-1 = not known yet) */
++static int ui_drop_bad = 0;             /* v96d: how many files of this drop were skipped (they are no media) */
 +static int ui_drop_n = 0;               /* how many files of this drop were taken so far */
 +
 +static void ui_drop_event(SDL_Event *ev, VideoState *shown)
 +{
 +    Tab *keep = cur_tab, *t;
-+    int gx, gy, wx, wy, w = 0, ti = 0, tk, seq0, n0, i, play = 0;
++    int gx, gy, wx, wy, w = 0, ti = 0, tk, seq0, n0, i, play = 0, kind;
 +    char *path;
 +
 +    if (ev->type == SDL_DROPBEGIN || ev->type == SDL_DROPCOMPLETE) {
 +        ui_drop_slot = -1;                      /* a new drop starts, or this one is over */
 +        ui_drop_n = 0;
++        ui_drop_bad = 0;
 +        ui_drop_on = 0;                         /* v96c: SDL posts this with the first file (the drag is over): the screen is lit by the drag hook */
 +        ui_drop_since = av_gettime_relative();
 +        return;
@@ -25467,6 +25513,16 @@
 +    path = ev->drop.file;
 +    if (!path)
 +        return;
++    kind = ui_drop_kind(path);
++    if (!kind) {                                /* v96d: a document, a script...: the player cannot open it, so it is not queued */
++        ui_drop_bad++;
++        if (ui_drop_bad == 1)
++            ui_apl_say("That file is not audio, video or a picture");
++        else
++            ui_apl_say("%d files skipped: they are not audio, video or pictures", ui_drop_bad);
++        SDL_free(path);
++        return;
++    }
 +    if (ui_drop_slot < 0) {                     /* the first file: which tab is it dropped on? */
 +        ui_drop_slot = (int)(keep - ui_tabs);
 +        if (cfg_tabs && keep->window) {
@@ -25507,6 +25563,8 @@
 +            }
 +        }
 +        ui_drop_n++;
++    } else if (kind == 2) {
++        ui_apl_say("No audio or video in that folder");        /* v96d */
 +    }
 +    cur_tab = keep;
 +    if (play && t == keep && shown)
@@ -25779,7 +25837,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +28572,110 @@
+@@ -3274,86 +28630,110 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -25940,7 +25998,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +28692,86 @@
+@@ -3370,40 +28750,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -26039,7 +26097,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +28808,23 @@
+@@ -3440,9 +28866,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -26063,7 +26121,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +28834,32 @@
+@@ -3452,9 +28892,32 @@
              }
              break;
          case SDL_QUIT:
@@ -26097,7 +26155,7 @@
          default:
              break;
          }
-@@ -3524,17 +28929,70 @@
+@@ -3524,17 +28987,70 @@
      return 0;
  }
  
@@ -26175,7 +26233,7 @@
  
      return 0;
  }
-@@ -3678,13 +29136,7 @@
+@@ -3678,13 +29194,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -26190,7 +26248,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +29152,33 @@
+@@ -3700,13 +29210,33 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -26225,7 +26283,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +29189,154 @@
+@@ -3717,40 +29247,154 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
@@ -26274,7 +26332,8 @@
 +
 +    for (;;) {
 +        int next, skip_dir;
-+
+ 
+-    event_loop(is);
 +        ui_tab_apply();                         /* v87: another tab was asked for: it is the current one now */
 +        if (cur_tab->is) {                      /* v87: its stream was parked: carry on with it */
 +            is = cur_tab->is;
@@ -26370,8 +26429,7 @@
 +ui_run_stream:
 +        {
 +            const void *me = is;
- 
--    event_loop(is);
++
 +            cur_tab->is = is;                   /* v86: the tab knows its stream */
 +            event_loop(is);                     /* returns when this item is over */
 +            if (ui_tab_left) {                  /* v87: left for another tab: parked (the stream stays) or closed */
