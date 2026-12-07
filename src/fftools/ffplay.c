@@ -1605,8 +1605,8 @@ static char    cfg_recent[128] = "";        /* the colours the picker was used w
 /* v84: the control bar is a list of elements (see ui_bar_parse), kept as text: prev,play,next,elapsed,seek,remaining,skip-10,... */
 #define UI_BAR_DEF "prev,play,next,elapsed,seek,remaining,shuffle,repeat,mute,vol,volnum"
 static char    cfg_bar_layout[256] = UI_BAR_DEF;
-enum { SC_GENERAL, SC_APPEARANCE, SC_COLOURS, SC_BAR, SC_N };      /* the categories of the Preferences page */
-static const char *const ui_cat_name[SC_N] = { "General", "Appearance", "Colours", "Control bar" };
+enum { SC_GENERAL, SC_PLAYBACK, SC_APPEARANCE, SC_COLOURS, SC_BAR, SC_N };      /* the categories of the Preferences page (v96b: Playback) */
+static const char *const ui_cat_name[SC_N] = { "General", "Playback", "Appearance", "Colours", "Control bar" };
 
 /* v82: the red, green and blue of one of those colours (the accent if it has none of its own) */
 static void ui_col_pick(int packed, int *r, int *g, int *b)
@@ -1627,6 +1627,7 @@ static int     cfg_home = 0;                /* v90: 1 = a Home button at the lef
 static int     cfg_tab_close_end = 0;       /* v90: Tab Options default for new tabs: close the tab when its queue ends */
 static int     cfg_tab_resume = 1;          /* v94b: Tab Options default for new tabs: offer to resume where a file was left */
 static int     cfg_tab_pause_switch = 0;    /* v94: Tab Options default for new tabs: pause the tab when it is left */
+static int     cfg_tab_pip_cont = 0;        /* v96b: Tab Options default for new tabs: leaving the tab moves it to a PiP window */
 static int     cfg_drop_add = 0;            /* v94: a dropped file: 0 = plays right away, 1 = is added to the queue */
 static int     cfg_resume_ask = 1;          /* v94c: 1 = a file left part-way asks (the resume card), 0 = it goes on from there at once */
 static int     cfg_resume_min = 10;         /* v94c: minutes: shorter files are not remembered (0 = every file) */
@@ -1706,7 +1707,7 @@ typedef struct {
 static const Setting settings_table[] = {
     { "volume_step", ST_INT, &cfg_vol_step, 2, 1, 32, 0,
       "Volume change for each Up/Down press (the scale is 0 to 128)",
-      "Volume step", SC_GENERAL, 0 },
+      "Volume step", SC_PLAYBACK, 0 },
     { "hide_seconds", ST_SECS, &cfg_hide_delay, 4000, 500, 3600000, 0,
       "Seconds without mouse movement before the bars and cursor hide",
       "Hide bars after", SC_GENERAL, 1 },
@@ -1758,10 +1759,10 @@ static const Setting settings_table[] = {
       "Control bar", SC_BAR, 13 },
     { "remember_volume", ST_BOOL, &cfg_remember_volume, 1, 0, 1, 0,
       "1 = remember the volume between runs, 0 = always start at full volume",
-      "Remember volume", SC_GENERAL, 4 },
+      "Remember volume", SC_PLAYBACK, 4 },
     { "quit_when_done", ST_BOOL, &cfg_quit_when_done, 0, 0, 1, 0,
       "1 = quit when the queue ends, 0 = show the idle screen",
-      "Quit when the queue ends", SC_GENERAL, 5 },
+      "Quit when the queue ends", SC_PLAYBACK, 5 },
     { "scroll_action", ST_INT, &cfg_wheel, 2, 0, 2, 0,
       "Scroll action (mouse wheel and two finger swipes up and down): 0 = seek by the seek step, 1 = volume, 2 = navigation (a swipe up opens the tiled view)",
       "Scroll action", SC_GENERAL, 6 },
@@ -1772,23 +1773,28 @@ static const Setting settings_table[] = {
       "1 = a Home button at the left of the tab strip: it stops the tab that is shown and returns it to its idle screen (the queue is kept), 0 = no Home button",
       "Home button", SC_GENERAL, 15 },
     { "tab_close_at_end", ST_BOOL, &cfg_tab_close_end, 0, 0, 1, 0,
-      "Tab Options: 1 = a tab closes when its queue ends (the last tab never closes, it goes to its idle screen), 0 = it goes to its idle screen. New tabs start with the value last set" },
+      "Tab Options: 1 = a tab closes when its queue ends (the last tab never closes, it goes to its idle screen), 0 = it goes to its idle screen. New tabs start with the value last set",
+      "Close tab at queue end", SC_PLAYBACK, 20 },
     { "tab_pause_on_switch", ST_BOOL, &cfg_tab_pause_switch, 0, 0, 1, 0,
-      "Tab Options: 1 = a tab pauses when you switch to another tab and plays on when you come back, 0 = it keeps playing in the background. New tabs start with the value last set" },
+      "Tab Options: 1 = a tab pauses when you switch to another tab and plays on when you come back, 0 = it keeps playing in the background. New tabs start with the value last set",
+      "Pause on tab switch", SC_PLAYBACK, 21 },
+    { "tab_pip_continue", ST_BOOL, &cfg_tab_pip_cont, 0, 0, 1, 0,
+      "Tab Options: 1 = leaving a tab moves it to a picture in picture window, where it plays on, 0 = it stays in its tab. New tabs start with the value last set",
+      "Continue in PiP on switch", SC_PLAYBACK, 22 },
     { "tab_resume", ST_BOOL, &cfg_tab_resume, 1, 0, 1, 0,
       "Tab Options: 1 = a file that was left part-way offers to go on from there (a prompt that waits 5 seconds), 0 = it starts from the beginning. New tabs start with the value last set" },
     { "drop_action", ST_INT, &cfg_drop_add, 0, 0, 1, 0,
       "A file or folder dropped on the window: 0 = it plays right away (the queue is kept), 1 = it is added to the end of the queue of the tab it is dropped on",
-      "Dropping a file", SC_GENERAL, 16 },
+      "Dropping a file", SC_PLAYBACK, 16 },
     { "resume_files", ST_BOOL, &cfg_resume, 1, 0, 1, 0,
       "1 = a long file (see Resume files longer than) remembers where it was left and goes on from there (see Ask before resuming), 0 = nothing is remembered or offered. Each tab also has its own switch in the Playback panel. The places are kept in resume.conf",
-      "Resume files", SC_GENERAL, 17 },
+      "Resume files", SC_PLAYBACK, 17 },
     { "resume_ask", ST_BOOL, &cfg_resume_ask, 1, 0, 1, 0,
       "1 = a file that was left part-way asks first (a card with Resume and an x that waits 5 seconds), 0 = it goes on from there at once, without asking",
-      "Ask before resuming", SC_GENERAL, 18 },
+      "Ask before resuming", SC_PLAYBACK, 18 },
     { "resume_min_minutes", ST_INT, &cfg_resume_min, 10, 0, 600, 0,
       "The shortest file, in minutes, that is remembered where it was left: shorter files always start from the beginning (0 = every file)",
-      "Resume files longer than", SC_GENERAL, 19 },
+      "Resume files longer than", SC_PLAYBACK, 19 },
     { "crossfade", ST_INT, &cfg_crossfade, 0, 0, 10, 0,
       "Seconds the end of one item and the start of the next overlap (0 = off, 10 at most)" },
     { "music_folder", ST_STR, cfg_music_dir, 0, 0, 0, sizeof(cfg_music_dir),
@@ -4033,6 +4039,33 @@ static void ui_inbox_send(char cmd, const char *path)
     fclose(f);
 }
 
+/* v96b: 't' starts a selection: it opens in a tab of its own (the tab that is shown takes it if it is empty), 'f' is a file that
+   follows in the same selection. One launch with several files (all selected together, opened together) is one selection; the
+   next launch is another, so it gets another tab, even from the same folder. */
+static void ui_tab_new(void);
+static int ui_inbox_tab = -1;                   /* the tab the files of the selection that is arriving go to */
+
+static void ui_inbox_selection(int first, const char *path, VideoState *is)
+{
+    Tab *keep = cur_tab, *t;
+    int before = ui_ntabs;
+
+    if (first) {
+        ui_inbox_tab = (int)(keep - ui_tabs);
+        if (cfg_tabs && (is || q_count > 0)) {  /* the shown tab is busy: a new tab */
+            ui_tab_new();
+            if (ui_ntabs > before)
+                ui_inbox_tab = ui_tab_want;     /* (ui_tab_new asked for it: the loops go there) */
+        }
+    }
+    if (ui_inbox_tab < 0 || ui_inbox_tab >= UI_TAB_MAX || !ui_tabs[ui_inbox_tab].used)
+        ui_inbox_tab = (int)(keep - ui_tabs);
+    t = &ui_tabs[ui_inbox_tab];
+    cur_tab = t;                                /* the queue code works on the current tab */
+    queue_add_path(path);
+    cur_tab = keep;
+}
+
 /* Read what the other launches and the file dialogs left in the inbox.
    is = the stream playing now, or NULL on the idle screen. */
 static void ui_inbox_tick(VideoState *is)
@@ -4055,6 +4088,10 @@ static void ui_inbox_tick(VideoState *is)
         line[strcspn(line, "\n")] = 0;
         if (!line[0] || !line[1])
             continue;
+        if (line[0] == 't' || line[0] == 'f') { /* v96b: a selection (see ui_inbox_selection) */
+            ui_inbox_selection(line[0] == 't', line + 1, is);
+            continue;
+        }
         if (line[0] == 'o' && !opened && !is) {
             queue_clear();          /* nothing is playing: open now, with a fresh queue */
             opened = 1;
@@ -5857,7 +5894,7 @@ static void ui_blobs(void)
 }
 
 /* ----- the Preferences panel ----- */
-#define UI_PREF_ROWS 20                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
+#define UI_PREF_ROWS 23                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
 #define UI_ROW_BAR 13                   /* v84: the row that is the control bar editor */
 static int ui_be_height(int qw);
 #define UI_PREF_SHOWN 7                 /* v83: the rows of the page that show at the full size (the page scrolls when it has more) */
@@ -5948,7 +5985,8 @@ static const char *ui_pref_name[UI_PREF_ROWS] = {
     "Volume step", "Hide bars after", "Start fullscreen",
     "Accent color", "Remember volume", "Quit when the queue ends", "Scroll action",
     "Crossfade", "Sleep timer", "Glass tint", "Roundness", "Interface style", "Colour picker", "Control bar",
-    "Interface layout", "Home button", "Dropping a file", "Resume files", "Ask before resuming", "Resume files longer than"
+    "Interface layout", "Home button", "Dropping a file", "Resume files", "Ask before resuming", "Resume files longer than",
+    "Close tab at queue end", "Pause on tab switch", "Continue in PiP on switch"                /* v96b */
 };
 /* v82: pink and brighter colors in place of Blue, Green, Red and Amber (ten at most: the row holds ten choices) */
 static const struct { const char *name; int r, g, b; } ui_colors[] = {
@@ -6116,6 +6154,14 @@ static int ui_pref_choices(int row, const char *names[10], char store[10][20], i
         }
         n = 6;
         *sel = b;
+        break;
+    case 21:                                    /* v96b: Close tab at queue end */
+    case 22:                                    /* Pause on tab switch */
+    case 23:                                    /* Continue in PiP on switch */
+        snprintf(store[0], 20, "Off");
+        snprintf(store[1], 20, "On");
+        n = 2;
+        *sel = (row == 21 ? cfg_tab_close_end : row == 22 ? cfg_tab_pause_switch : cfg_tab_pip_cont) ? 1 : 0;
         break;
     default:                                    /* the switches: Off and On */
         snprintf(store[0], 20, "Off");
@@ -6285,6 +6331,9 @@ static void ui_pref_choose(int row, int idx)
     case 18: cfg_resume = idx != 0; break;      /* v94: Resume files */
     case 19: cfg_resume_ask = idx == 0; break;  /* v94c: Ask before resuming: Ask or Resume at once */
     case 20: cfg_resume_min = ui_res_mins[av_clip(idx, 0, 5)]; break;   /* v94c: Resume files longer than */
+    case 21: cfg_tab_close_end = idx != 0; break;       /* v96b: what new tabs start with */
+    case 22: cfg_tab_pause_switch = idx != 0; break;
+    case 23: cfg_tab_pip_cont = idx != 0; break;
     default: cfg_wheel = av_clip(idx, 0, 2); break;
     }
     settings_save();
@@ -6496,7 +6545,10 @@ static const char *const ui_pref_keys[UI_PREF_ROWS] = {
     "drop dropping drag file folder play add queue tab open",                                    /* 16 Dropping a file (v94) */
     "resume continue where left off position remember video file film restart beginning",        /* 17 Resume files (v94) */
     "resume ask prompt card question silently automatic at once continue where left off",         /* 18 Ask before resuming (v94c) */
-    "resume longer length minutes hour short song minimum remember file film audiobook"           /* 19 Resume files longer than (v94c) */
+    "resume longer length minutes hour short song minimum remember file film audiobook",          /* 19 Resume files longer than (v94c) */
+    "tab close end queue finish new tabs default",                                               /* 20 Close tab at queue end (v96b) */
+    "tab pause switch leave background new tabs default",                                        /* 21 Pause on tab switch (v96b) */
+    "tab pip picture window small continue switch leave new tabs default"                        /* 22 Continue in PiP on switch (v96b) */
 };
 
 static int ui_ps_active(void)                   /* search is on: the box has the focus or something is typed */
@@ -7275,7 +7327,7 @@ static int ui_cp_mouse(const SDL_Rect *q, int x, int y)
 
 /* ----- the categories and the page ----- */
 static void ui_fit_text(char *s, int px, int max_w);        /* v90c: the category names are fitted */
-static const int ui_cat_ic[SC_N] = { UI_IC_GEAR, UI_IC_EYE, UI_IC_DROP, UI_IC_SKIP };      /* v90c: General, Appearance, Colours, Control bar */
+static const int ui_cat_ic[SC_N] = { UI_IC_GEAR, UI_IC_PLAY, UI_IC_EYE, UI_IC_DROP, UI_IC_SKIP };      /* v90c, v96b: General, Playback, Appearance, Colours, Control bar */
 
 static SDL_Rect ui_cat_rect(const SDL_Rect *p, int c)
 {
@@ -7987,7 +8039,8 @@ static void ui_prefs_draw(void)
         static const int pic[UI_PREF_ROWS] = { UI_IC_VOLUME, UI_IC_EYE, UI_IC_EXPAND, UI_IC_DROP,
                                                UI_IC_BOOKMARK, UI_IC_EXIT, UI_IC_MOUSE, UI_IC_FADE, UI_IC_MOON,
                                                UI_IC_DROP, UI_IC_EXPAND, UI_IC_GEAR, UI_IC_DROP, UI_IC_SKIP, UI_IC_FILE,
-                                               UI_IC_HOME, UI_IC_OPEN, UI_IC_BOOKMARK, UI_IC_BOOKMARK, UI_IC_VIDEO };    /* v96: row 15 (Home button) is the house */
+                                               UI_IC_HOME, UI_IC_OPEN, UI_IC_BOOKMARK, UI_IC_BOOKMARK, UI_IC_VIDEO,
+                                               UI_IC_POWER, UI_IC_MOON, UI_IC_PIP };       /* v96b: the three tab defaults */    /* v96: row 15 (Home button) is the house */
         double hv;
         int nudge, gr;
 
@@ -8432,6 +8485,73 @@ static int ui_prefs_event(VideoState *is, SDL_Event *ev)
 
 /* Draw one whole frame with frosted glass: used while a menu or the Preferences panel is up,
    and always on the idle screen. is = the stream playing, or NULL on the idle screen. */
+/* v96b: the drop screen. A file or folder that comes to the idle window brings up a screen in the style of the PiP note: the idle
+   window dims, a dashed frame walks along the edge, the open icon floats and says what will happen. It comes in and goes out
+   softly. It is only for the idle window: a window that plays never shows it (SDL tells us about a drop with SDL_DROPBEGIN:
+   whether that is when the file enters the window or when it is let go depends on the SDL version, so it is cleared by the end of
+   the drop and, to be safe, by a timeout). */
+static int ui_drop_on = 0;
+static double ui_drop_p = 0.0;                  /* 0 to 1: how far the screen is in */
+static int64_t ui_drop_since = 0, ui_drop_t = 0;
+
+static void ui_drop_dash(int x0, int y0, int x1, int y1, int horiz, int off, int len, int gap)
+{
+    SDL_Rect q;
+    int k, a, b, e = horiz ? x1 : y1, s = horiz ? x0 : y0;
+
+    for (k = s - (len + gap) + off; k < e; k += len + gap) {
+        a = FFMAX(k, s);
+        b = FFMIN(k + len, e);
+        if (b <= a)
+            continue;
+        q.x = horiz ? a : x0;
+        q.y = horiz ? y0 : a;
+        q.w = horiz ? b - a : 2;
+        q.h = horiz ? 2 : b - a;
+        SDL_RenderFillRect(renderer, &q);
+    }
+}
+
+static void ui_drop_draw(int w, int h)
+{
+    int64_t now = av_gettime_relative();
+    double dt = av_clipd((now - ui_drop_t) / 1000000.0, 0.0, 0.05), ph = now / 1000000.0, p, pulse;
+    SDL_Rect sc;
+    int top = 48, m = 22, off, cy, a;
+    const char *l1;
+
+    ui_drop_t = now;
+    if (ui_drop_on && now - ui_drop_since > 20000000)
+        ui_drop_on = 0;                         /* nothing came: the drag was given up */
+    ui_drop_p += ((ui_drop_on ? 1.0 : 0.0) - ui_drop_p) * av_clipd(dt * 9.0, 0.0, 1.0);
+    if (ui_drop_p < 0.01) {
+        ui_drop_p = 0.0;
+        return;
+    }
+    p = ui_drop_p * ui_drop_p * (3.0 - 2.0 * ui_drop_p);
+    pulse = 0.75 + 0.25 * sin(ph * 3.2);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    sc.x = 0;
+    sc.y = 0;
+    sc.w = w;
+    sc.h = h;
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(130 * p));
+    SDL_RenderFillRect(renderer, &sc);
+    a = (int)(170 * p * pulse);
+    off = (int)fmod(ph * 26.0, 24.0);
+    SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, a);
+    ui_drop_dash(m, top, w - m, top, 1, off, 14, 10);                   /* top */
+    ui_drop_dash(m, h - m, w - m, h - m, 1, 24 - off, 14, 10);          /* bottom (it walks the other way round) */
+    ui_drop_dash(m, top, m, h - m, 0, 24 - off, 14, 10);                /* left */
+    ui_drop_dash(w - m - 2, top, w - m - 2, h - m, 0, off, 14, 10);     /* right */
+    cy = h / 2 - 40 + (int)(4.0 * sin(ph * 3.0));
+    ui_icon(UI_IC_OPEN, w / 2 - 28, cy, 56, 245, 245, 245, (int)(190 * p));
+    l1 = cfg_drop_add ? "Drop to add it to the queue" : "Drop to play it";
+    ui_label_c(w / 2, h / 2 + 6, l1, 18, 235, 235, 235, (int)(210 * p));
+    ui_label_c(w / 2, h / 2 + 34, "Let go of the file or folder anywhere in this window", 13, 235, 235, 235, (int)(130 * p));
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
 static void ui_glass_frame(VideoState *is)
 {
     int ww, wh;
@@ -8473,6 +8593,8 @@ static void ui_glass_frame(VideoState *is)
     ui_ink_dark = 0;
     ui_rp_draw(is);                             /* v94b: the resume prompt */
     ui_ink_dark = 0;
+    if (!is)
+        ui_drop_draw(ww, wh);                   /* v96b: only on the idle window */
     ui_present();
 }
 
@@ -9448,9 +9570,9 @@ static int ui_pb_rows(UiPbRow *r)
     if (ui_pb_count(is, AVMEDIA_TYPE_SUBTITLE) >= 1)        /* subtitles can also be switched off */
         ui_pb_add(r, &n, UI_PB_SUB, 0, UI_PB_ROW);
     if (cfg_tabs) {                                         /* the options of the tab: the tabs layout only */
-        ui_pb_add(r, &n, UI_PB_TABHEAD, 0, UI_PB_HEAD);
+        ui_pb_add(r, &n, UI_PB_TABHEAD, 0, 14);                 /* v96b: no "This tab" text any more, only the line between the parts */
         for (i = 0; i < ui_tabopt_n(); i++) {
-            static const int shown[3] = { 0, 1, 3 };    /* v96: close at end, pause when switching, continue in PiP */
+            static const int shown[3] = { 3, 1, 0 };    /* v96b: continue in PiP, pause when switching, close at end */
 
             ui_pb_add(r, &n, UI_PB_OPT, shown[i], UI_PB_ROW);
         }
@@ -9499,7 +9621,8 @@ static int ui_tabopt_get(int i)
 static void ui_tabopt_flip(int i)
 {
     if (i == 3) {                                   /* v95: continue in PiP when closing the tab */
-        cur_tab->pip_cont = !cur_tab->pip_cont;     /* (not saved: a new tab always starts with it off) */
+        cur_tab->pip_cont = !cur_tab->pip_cont;
+        cfg_tab_pip_cont = cur_tab->pip_cont;       /* v96b: saved: new tabs start with the value last set */
     } else if (i == 2) {                            /* v94b: resume from the last position */
         cur_tab->resume = !cur_tab->resume;
         cfg_tab_resume = cur_tab->resume;
@@ -9819,14 +9942,11 @@ static void ui_pb_draw(int ww, int wh)
             break;
         case UI_PB_TABHEAD:
             sep.x = p.x + 16;
-            sep.y = r.y + 2;
+            sep.y = r.y + r.h / 2;                      /* v96b */
             sep.w = p.w - 32;
             sep.h = 1;
             SDL_SetRenderDrawColor(renderer, 255, 255, 255, 40);
             SDL_RenderFillRect(renderer, &sep);
-            ui_label(p.x + 20, r.y + r.h / 2 + 2, "This tab", 16, 240, 240, 240, 235);
-            ui_label(p.x + p.w - 20 - ui_text_width("also the default for new tabs", 14), r.y + r.h / 2 + 2, "also the default for new tabs", 14,
-                     190, 190, 190, 170);
             break;
         case UI_PB_OPT:
             ui_pb_option(&r, rows[i].idx, hot);
@@ -22432,7 +22552,7 @@ static void ui_pk_send(VideoState *is, char what, const char *path)
 
     (void)is;
     ui_inbox_send(what, path);
-    if ((what == 'o' || what == 'a') && stat(path, &st) == 0) {         /* v51: the folder it came from is a recent place */
+    if ((what == 'o' || what == 'a' || what == 't') && stat(path, &st) == 0) {         /* v51: the folder it came from is a recent place */
         char dir[PATH_MAX + 300], *slash;
 
         snprintf(dir, sizeof(dir), "%s", path);
@@ -22505,7 +22625,7 @@ static void ui_pk_send_dir(VideoState *is, char what, const char *dir)
         if (!i)
             ui_pk_send(is, what, full);         /* the first one starts it (and is remembered as a recent place) */
         else
-            ui_inbox_send('a', full);           /* the rest follow in the order they were sorted in */
+            ui_inbox_send(what == 't' ? 'f' : 'a', full);       /* the rest follow in the order they were sorted in (v96b: into the same new tab) */
         av_free(v[i].name);
     }
     free(v);
@@ -22672,7 +22792,7 @@ static void ui_pk_tick_row(int row)
 }
 
 /* ----- the menus: a row (right click: Play now, Play next, Add to queue; a folder: Open folder, Play folder, ...) and Sort ----- */
-enum { UI_PK_A_PLAY, UI_PK_A_ADD, UI_PK_A_ENTER, UI_PK_A_NEXT, UI_PK_A_PL, UI_PK_A_RMPL, UI_PK_A_PLPLAY, UI_PK_A_PLADD, UI_PK_A_PLDEL,
+enum { UI_PK_A_PLAY, UI_PK_A_ADD, UI_PK_A_NEWTAB, UI_PK_A_NEXT, UI_PK_A_PL, UI_PK_A_RMPL, UI_PK_A_PLPLAY, UI_PK_A_PLADD, UI_PK_A_PLDEL,
        UI_PK_A_PLREN, UI_PK_A_SORT = 10 };
 static int ui_pk_cm_kind = 0, ui_pk_cm_x = 0, ui_pk_cm_y = 0, ui_pk_cm_n = 0, ui_pk_cm_hot = -1, ui_pk_cm_w = 230;
 static int ui_pk_cm_act[6];
@@ -22757,10 +22877,14 @@ static void ui_pk_cm_start(int row, int x, int y)
     ui_pk_cm_arm = 0;
     ui_pk_cm_multi = e->sel && ui_pk_ticked(NULL) > 1;
     if (e->dir) {
-        ui_pk_cm_item("Open folder", UI_PK_A_ENTER);
-        ui_pk_cm_item("Play folder", UI_PK_A_PLAY);
-        ui_pk_cm_item("Play folder next", UI_PK_A_NEXT);
-        ui_pk_cm_item("Add folder to queue", UI_PK_A_ADD);
+        if (!cur_tab->is) {                     /* v96b: nothing plays in this tab: Play folder */
+            ui_pk_cm_item("Play folder", UI_PK_A_PLAY);
+        } else {                                /* something plays: the folder goes after it */
+            ui_pk_cm_item("Play folder next", UI_PK_A_NEXT);
+            ui_pk_cm_item("Add folder to queue", UI_PK_A_ADD);
+        }
+        if (cfg_tabs)
+            ui_pk_cm_item("Play folder in new tab", UI_PK_A_NEWTAB);
         ui_pk_cm_item("Add folder to playlist", UI_PK_A_PL);
     } else {
         ui_pk_cm_item("Play now", UI_PK_A_PLAY);
@@ -22813,8 +22937,9 @@ static void ui_pk_cm_do(VideoState *is, int act)
         return;
     }
     snprintf(name, sizeof(name), "%s", ui_pk_cm_nm);
-    if (act == UI_PK_A_ENTER) {
-        ui_pk_go(ui_pk_cm_path);
+    if (act == UI_PK_A_NEWTAB) {                /* v96b: the folder plays in a tab of its own (the picker closes, as for Play) */
+        ui_pk_send_path(is, 't', ui_pk_cm_path);
+        ui_pk_close(is);
     } else if (act == UI_PK_A_PLAY) {
         ui_pk_send_path(is, 'o', ui_pk_cm_path);    /* v60 */
         ui_pk_close(is);
@@ -24138,11 +24263,13 @@ static void ui_pk_close(VideoState *is)
         is->force_refresh = 1;
 }
 
+static int ui_tcm_pos;                          /* v96b: (the tab menu is further down) the tab it is open for, -1 = closed */
+
 static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
     double remaining_time = 0.0;
     SDL_PumpEvents();
     while (!SDL_PeepEvents(event, 1, SDL_GETEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT)) {
-        if (!cursor_hidden && !ui_hover && !ui_drag && !ui_menu_open && !ui_prefs_open && !ui_pk_open && !ui_pip_hover_any() && av_gettime_relative() - cursor_last_shown > CURSOR_HIDE_DELAY) {
+        if (!cursor_hidden && !ui_hover && !ui_drag && !ui_menu_open && !ui_prefs_open && !ui_pk_open && !ui_pip_hover_any() && ui_tcm_pos < 0 && av_gettime_relative() - cursor_last_shown > CURSOR_HIDE_DELAY) {
             SDL_ShowCursor(0);
             cursor_hidden = 1;
         }
@@ -24171,7 +24298,7 @@ static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
             static int64_t forced_at = 0;
             int64_t tnow = av_gettime_relative();
 
-            if ((ui_hover || ui_drag || tnow - cursor_last_shown < CURSOR_HIDE_DELAY + 800000) && tnow - forced_at > 30000) {
+            if ((ui_hover || ui_drag || ui_tcm_pos >= 0 || tnow - cursor_last_shown < CURSOR_HIDE_DELAY + 800000) && tnow - forced_at > 30000) {
                 forced_at = tnow;
                 is->force_refresh = 1;
             }
@@ -26332,7 +26459,7 @@ static void ui_tab_new(void)                    /* a new tab next to this one, o
     t->speed = 0.0;                             /* v93: a new tab plays at normal speed */
     t->pause_switch = cfg_tab_pause_switch;     /* v94: Tab Options: the value last set */
     t->resume = 1;                              /* v96: the per-tab switch is gone from the panel; Preferences > Resume files decides */
-    t->pip_cont = 0;                            /* v95: always off in a new tab */
+    t->pip_cont = cfg_tab_pip_cont;             /* v96b: the value last set (Preferences > Playback or the Playback panel) */
     ui_pip_reset(t);                            /* v95: the copy above would carry the PiP window of this tab over */
     p = ui_tab_pos(ui_tab_want >= 0 && ui_tabs[ui_tab_want].used ? ui_tab_want : (int)(keep - ui_tabs)) + 1;
     if (p <= 0)                                 /* v96: right of the tab that is shown, or of the one a fast + click is already going to */
@@ -27329,9 +27456,33 @@ static int ui_tcm_row_at(const SDL_Rect *r, const int *id, int n, int x, int y)
     return -1;
 }
 
+/* v96b: the menu and the strip stay while the mouse is on either of them. When the mouse has left both, they stay 3.5 seconds more,
+   then fade out. Returns how much of the menu shows (1 to 0). */
+#define UI_TCM_HOLD 3500000
+#define UI_TCM_FADE 450000
+static int64_t ui_tcm_left = 0;                 /* when the mouse left them (0 = it is on them) */
+
+static double ui_tcm_vis(const SDL_Rect *r, int mx, int my)
+{
+    int64_t now = av_gettime_relative();
+    int over = my < UI_TB_H || (mx >= r->x - 8 && mx < r->x + r->w + 8 && my >= r->y - 8 && my < r->y + r->h + 8);
+
+    if (over) {
+        ui_tcm_left = 0;
+        cursor_last_shown = now;                /* the bars stay with it */
+        return 1.0;
+    }
+    if (!ui_tcm_left)
+        ui_tcm_left = now;
+    if (now - ui_tcm_left <= UI_TCM_HOLD)
+        return 1.0;
+    return av_clipd(1.0 - (double)(now - ui_tcm_left - UI_TCM_HOLD) / UI_TCM_FADE, 0.0, 1.0);
+}
+
 static void ui_tcm_draw(int w)
 {
     int id[8], n, i, mx, my;
+    double f;
     SDL_Rect r;
     Tab *t;
 
@@ -27346,8 +27497,15 @@ static void ui_tcm_draw(int w)
     r = ui_tcm_rect(w, id, n);
     SDL_GetMouseState(&mx, &my);
     ui_tcm_hover = ui_tcm_row_at(&r, id, n, mx, my);
+    f = ui_tcm_vis(&r, mx, my);
+    if (f <= 0.0) {                             /* faded out: closed, and the bars hide after their usual time */
+        ui_tcm_pos = -1;
+        ui_tcm_left = 0;
+        cursor_last_shown = av_gettime_relative();
+        return;
+    }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 18, 18, 22, 238);
+    SDL_SetRenderDrawColor(renderer, 18, 18, 22, (int)(238 * f));
     ui_tab_card(&r);
     for (i = 0; i < n; i++) {
         int on = i == ui_tcm_hover, ry = r.y + ui_tcm_ry(id, i), cy = ry + UI_TCM_ROW / 2, ic, x0 = r.x + 20 + (on ? 2 : 0);
@@ -27355,22 +27513,22 @@ static void ui_tcm_draw(int w)
         if (i > 0 && ui_tcm_grp(id[i]) != ui_tcm_grp(id[i - 1])) {      /* a thin line between the groups */
             SDL_Rect ln = { r.x + 14, ry - UI_TCM_GAP / 2, r.w - 28, 1 };
 
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 38);
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, (int)(38 * f));
             SDL_RenderFillRect(renderer, &ln);
         }
         if (on) {                               /* the row under the mouse: a soft rounded fill */
             SDL_Rect hb = { r.x + 6, ry + 2, r.w - 12, UI_TCM_ROW - 4 };
 
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 24);
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, (int)(24 * f));
             ui_pill(&hb);
         }
         ic = id[i] == 0 ? UI_IC_PIP : id[i] == 1 ? UI_IC_VOLUME : id[i] == 2 ? UI_IC_PLUS : id[i] == 3 ? UI_IC_POWER : UI_IC_X;
-        ui_icon(ic, x0, cy, 20, 245, 245, 245, on ? 255 : 205);
+        ui_icon(ic, x0, cy, 20, 245, 245, 245, (int)((on ? 255 : 205) * f));
         if (id[i] == 1 && !(t->is && t->is->muted)) {   /* Mute tab: the speaker struck through */
-            SDL_SetRenderDrawColor(renderer, 245, 245, 245, on ? 255 : 205);
+            SDL_SetRenderDrawColor(renderer, 245, 245, 245, (int)((on ? 255 : 205) * f));
             ui_q_line(x0 + 3, cy + 8, x0 + 17, cy - 8);
         }
-        ui_label(r.x + 54 + (on ? 2 : 0), cy, ui_tcm_label(ui_tcm_pos, id[i]), 16, 240, 240, 240, on ? 255 : 215);
+        ui_label(r.x + 54 + (on ? 2 : 0), cy, ui_tcm_label(ui_tcm_pos, id[i]), 16, 240, 240, 240, (int)((on ? 255 : 215) * f));
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 }
@@ -27739,6 +27897,7 @@ static int ui_titlebar_mouse(VideoState *is, SDL_Event *ev)
             ui_tcm_pos = ti;
             ui_tcm_x = x - 20;
             ui_tcm_hover = -1;
+            ui_tcm_left = 0;                    /* v96b */
             if (is)
                 is->force_refresh = 1;
             return 1;
@@ -27972,8 +28131,11 @@ static void ui_drop_event(SDL_Event *ev, VideoState *shown)
     if (ev->type == SDL_DROPBEGIN || ev->type == SDL_DROPCOMPLETE) {
         ui_drop_slot = -1;                      /* a new drop starts, or this one is over */
         ui_drop_n = 0;
+        ui_drop_on = ev->type == SDL_DROPBEGIN && !shown;   /* v96b: the drop screen: only for an idle window */
+        ui_drop_since = av_gettime_relative();
         return;
     }
+    ui_drop_on = 0;                             /* v96b: the file is here: the screen goes out */
     path = ev->drop.file;
     if (!path)
         return;
@@ -28881,7 +29043,7 @@ int main(int argc, char **argv)
         for (i = 0; i < q_count; i++) {
             char full[PATH_MAX];
 
-            ui_inbox_send('a', realpath(q_items[i], full) ? full : q_items[i]);
+            ui_inbox_send(i ? 'f' : 't', realpath(q_items[i], full) ? full : q_items[i]);     /* v96b: one launch = one selection = one tab */
         }
         exit(0);
     }
@@ -28890,6 +29052,7 @@ int main(int argc, char **argv)
     ui_tabs[0].close_at_end = cfg_tab_close_end;    /* v90: Tab Options default */
     ui_tabs[0].pause_switch = cfg_tab_pause_switch; /* v94 */
     ui_tabs[0].resume = 1;                          /* v96 */
+    ui_tabs[0].pip_cont = cfg_tab_pip_cont;         /* v96b */
     ui_key_load();
     SDL_SetHint(SDL_HINT_VIDEODRIVER, "x11,wayland");
     if (SDL_Init (flags)) {

@@ -2,6 +2,20 @@
 
 - v95b: PiP corner resize, seek bar and volume slider in the PiP, PiP for songs, tab switching fixes. The PiP window resizes from its corners only and keeps its shape, like the old miniplayer (diagonal arrows over a corner). The cursor no longer hides while it is over a PiP window. PiP foot: the seek bar along the bottom (no knob; it thickens under the mouse) shows the exact time under the mouse, with the preview picture when the window is big enough, and a volume slider at its right end in wider windows. The wheel changes the volume, left and right seek 10 s (or change song). A tab in the background gets its own previews while its PiP seek bar is hovered. Songs have a PiP: the music tiles. Swipe them (drag, or two fingers sideways, they scroll freely and settle on an item), tap a tile to play it, tap the middle one to pause; a press that is not on a tile moves the window. The main window shows the same note as for a video. Switching tabs: a song's tab keeps its queue view (tiles) on all the time, and it was carried over to the next tab, so a video opened as small tiles. The queue view now belongs to each tab. The row of tiles no longer glides from the other tab's place, the backdrop colours are taken again, the pause view of one tab is not mixed up with the next one's, and the seek previews of a tab come back after another tab or a PiP used them.
 - v95: picture in picture per tab, tab mute icons, the tab's right-click menu, drag to reorder. Picture in picture, one window per tab: a video tab leaves the main window for its own small borderless window (on top, resizable, dragged by the picture, remembers its place). The main window shows a note in its place. PiP header: Play / Pause, speaker, Back to tab and Close (closes the tab it came from; the only tab goes to its idle screen). A right click on the header opens the window manager's menu, as on the main window. A progress line along the foot seeks. The tab strip: the PiP sign sits on the focused tab and shows on other tabs under the mouse (pink while that tab is in PiP); a speaker on audible tabs, struck through when muted, a click mutes that tab. Tabs are 110 px wide at least. Tab Options: Continue in PiP when switching tabs (always off in a new tab, not saved): leaving the tab moves it to PiP, showing it again brings the picture back. A tab in PiP is never paused by switching. Right click on a tab: Picture in picture, Mute tab, New tab, Close tab, Close other tabs. Drag a tab sideways to reorder. Tabs layout: the whole-window PiP button is gone and the gear sits next to full screen. Classic keeps the old button.
+## v96b
+
+### Added
+- Preferences has a Playback category: Volume step, Remember volume, Quit when the queue ends, the tab defaults, Dropping a file and the three Resume settings.
+- Three new Playback settings for what new tabs start with: Close tab at queue end, Pause on tab switch and Continue in PiP on switch. Continue in PiP is now saved between runs.
+- File picker: "Play folder in new tab" in the right-click menu of a folder.
+- Drop screen on the idle window, in the style of the PiP note: the window dims, a dashed frame walks along the edge and the open icon floats. It never shows while something plays.
+- One selection, one tab: files opened together from outside (all selected, then opened) or sent from the picker's new-tab action open in one tab; the next selection opens in another new tab. An empty tab that is shown takes the selection instead.
+
+### Changed
+- Playback panel: the tab options are now Continue in PiP when switching tabs, Pause when switching to another tab, Close tab at end of queue. The "This tab / also the default for new tabs" text is gone.
+- File picker, right-click on a folder: Play folder only when nothing plays in the tab; Play folder next and Add folder to queue when something plays; then Play folder in new tab and Add folder to playlist. "Open folder" is removed (double-click still opens a folder).
+- Tab right-click menu and the tab strip stay visible while the mouse is on either of them. After the mouse leaves they stay 3.5 seconds, then fade out.
+
 ## v96
 
 ### Added
