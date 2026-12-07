@@ -1,110 +1,218 @@
-# ffplay-custom
+<p align="center">
+  <img src="assets/logo.png" alt="ffplay-custom logo" width="140">
+</p>
 
-A customised build of **ffplay** (from FFmpeg 6.1.1) that works as a small music and video player with a
-cover-flow queue, a spinning disc, frosted glass menus and desktop media controls.
+<h1 align="center">ffplay-custom</h1>
 
-It is not a new program. It is FFmpeg's own `fftools/ffplay.c` with a lot of changes on top, built with FFmpeg's normal
-build system.
+<p align="center">
+  A music and video player for Linux, built by reworking FFmpeg's own <code>ffplay</code>.<br>
+  Tabs, a tiled queue, picture in picture, frosted glass and a lot of small details.
+</p>
 
-> ffplay-custom is an independent personal project. It is not affiliated with or endorsed by the FFmpeg project.
+---
+
+## What is this?
+
+ffplay-custom started as a simple question: *what if ffplay, the tiny player that ships with FFmpeg, looked and felt like a real
+player?*
+
+It is still ffplay underneath, so it plays almost anything FFmpeg can decode. On top of that it now has browser-style tabs, a
+queue you can see and rearrange, its own file picker, a mini window you can park in a corner, and a theme you can change from a
+Preferences page.
+
+It is a personal project that keeps growing, so you may meet a rough edge now and then. If you do, please
+[open an issue](../../issues). It really helps.
+
+> ffplay-custom is an independent project. It is not affiliated with or endorsed by the FFmpeg project.
 > "FFmpeg" is a trademark of Fabrice Bellard, originator of the FFmpeg project.
 
-## Highlights
+## What you get
 
-- **Cover-flow queue** for audio: the playing item is large in the middle with a spinning disc behind it, and the
-  rest of the queue sits on both sides on tilted covers. Click, swipe or drag to move around, and drag a cover to a new
-  place to reorder the queue.
-- **Covers** come from the picture inside the file (or a frame from a video). Files without one get a frosted file icon.
-- **Waveform bars** above the seek line, showing the shape of the whole track and bouncing with the music.
-- **Frosted glass** menus: the queue panel (with smooth scrolling), Open, the item menu and preferences.
-- **Backdrops**: a blurred, moving cover behind the player, and a bubble party for audio files without a cover.
-- **Desktop media controls** (MPRIS) through the small `tools/ffplay-mpris` helper.
-- Seek bar with chapter sections, a seek tooltip and a window snap preview.
+**Tabs, like a browser.** Every tab has its own queue and its own idle screen. Tabs keep playing in the background, and you can
+choose per tab whether switching away pauses it. Drag tabs to reorder them, right-click one for more, and mute a single tab with
+the little speaker on it.
 
-The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
+**A queue you can see.** Press `Tab` (or swipe up with two fingers) to open the tiled view and see everything that is queued as
+tiles. Videos keep playing inside their tile, and you can search by just typing. Drag to rearrange, right-click a tile for
+*Play next*, *Add to queue* and *Add to playlist*. Swipe up again on a video queue for **Stripfilm**, a big playing video with a
+strip of small tiles below it.
 
-## Layout of this repository
+**Picture in picture.** Send any tab to its own small window that stays on top. It has its own seek bar, volume, and a mute button.
+Switching to another tab can send the video to PiP automatically, if you turn that option on.
 
-| Path | What it is |
-| --- | --- |
-| `src/fftools/ffplay.c` | The modified source file (the current state of the project). |
-| `patches/ffplay-custom.patch` | Every change as one patch against the original FFmpeg 6.1.1 `ffplay.c`. |
-| `patch_queue/` | The step-by-step update scripts (`patch_queue_vN.py`) the project was built with, kept as history. |
-| `tools/ffplay-mpris` | Python helper that exposes the player to the desktop's media controls. |
-| `scripts/build.sh` | Downloads FFmpeg 6.1.1, applies the patch and builds ffplay-custom. |
-| `scripts/sync.sh` | Copies your working build into this repo and refreshes the patch. |
-| `LICENSE`, `NOTICE.md` | License and third-party notices. Please read them if you share the code or a build. |
+**A proper file picker.** Back, forward and up arrows, grid or list view, sorting, folders you can expand in place, search by
+typing, and your other drives show up on their own. Right-click a folder to play it, add it to the queue, or open it in a new tab.
 
-## Build
+**Made for the music too.** Cover art comes from the file, a spinning disc turns while a song plays, and the waveform shows the
+shape of the whole track and moves with the music. Crossfade between songs and a sleep timer are built in.
 
-Tested on Ubuntu 24.04 (gcc 13).
+**Handy things you stop noticing.**
+- Playback speed from 0.5x to 3x, with the pitch kept natural
+- Picks up where you left off in long files (it asks first, if you want it to)
+- Drop files or folders onto the window to play them or add them to the queue
+- Desktop media keys and the sound menu work, thanks to a small helper (MPRIS)
+- A control bar you can rearrange by dragging its pieces around
 
-1. Install what the build needs:
+**Yours to style.** Preferences has Glass or Solid looks, a live colour picker, adjustable roundness and tint, and a searchable
+settings page. The default accent is a hot pink. Change it to whatever suits you.
+
+Every change, version by version, is in the [CHANGELOG](CHANGELOG.md).
+
+---
+
+## Install it and try it
+
+This is tested on **Ubuntu 24.04**. It should work on elementary OS and other Ubuntu-based systems too. The build downloads
+FFmpeg and compiles it, so the first build takes a while. Put the kettle on.
+
+**1. Get the code**
+
+```bash
+git clone https://github.com/cineart17/ffplay-custom.git
+cd ffplay-custom
 ```
+
+**2. Install what it needs** (asks for your password once)
+
+```bash
 ./scripts/install-deps.sh
 ```
 
-2. Build (this downloads FFmpeg 6.1.1 into `~/ffplay-custom-build`, applies the patch and compiles):
-```
+**3. Build it** (downloads FFmpeg 6.1.1, applies our changes and compiles)
+
+```bash
 ./scripts/build.sh
 ```
 
-3. Install the player:
-```
-cp --remove-destination ~/ffplay-custom-build/ffmpeg-6.1.1/ffplay ~/.local/bin/ffplay-custom
+**4. Install it** (puts it in `~/.local/bin`, adds it to your app menu and sets up the logo)
+
+```bash
+./scripts/install.sh
 ```
 
-4. Optional: desktop media controls (the Python GObject bindings came with step 1):
-```
-install -m 755 tools/ffplay-mpris ~/.local/bin/ffplay-mpris
+**5. Play something**
+
+```bash
+ffplay-custom ~/Music
 ```
 
-The build uses this configure line, and nothing else is enabled:
+Or open **ffplay-custom** from your app menu, or just run `ffplay-custom` with nothing after it to get the idle screen and
+use *Open file* or *Open folder* from there.
+
+> If the terminal says `command not found`, `~/.local/bin` is not on your PATH yet. Log out and back in once, or run
+> `export PATH="$HOME/.local/bin:$PATH"`.
+
+Only want to run a build you already have? `./scripts/install-deps.sh --run` installs just the runtime packages, without the
+build tools.
+
+### Updating later
+
+```bash
+cd ffplay-custom
+git pull
+./scripts/build.sh
+./scripts/install.sh
 ```
+
+### Uninstalling
+
+```bash
+rm -f ~/.local/bin/ffplay-custom ~/.local/bin/ffplay-mpris ~/.local/share/applications/ffplay-custom.desktop
+rm -rf ~/.config/ffplay-custom ~/ffplay-custom-build
+```
+
+That last line also removes your settings and playlists, so skip `~/.config/ffplay-custom` if you want to keep them.
+
+---
+
+## Keys and gestures
+
+| Do this | To get this |
+| --- | --- |
+| `Space` | Play / pause |
+| `Left` / `Right` | Seek back / forward |
+| `Up` / `Down` (or the mouse wheel) | Volume |
+| `N` / `P` | Next / previous item |
+| `M` | Mute |
+| `F` | Full screen (`Esc` leaves it) |
+| `Tab` or two-finger swipe up | Open the tiled queue view (swipe down or `Esc` closes it) |
+| `L` | Show the queue view over a video |
+| `Ctrl+T` / `Ctrl+W` | New tab / close tab |
+| `Ctrl+Tab` (and `Shift`) | Next / previous tab |
+| `Ctrl+,` | Preferences |
+| `Q` | Quit |
+| Drag a file onto the window | Play it, or add it to the queue (your choice in Preferences) |
+
+The tab keys work in the Tabs layout. If you prefer one plain window, switch to the **Classic** layout in
+*Preferences > General*.
+
+## Where it keeps things
+
+| What | Where |
+| --- | --- |
+| Settings | `~/.config/ffplay-custom/settings.conf` |
+| Your playlists (plain `.m3u` files you can edit) | `~/.config/ffplay-custom/playlists/` |
+| Logo for the idle screen | `~/.config/ffplay-custom/logo.png` |
+| A log you can attach to a bug report | `~/.cache/ffplay-custom/log.txt` |
+
+## Something not working?
+
+- **Open file / Open folder does nothing.** Run `./scripts/install-deps.sh` again, because `zenity` or a font may be missing.
+- **No media keys or sound-menu entry.** The helper needs `python3-gi`. `./scripts/install-deps.sh` installs it.
+- **AV1 videos do not play.** Make sure `libdav1d7` is installed. The same script covers it.
+- **Anything else.** Look at `~/.cache/ffplay-custom/log.txt`, then [open an issue](../../issues) and paste what it says. It
+  helps to mention your distro and what you were doing when it happened.
+
+The full list of packages and what each one is for is in [REQUIREMENTS.md](REQUIREMENTS.md).
+
+---
+
+## For the curious: how the code is organised
+
+ffplay-custom is **one file**, FFmpeg's `fftools/ffplay.c`, with a lot of changes on top, built with FFmpeg's normal build
+system. That is why the repo is shaped the way it is.
+
+| Path | What it is |
+| --- | --- |
+| `src/fftools/ffplay.c` | The modified source file, always the current state of the project. |
+| `patches/ffplay-custom.patch` | Every change as a single patch against the original FFmpeg 6.1.1 `ffplay.c`. `build.sh` applies it. |
+| `patch_queue/` | The update scripts (`patch_queue_vN.py`) the project was built with, one per version. Kept as history. |
+| `tools/ffplay-mpris` | Small Python helper that connects the player to your desktop's media controls. |
+| `scripts/` | `install-deps.sh`, `build.sh`, `install.sh`, and `sync.sh` for maintainers. |
+| `assets/logo.png` | The logo. |
+| `CHANGELOG.md`, `REQUIREMENTS.md`, `NOTICE.md`, `LICENSE` | What changed, what you need, credits and licence. |
+
+The build uses this configure line and nothing else:
+
+```bash
 ./configure --disable-programs --enable-ffplay --disable-doc --enable-libdav1d
 ```
 
-## Use
+### Making a change
 
-```
-ffplay-custom ~/Music/some-album/
-```
+The project keeps `src/fftools/ffplay.c` as the single source of truth, plus git history for every step.
 
-Settings (bar color, hide delay and so on) are stored in `~/.config/ffplay-custom/settings.conf`.
+1. Make and test your change in a build tree (for example `~/build/ffmpeg-6.1.1`).
+2. Copy it into the repo and refresh the patch with `./scripts/sync.sh`.
+3. Add a line to `CHANGELOG.md`, then commit and push:
 
-## Requirements
-
-A few tools are needed for ffplay-custom to build and work, such as `zenity` for the file dialogs and `python3-gi` for the desktop media controls. See [REQUIREMENTS.md](REQUIREMENTS.md), or install everything with `./scripts/install-deps.sh`.
-
-## Working on the code
-
-The project keeps one source of truth, `src/fftools/ffplay.c`, and git history for every change.
-
-1. Make the change in your build tree (`~/build/ffmpeg-6.1.1`) and test it.
-2. Copy the result into the repo and refresh the patch:
-```
-./scripts/sync.sh
-```
-3. Add a line to `CHANGELOG.md`, then commit:
-```
+```bash
 git add -A
 git commit -m "Short description of the change"
 git push
 ```
 
-## License
+---
 
-ffplay-custom is a modified version of FFmpeg's `ffplay.c`, so it is licensed under the
-**GNU Lesser General Public License, version 2.1 or later**, like FFmpeg itself. The full text is in
-[LICENSE](LICENSE). See [NOTICE.md](NOTICE.md) for what was modified, the build configuration and the licenses of
-the libraries it uses.
+## Licence
 
-If you share a compiled build of ffplay-custom (a GitHub release, for example), the LGPL asks you to also make the
-matching source available. This repository does that, as long as the release is built from the same commit.
+ffplay-custom is a modified version of FFmpeg's `ffplay.c`, so it is licensed under the **GNU Lesser General Public License,
+version 2.1 or later**, like FFmpeg itself. The full text is in [LICENSE](LICENSE). [NOTICE.md](NOTICE.md) lists what was
+modified, the build configuration and the licences of the libraries it uses.
 
-## Installing
+If you share a compiled build of ffplay-custom (a GitHub release, for example), the LGPL asks you to also make the matching
+source available. This repository does that, as long as the release is built from the same commit.
 
-After `./scripts/build.sh`, run `./scripts/install.sh`. If you built somewhere else, give that folder, for example `./scripts/install.sh ~/build`.
-It puts the player and the media-controls helper in `~/.local/bin`, adds ffplay-custom to the app menu, and installs the logo
-(`assets/logo.png`) to `~/.config/ffplay-custom/logo.png`, unless you already have a logo there. Without that file the idle screen
-shows a plain round play badge instead of the logo.
+---
+
+<p align="center">Made with care by <a href="https://github.com/cineart17">cineart17</a>. Thanks for trying it out.</p>
