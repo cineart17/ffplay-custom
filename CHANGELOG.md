@@ -9,6 +9,11 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - CHANGELOG tidied: one list, newest first, every version under its own heading. Nothing was removed.
 - `scripts/make-deb.sh` packs a finished build into a `.deb` (dependencies are worked out from the binary and pulled in by apt; it never ships an `ffplay`, `ffmpeg` or FFmpeg libraries, and never conflicts with or replaces them). README has an easy-install section for it.
 
+## v97c
+
+- End-of-queue action: the third choice now reads "Quit player".
+- Preferences: the line explaining that choice is back under "End-of-queue action". v97b had put it under "Scroll action".
+
 ## v97b
 
 - End-of-queue action: "Quit" is now "Quit when all done", and the line under it says what the choice does with several tabs.

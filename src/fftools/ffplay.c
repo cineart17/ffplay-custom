@@ -474,7 +474,7 @@ typedef struct Tab {
     int resume;                         /* v94b: Tab Options: 1 = a file left part-way offers to go on from there */
     int pip_cont;                       /* v95: Tab Options: 1 = leaving this tab moves it to a PiP window (always off in a new tab) */
     int pip_close;                      /* v97: Tab Options: 1 = closing this tab leaves its PiP window playing on its own */
-    int end_over;                       /* v97: Tab Options: when its queue ends: 0 = what Preferences says, 1 = Stay, 2 = Close tab, 3 = Quit when all done */
+    int end_over;                       /* v97: Tab Options: when its queue ends: 0 = what Preferences says, 1 = Stay, 2 = Close tab, 3 = Quit player */
     int orphan;                         /* v97: 1 = the tab was closed but its PiP window plays on: the slot stays used, the strip does not show it */
     SDL_Window *pip_win;                /* v95: its own picture in picture window (NULL = the picture is in the main window) */
     SDL_Renderer *pip_ren;
@@ -6177,7 +6177,7 @@ static int ui_pref_choices(int row, const char *names[10], char store[10][32], i
     case 6:                                     /* v97: When the queue ends */
         snprintf(store[0], 32, "Keep tab open");
         snprintf(store[1], 32, "Close tab");
-        snprintf(store[2], 32, "Quit when all done");
+        snprintf(store[2], 32, "Quit player");
         n = 3;
         *sel = av_clip(cfg_queue_end, 0, 2);
         break;
@@ -8172,7 +8172,7 @@ static void ui_prefs_draw(void)
         if (ui_pref_hint_h(i)) {                /* v97: the line under the name */
             char hint[96];
 
-            snprintf(hint, sizeof(hint), "%s", i != 6 ? ui_pref_hint[i] :         /* v97b: says what the choice does with several tabs */
+            snprintf(hint, sizeof(hint), "%s", i != 5 ? ui_pref_hint[i] :         /* v97c: says what the choice does with several tabs */
                      cfg_queue_end == 2 ? "A finished tab closes; the player quits once no tab has anything left to play." :
                      cfg_queue_end == 1 ? "Only the finished tab closes. If it is the only tab, it stays open." :
                                           "The finished tab stays open. Other tabs are not affected.");
@@ -10068,7 +10068,7 @@ static void ui_pb_option(const SDL_Rect *r, int i, int hot)
 
     ui_label(r->x + 20, cy, ui_tabopt_name(i), 18, 240, 240, 240, hot ? 255 : 220);
     if (i == 0) {                                   /* v97: When the queue ends: a choice of three, shown as words (a click goes on to the next) */
-        static const char *const nm[3] = { "Keep tab open", "Close tab", "Quit when all done" };
+        static const char *const nm[3] = { "Keep tab open", "Close tab", "Quit player" };
         const char *v = nm[ui_end_action_cur()];    /* v97b: what will happen, not where it comes from */
 
         ui_label(r->x + r->w - 20 - ui_text_width(v, 16), cy, v, 16, 200, 200, 200, hot ? 255 : 230);
