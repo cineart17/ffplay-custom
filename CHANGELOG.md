@@ -9,6 +9,10 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - CHANGELOG tidied: one list, newest first, every version under its own heading. Nothing was removed.
 - `scripts/make-deb.sh` packs a finished build into a `.deb` (dependencies are worked out from the binary and pulled in by apt; it never ships an `ffplay`, `ffmpeg` or FFmpeg libraries, and never conflicts with or replaces them). README has an easy-install section for it.
 
+## v97
+
+- One end-of-queue action with a per-tab override; continue in PiP when closing a tab; neutral wording and hint lines; PiP badge, tile outline, search and menu glass fixes.
+
 ## v96d
 
 - Dropping files: only audio, video and picture files and folders are taken
