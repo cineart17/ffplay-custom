@@ -474,7 +474,7 @@ typedef struct Tab {
     int resume;                         /* v94b: Tab Options: 1 = a file left part-way offers to go on from there */
     int pip_cont;                       /* v95: Tab Options: 1 = leaving this tab moves it to a PiP window (always off in a new tab) */
     int pip_close;                      /* v97: Tab Options: 1 = closing this tab leaves its PiP window playing on its own */
-    int end_over;                       /* v97: Tab Options: when its queue ends: 0 = what Preferences says, 1 = Stay, 2 = Close tab */
+    int end_over;                       /* v97: Tab Options: when its queue ends: 0 = what Preferences says, 1 = Stay, 2 = Close tab, 3 = Quit when all done */
     int orphan;                         /* v97: 1 = the tab was closed but its PiP window plays on: the slot stays used, the strip does not show it */
     SDL_Window *pip_win;                /* v95: its own picture in picture window (NULL = the picture is in the main window) */
     SDL_Renderer *pip_ren;
@@ -6027,7 +6027,7 @@ static int ui_pl_over = 0;                  /* 1 = they do not all fit */
 static const char *ui_pref_name[UI_PREF_ROWS] = {
     "Volume step", "Auto-hide controls and cursor after", "Start player in fullscreen",
     "Accent color", "Remember volume", "End-of-queue action", "Scroll action",
-    "Crossfade between media", "Sleep timer", "Glass tint opacity", "Roundness of corners", "Interface style", "Colour picker", "Control bar",
+    "Crossfade", "Sleep timer", "Glass tint opacity", "Roundness of corners", "Interface style", "Colour picker", "Control bar",
     "Interface layout", "Home button in tab bar", "Dropped media action", "Remember playback position", "Resume behaviour", "Minimum duration to resume",
     "Close tab at queue end", "Pause playback on tab switch", "Continue in PiP when switching tabs",               /* v96b */
     "Continue in PiP when closing a tab"                                                              /* v97 */
@@ -6177,7 +6177,7 @@ static int ui_pref_choices(int row, const char *names[10], char store[10][32], i
     case 6:                                     /* v97: When the queue ends */
         snprintf(store[0], 32, "Keep tab open");
         snprintf(store[1], 32, "Close tab");
-        snprintf(store[2], 32, "Quit");
+        snprintf(store[2], 32, "Quit when all done");
         n = 3;
         *sel = av_clip(cfg_queue_end, 0, 2);
         break;
@@ -8172,7 +8172,10 @@ static void ui_prefs_draw(void)
         if (ui_pref_hint_h(i)) {                /* v97: the line under the name */
             char hint[96];
 
-            snprintf(hint, sizeof(hint), "%s", ui_pref_hint[i]);
+            snprintf(hint, sizeof(hint), "%s", i != 6 ? ui_pref_hint[i] :         /* v97b: says what the choice does with several tabs */
+                     cfg_queue_end == 2 ? "A finished tab closes; the player quits once no tab has anything left to play." :
+                     cfg_queue_end == 1 ? "Only the finished tab closes. If it is the only tab, it stays open." :
+                                          "The finished tab stays open. Other tabs are not affected.");
             ui_fit_text(hint, 13, FFMAX(view.w - 2 * ui_pr_mg - UI_PREF_ICW - 8, 40));
             ui_label(view.x + ui_pr_mg + UI_PREF_ICW + nudge, cy + ui_pr_row / 2 - 4, hint, 13, 200, 200, 200, gr ? 60 : 130);
         }
@@ -9367,7 +9370,7 @@ static void ui_qs_geom(const SDL_Rect *p, int *x0, int *x1, int *xr)
 {
     *xr = p->x + p->w - 20;
     *x1 = *xr - ui_text_width("119:59 left", 18) - 18;
-    *x0 = p->x + 20 + UI_Q_ICW + ui_text_width("Crossfade between media", 18) + 22;
+    *x0 = p->x + 20 + UI_Q_ICW + ui_text_width("Playback speed", 18) + 22;
     if (*x1 - *x0 < 60)
         *x0 = *x1 - 60;
 }
@@ -9782,6 +9785,8 @@ static int ui_tabopt_get(int i)
     return i == 4 ? cur_tab->pip_close : i == 3 ? cur_tab->pip_cont : i == 2 ? cur_tab->resume : i == 1 ? cur_tab->pause_switch : cur_tab->end_over;
 }
 
+static int ui_end_action_cur(void);             /* v97b */
+
 static void ui_tabopt_flip(int i)
 {
     if (i == 4) {                                   /* v97: continue in PiP when closing the tab */
@@ -9802,7 +9807,7 @@ static void ui_tabopt_flip(int i)
         cur_tab->pause_switch = !cur_tab->pause_switch;
         cfg_tab_pause_switch = cur_tab->pause_switch;
     } else {                                        /* v97: When the queue ends: this tab follows Preferences, stays, or closes (only this tab: new tabs follow Preferences) */
-        cur_tab->end_over = (cur_tab->end_over + 1) % 3;
+        cur_tab->end_over = (ui_end_action_cur() + 1) % 3 + 1;     /* v97b: from what is shown to the next one */
     }
     settings_save();
 }
@@ -9930,7 +9935,7 @@ static void ui_pb_slider(const SDL_Rect *p, const SDL_Rect *r, int row, int hot,
         ui_xf_anim = 1;
     nudge = (int)(UI_PREF_NUDGE * ne + 0.5);
     ui_icon(row == 2 ? UI_IC_SPEED : row ? UI_IC_MOON : UI_IC_FADE, p->x + 20 + nudge, rcy, 18, 240, 240, 240, hot ? 255 : 190);
-    ui_label(p->x + 20 + UI_Q_ICW + nudge, rcy, row == 2 ? "Playback speed" : row ? "Sleep timer" : "Crossfade between media", 18, 240, 240, 240, hot ? 255 : 210);
+    ui_label(p->x + 20 + UI_Q_ICW + nudge, rcy, row == 2 ? "Playback speed" : row ? "Sleep timer" : "Crossfade", 18, 240, 240, 240, hot ? 255 : 210);
     ui_qs_geom(p, &x0, &x1, &xr);
     if (row == 2)
         t = (ui_tab_speed() - UI_SPEED_MIN) / (UI_SPEED_MAX - UI_SPEED_MIN);
@@ -10063,8 +10068,8 @@ static void ui_pb_option(const SDL_Rect *r, int i, int hot)
 
     ui_label(r->x + 20, cy, ui_tabopt_name(i), 18, 240, 240, 240, hot ? 255 : 220);
     if (i == 0) {                                   /* v97: When the queue ends: a choice of three, shown as words (a click goes on to the next) */
-        static const char *const nm[3] = { "Same as Preferences", "Keep tab open", "Close tab" };
-        const char *v = nm[av_clip(cur_tab->end_over, 0, 2)];
+        static const char *const nm[3] = { "Keep tab open", "Close tab", "Quit when all done" };
+        const char *v = nm[ui_end_action_cur()];    /* v97b: what will happen, not where it comes from */
 
         ui_label(r->x + r->w - 20 - ui_text_width(v, 16), cy, v, 16, 200, 200, 200, hot ? 255 : 230);
         return;
@@ -18768,11 +18773,14 @@ static int ui_end_action(const Tab *t)
 {
     int a = av_clip(cfg_queue_end, 0, 2);
 
-    if (t->end_over == 1)
-        a = 0;
-    else if (t->end_over == 2)
-        a = 1;
+    if (t->end_over > 0)
+        a = av_clip(t->end_over - 1, 0, 2);
     return a;
+}
+
+static int ui_end_action_cur(void)              /* v97b */
+{
+    return ui_end_action(cur_tab);
 }
 
 /* v97: another tab (not a closed tab's PiP) still plays, or has items waiting: the player must not quit under it */

@@ -9,6 +9,12 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - CHANGELOG tidied: one list, newest first, every version under its own heading. Nothing was removed.
 - `scripts/make-deb.sh` packs a finished build into a `.deb` (dependencies are worked out from the binary and pulled in by apt; it never ships an `ffplay`, `ffmpeg` or FFmpeg libraries, and never conflicts with or replaces them). README has an easy-install section for it.
 
+## v97b
+
+- End-of-queue action: "Quit" is now "Quit when all done", and the line under it says what the choice does with several tabs.
+- Playback panel: the tab shows the action it will really take instead of "Same as Preferences".
+- Crossfade is called "Crossfade" again (the long name ran into its slider).
+
 ## v97
 
 - One end-of-queue action with a per-tab override; continue in PiP when closing a tab; neutral wording and hint lines; PiP badge, tile outline, search and menu glass fixes.
