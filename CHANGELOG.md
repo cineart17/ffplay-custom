@@ -2,6 +2,9 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
+## v99
+- Music screen: cover and seek waveform on the left, title and controls on the right, short unfolding volume line.
+
 ## Repository (after v96d)
 
 - README rewritten: what the player does today, a five-step install, keys and gestures, where it keeps its files, and a short troubleshooting list.
