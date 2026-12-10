@@ -14365,7 +14365,7 @@
 +    for (s = 0; s < 4; s++) {                   /* where each section starts on the page */
 +        int rows;
 +
-+        ui_tv_ll(W, sm, s == 2, 0, &L[s]);      /* Music is the third section: covers are square, so the tiles are narrower */
++        ui_tv_ll(W, sm, s == 2, 1, &L[s]);      /* Music is the third section: covers are square, so the tiles are narrower (v98c: centred, like the browsing page; 0 = from the left margin) */
 +        ui_tv_lcols[s] = L[s].cols;
 +        rows = ui_tv_sec[s].n > 0 ? (ui_tv_sec[s].n + L[s].cols - 1) / L[s].cols : 0;
 +        topv[s] = total;
@@ -14450,7 +14450,7 @@
 +    if (now - last > 250000)
 +        from_top = *vt <= 0.5;                  /* where this swipe started */
 +    last = now;
-+    if (!ui_tv_q[0] && ay > 0.0 && from_top && *vt <= 0.5)
++    if (ay > 0.0 && from_top && *vt <= 0.5)     /* v98c: also with a search open: the swipe goes on to the code that parks the search and leaves the view */
 +        return 0;
 +    *vt = av_clipd(*vt - ay * 60.0, 0.0, maxs); /* a wheel up (or fingers down) goes up the page */
 +    return 1;

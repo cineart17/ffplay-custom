@@ -9,6 +9,11 @@ Every update to ffplay-custom, newest first. The numbers match the `patch_queue/
 - CHANGELOG tidied: one list, newest first, every version under its own heading. Nothing was removed.
 - `scripts/make-deb.sh` packs a finished build into a `.deb` (dependencies are worked out from the binary and pulled in by apt; it never ships an `ffplay`, `ffmpeg` or FFmpeg libraries, and never conflicts with or replaces them). README has an easy-install section for it.
 
+## v98c
+
+- A swipe down with a search open now leaves the List view too (and parks the search).
+- The search results of the List view are centred like the browsing page.
+
 ## v98b
 
 - Mixed queues: a video that follows songs now plays in the full window. The queue view a song shows is no longer carried over to the video (it stays if you opened the tiles yourself).
