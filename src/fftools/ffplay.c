@@ -476,6 +476,8 @@ typedef struct Tab {
     int pip_close;                      /* v97: Tab Options: 1 = closing this tab leaves its PiP window playing on its own */
     int end_over;                       /* v97: Tab Options: when its queue ends: 0 = what Preferences says, 1 = Stay, 2 = Close tab, 3 = Quit player */
     int orphan;                         /* v97: 1 = the tab was closed but its PiP window plays on: the slot stays used, the strip does not show it */
+    char park_q[96];                    /* v98b: the search that was parked when the view was left with a swipe down (its text) */
+    int park_on;                        /* v98b: 1 = a search is parked */
     SDL_Window *pip_win;                /* v95: its own picture in picture window (NULL = the picture is in the main window) */
     SDL_Renderer *pip_ren;
     SDL_Texture *pip_tex;
@@ -11519,6 +11521,7 @@ static struct {
 
 /* Is the queue view showing? Audio, or audio with a cover; a video file plays full screen instead. */
 static int ui_vflow = 0;                /* 1 = the queue view is shown over videos too (key L) */
+static int ui_vflow_by_audio = 0;       /* v98b: 1 = it is on only because a song is drawn (not because the person chose it): a video that follows does not keep it */
 static int ui_flow_vmode = 0;           /* 1 while the queue view is drawn over a video: own-shape tiles, no disc */
 static double ui_flow_gap = 1.0;        /* v70: 0 to 1: how much room the row leaves for the disc (only where the playing item is in focus) */
 
@@ -11601,6 +11604,7 @@ static void ui_vflow_set(VideoState *is, int on)
     if (on && ui_too_small())
         return;                                 /* v41: no room in a small miniplayer */
     ui_vflow = on;
+    ui_vflow_by_audio = 0;              /* v98b: the person chose it */
     ui_sf_mode = 0;                     /* v57: a view opened another way is the tiles of all */
     ui_sf_lift_px = 0;
     if (on && ui_vflow_p < 0.02)
@@ -13395,6 +13399,29 @@ static void ui_tv_song(char *s)
     }
 }
 
+/* v98b: a swipe down that leaves the tiles with a search open parks the search: its text is kept with the tab and the box is cleared, so
+   the view that comes next shows the queue. Coming back to the tiles puts the text back (and the caret). */
+static void ui_tv_park(void)
+{
+    snprintf(cur_tab->park_q, sizeof(cur_tab->park_q), "%s", ui_tv_q);
+    cur_tab->park_on = 1;
+    ui_tv_q[0] = 0;
+    ui_tv_searching = 0;
+    ui_tv_search();
+}
+
+static void ui_tv_unpark(void)
+{
+    if (!cur_tab->park_on)
+        return;
+    cur_tab->park_on = 0;
+    if (ui_tv_q[0])
+        return;                                 /* something new was typed meanwhile: that stays */
+    snprintf(ui_tv_q, sizeof(ui_tv_q), "%s", cur_tab->park_q);
+    ui_tv_searching = 1;                        /* the caret blinks again */
+    ui_tv_search();
+}
+
 static void ui_tv_reset(VideoState *is, int64_t now)
 {
     int R, L, s;
@@ -13418,6 +13445,8 @@ static void ui_tv_reset(VideoState *is, int64_t now)
     ui_tv_drag = 0;
     ui_tvc_open = 0;
     ui_pv_request(NULL);
+    if (!ui_sf_mode)
+        ui_tv_unpark();                         /* v98b: the tiles open again: the parked search is back */
 }
 
 static void ui_tv_enter(VideoState *is)
@@ -13436,10 +13465,12 @@ static void ui_tv_enter(VideoState *is)
             ui_flow_touch = 0;
         }
         ui_vflow_auto = 0;
+        ui_vflow_by_audio = 0;                  /* v98b: the person opened the view */
         if (ui_vflow_p < 0.02)
             ui_lv_t = 0;                        /* v60: it opens straight into its layout */
     } else if (is->audio_st) {
         ui_tv_audio = 1;
+        ui_vflow_by_audio = 0;                  /* v98b: the person opened the tiles over a song: they stay for what follows */
     }
     ui_tv_seen = 0;                             /* the view starts from the playing item */
     SDL_StartTextInput();
@@ -13498,6 +13529,7 @@ static void ui_sf_level(VideoState *is, int lvl)
         ui_tv_pos = ui_tv_focus % L;            /* the rows are already in place, so the tile it moves into does not move */
         ui_tv_row = ui_tv_focus / L;
         ui_sf_mode = 0;
+        ui_tv_unpark();                         /* v98b: from the strip back to the tiles: the parked search is back */
     }
     ui_tv_moving = 1;
     is->force_refresh = 1;
@@ -16359,6 +16391,18 @@ static void ui_flow_draw(VideoState *is)
     int al, md, have, b0, b1, q, mid, chh, nal;
     float wv[UI_WAVE_N];
 
+    if (ui_vflow_by_audio && !ui_tv_audio && is->video_st && !(is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
+        ui_vflow = 0;                           /* v98b: a video follows songs: the queue view was only there for the song, the video plays in the full window */
+        ui_vflow_p = 0.0;
+        ui_vflow_ep = 0.0;
+        ui_vflow_t = 0;
+        ui_vflow_auto = 0;
+        ui_vflow_by_audio = 0;
+        ui_flow_vmode = 0;
+        ui_flow_n = 0;
+        ui_flow_moving = 0;
+        ui_sf_mode = 0;
+    }
     if (!ui_flow_on(is) || W < 260 || H < 200) {
         ui_flow_n = 0;
         ui_flow_moving = 0;
@@ -16372,7 +16416,9 @@ static void ui_flow_draw(VideoState *is)
     }
     ui_sf_lift_px = 0;
     ui_flow_vmode = ui_flow_video(is);          /* over a video: tiles in their own shape, no disc */
-    if (!ui_flow_vmode) {                       /* an audio item shows the queue view: a video that follows keeps it (L goes to the full screen video) */
+    if (!ui_flow_vmode) {                       /* an audio item shows the queue view (v98b: only for the song: a video that follows plays in the full window) */
+        if (!ui_vflow)
+            ui_vflow_by_audio = 1;
         ui_vflow = 1;
         ui_vflow_p = 1.0;
         ui_vflow_ep = 1.0;
@@ -26777,6 +26823,7 @@ static void ui_tab_new(void)                    /* a new tab next to this one, o
     t->pip_close = cfg_tab_pip_close;           /* v97 */
     t->end_over = 0;                            /* v97: a new tab follows Preferences for the end of its queue */
     t->orphan = 0;
+    t->park_on = 0;                             /* v98b: a new tab has no parked search */
     ui_pip_reset(t);                            /* v95: the copy above would carry the PiP window of this tab over */
     p = ui_tab_pos(ui_tab_want >= 0 && ui_tabs[ui_tab_want].used ? ui_tab_want : (int)(keep - ui_tabs)) + 1;
     if (p <= 0)                                 /* v96: right of the tab that is shown, or of the one a fast + click is already going to */
@@ -26974,6 +27021,7 @@ static void ui_tab_leave(VideoState *is)
 static void ui_tab_view_reset(void)
 {
     ui_vflow = 0;
+    ui_vflow_by_audio = 0;                      /* v98b */
     ui_vflow_auto = 0;
     ui_vflow_p = 0.0;
     ui_vflow_ep = 0.0;
@@ -27015,6 +27063,8 @@ static void ui_tab_apply(void)
     ui_vflow_p = cur_tab->sv_vflow_p;
     ui_vflow_ep = ui_vflow_p * ui_vflow_p * (3.0 - 2.0 * ui_vflow_p);
     ui_sf_mode = cur_tab->sv_sf_mode;
+    ui_vflow_by_audio = ui_vflow && !ui_sf_mode && cur_tab->is && cur_tab->is->audio_st &&      /* v98b: a song's tab has the queue view on only for the song */
+                        (!cur_tab->is->video_st || (cur_tab->is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC));
     ui_pt_reset++;
     if (cur_tab->pip_win && cur_tab->pip_auto) {    /* v95: a tab that went to PiP by leaving it is shown again: its picture comes back */
         ui_pip_close(cur_tab);
@@ -28836,7 +28886,19 @@ static void ui_wheel_action(VideoState *is, SDL_Event *ev)
         is->force_refresh = 1;
         return;
     }
+    if (cur_tab->park_on && !zone && ay * UI_TV_UP_SIGN > 0.0 && ui_tv_on(is) && (ui_tv_audio || ui_sf_cur(is) == 2))
+        ui_tv_unpark();                         /* v98b: swiped back up before the view was left: the search comes back, and the swipe goes on as usual */
     if ((ui_tv_q[0] || ui_tv_searching) && ui_tv_on(is) && !zone) {     /* v64: while searching, up and down scroll the page of sections (v65: also when the search was started by a tap) */
+        if (ay * UI_TV_UP_SIGN < 0.0 && ui_tv_vt <= 1.0) {      /* v98b: a swipe down with the page of results at its top leaves the view, like overscroll: the search is parked, not closed */
+            ui_tv_park();
+            if (ui_sf_video(is))
+                ui_sf_swipe(is, ay);
+            else
+                ui_tv_swipe_y(is, ay);
+            ui_tv_moving = 1;
+            is->force_refresh = 1;
+            return;
+        }
         if (ui_tv_q[0])
             ui_tv_vt -= ay * 60.0;              /* a wheel up (or fingers down) goes up the page; fingers up goes down it */
         ui_tv_moving = 1;                       /* v65: with nothing typed yet there are no sections, and the swipe still never closes the view */

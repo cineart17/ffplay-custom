@@ -97,7 +97,7 @@
  static int exit_on_keydown;
  static int exit_on_mousedown;
  static int loop = 1;
-@@ -352,15 +384,220 @@
+@@ -352,15 +384,222 @@
  static int filter_nbthreads = 0;
  
  /* current context */
@@ -194,6 +194,8 @@
 +    int pip_close;                      /* v97: Tab Options: 1 = closing this tab leaves its PiP window playing on its own */
 +    int end_over;                       /* v97: Tab Options: when its queue ends: 0 = what Preferences says, 1 = Stay, 2 = Close tab, 3 = Quit player */
 +    int orphan;                         /* v97: 1 = the tab was closed but its PiP window plays on: the slot stays used, the strip does not show it */
++    char park_q[96];                    /* v98b: the search that was parked when the view was left with a swipe down (its text) */
++    int park_on;                        /* v98b: 1 = a search is parked */
 +    SDL_Window *pip_win;                /* v95: its own picture in picture window (NULL = the picture is in the main window) */
 +    SDL_Renderer *pip_ren;
 +    SDL_Texture *pip_tex;
@@ -323,7 +325,7 @@
  
  static const struct TextureFormatEntry {
      enum AVPixelFormat format;
-@@ -947,6 +1184,57 @@
+@@ -947,6 +1186,57 @@
  #endif
  }
  
@@ -381,7 +383,7 @@
  static void video_image_display(VideoState *is)
  {
      Frame *vp;
-@@ -1011,7 +1299,13 @@
+@@ -1011,7 +1301,13 @@
          vp->flip_v = vp->frame->linesize[0] < 0;
      }
  
@@ -396,7 +398,7 @@
      set_sdl_yuv_conversion_mode(NULL);
      if (sp) {
  #if USE_ONEPASS_SUBTITLE_RENDER
-@@ -1037,6 +1331,9 @@
+@@ -1037,6 +1333,9 @@
      return a < 0 ? a%b + b : a%b;
  }
  
@@ -406,7 +408,7 @@
  static void video_audio_display(VideoState *s)
  {
      int i, i_start, x, y1, y, ys, delay, n, nb_display_channels;
-@@ -1044,6 +1341,9 @@
+@@ -1044,6 +1343,9 @@
      int64_t time_diff;
      int rdft_bits, nb_freq;
  
@@ -416,7 +418,7 @@
      for (rdft_bits = 1; (1 << rdft_bits) < 2 * s->height; rdft_bits++)
          ;
      nb_freq = 1 << (rdft_bits - 1);
-@@ -1200,7 +1500,7 @@
+@@ -1200,7 +1502,7 @@
      switch (codecpar->codec_type) {
      case AVMEDIA_TYPE_AUDIO:
          decoder_abort(&is->auddec, &is->sampq);
@@ -425,7 +427,7 @@
          decoder_destroy(&is->auddec);
          swr_free(&is->swr_ctx);
          av_freep(&is->audio_buf1);
-@@ -1282,15 +1582,689 @@
+@@ -1282,15 +1584,689 @@
      av_free(is);
  }
  
@@ -1117,7 +1119,7 @@
      uninit_opts();
      av_freep(&vfilters_list);
      avformat_network_deinit();
-@@ -1298,7 +2272,7 @@
+@@ -1298,7 +2274,7 @@
          printf("\n");
      SDL_Quit();
      av_log(NULL, AV_LOG_QUIET, "%s", "");
@@ -1126,7 +1128,7 @@
  }
  
  static void sigterm_handler(int sig)
-@@ -1318,6 +2292,121 @@
+@@ -1318,6 +2294,121 @@
      default_height = rect.h;
  }
  
@@ -1248,7 +1250,7 @@
  static int video_open(VideoState *is)
  {
      int w,h;
-@@ -1327,13 +2416,44 @@
+@@ -1327,13 +2418,44 @@
  
      if (!window_title)
          window_title = input_filename;
@@ -1299,7 +1301,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2461,14833 @@
+@@ -1341,19 +2463,14877 @@
      return 0;
  }
  
@@ -3964,7 +3966,7 @@
 +{
 +    SDL_Rect line;
 +    int row, inset;
- 
++
 +    r = FFMIN(r, FFMIN(t->w, t->h) / 2);
 +    for (row = 0; row < t->h; row++) {
 +        inset = ui_rr_inset(row, t->h, r);
@@ -3982,7 +3984,7 @@
 +{
 +    SDL_Rect e;
 +    int i;
-+
+ 
 +    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 +    for (i = ui_shadows_on ? 6 : 0; i >= 1; i--) {         /* the black shadow (skipped when the switch is off) */
 +        e.x = t->x - i * 3;
@@ -10367,6 +10369,7 @@
 +
 +/* Is the queue view showing? Audio, or audio with a cover; a video file plays full screen instead. */
 +static int ui_vflow = 0;                /* 1 = the queue view is shown over videos too (key L) */
++static int ui_vflow_by_audio = 0;       /* v98b: 1 = it is on only because a song is drawn (not because the person chose it): a video that follows does not keep it */
 +static int ui_flow_vmode = 0;           /* 1 while the queue view is drawn over a video: own-shape tiles, no disc */
 +static double ui_flow_gap = 1.0;        /* v70: 0 to 1: how much room the row leaves for the disc (only where the playing item is in focus) */
 +
@@ -10449,6 +10452,7 @@
 +    if (on && ui_too_small())
 +        return;                                 /* v41: no room in a small miniplayer */
 +    ui_vflow = on;
++    ui_vflow_by_audio = 0;              /* v98b: the person chose it */
 +    ui_sf_mode = 0;                     /* v57: a view opened another way is the tiles of all */
 +    ui_sf_lift_px = 0;
 +    if (on && ui_vflow_p < 0.02)
@@ -12243,6 +12247,29 @@
 +    }
 +}
 +
++/* v98b: a swipe down that leaves the tiles with a search open parks the search: its text is kept with the tab and the box is cleared, so
++   the view that comes next shows the queue. Coming back to the tiles puts the text back (and the caret). */
++static void ui_tv_park(void)
++{
++    snprintf(cur_tab->park_q, sizeof(cur_tab->park_q), "%s", ui_tv_q);
++    cur_tab->park_on = 1;
++    ui_tv_q[0] = 0;
++    ui_tv_searching = 0;
++    ui_tv_search();
++}
++
++static void ui_tv_unpark(void)
++{
++    if (!cur_tab->park_on)
++        return;
++    cur_tab->park_on = 0;
++    if (ui_tv_q[0])
++        return;                                 /* something new was typed meanwhile: that stays */
++    snprintf(ui_tv_q, sizeof(ui_tv_q), "%s", cur_tab->park_q);
++    ui_tv_searching = 1;                        /* the caret blinks again */
++    ui_tv_search();
++}
++
 +static void ui_tv_reset(VideoState *is, int64_t now)
 +{
 +    int R, L, s;
@@ -12266,6 +12293,8 @@
 +    ui_tv_drag = 0;
 +    ui_tvc_open = 0;
 +    ui_pv_request(NULL);
++    if (!ui_sf_mode)
++        ui_tv_unpark();                         /* v98b: the tiles open again: the parked search is back */
 +}
 +
 +static void ui_tv_enter(VideoState *is)
@@ -12284,10 +12313,12 @@
 +            ui_flow_touch = 0;
 +        }
 +        ui_vflow_auto = 0;
++        ui_vflow_by_audio = 0;                  /* v98b: the person opened the view */
 +        if (ui_vflow_p < 0.02)
 +            ui_lv_t = 0;                        /* v60: it opens straight into its layout */
 +    } else if (is->audio_st) {
 +        ui_tv_audio = 1;
++        ui_vflow_by_audio = 0;                  /* v98b: the person opened the tiles over a song: they stay for what follows */
 +    }
 +    ui_tv_seen = 0;                             /* the view starts from the playing item */
 +    SDL_StartTextInput();
@@ -12346,6 +12377,7 @@
 +        ui_tv_pos = ui_tv_focus % L;            /* the rows are already in place, so the tile it moves into does not move */
 +        ui_tv_row = ui_tv_focus / L;
 +        ui_sf_mode = 0;
++        ui_tv_unpark();                         /* v98b: from the strip back to the tiles: the parked search is back */
 +    }
 +    ui_tv_moving = 1;
 +    is->force_refresh = 1;
@@ -15207,6 +15239,18 @@
 +    int al, md, have, b0, b1, q, mid, chh, nal;
 +    float wv[UI_WAVE_N];
 +
++    if (ui_vflow_by_audio && !ui_tv_audio && is->video_st && !(is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
++        ui_vflow = 0;                           /* v98b: a video follows songs: the queue view was only there for the song, the video plays in the full window */
++        ui_vflow_p = 0.0;
++        ui_vflow_ep = 0.0;
++        ui_vflow_t = 0;
++        ui_vflow_auto = 0;
++        ui_vflow_by_audio = 0;
++        ui_flow_vmode = 0;
++        ui_flow_n = 0;
++        ui_flow_moving = 0;
++        ui_sf_mode = 0;
++    }
 +    if (!ui_flow_on(is) || W < 260 || H < 200) {
 +        ui_flow_n = 0;
 +        ui_flow_moving = 0;
@@ -15220,7 +15264,9 @@
 +    }
 +    ui_sf_lift_px = 0;
 +    ui_flow_vmode = ui_flow_video(is);          /* over a video: tiles in their own shape, no disc */
-+    if (!ui_flow_vmode) {                       /* an audio item shows the queue view: a video that follows keeps it (L goes to the full screen video) */
++    if (!ui_flow_vmode) {                       /* an audio item shows the queue view (v98b: only for the song: a video that follows plays in the full window) */
++        if (!ui_vflow)
++            ui_vflow_by_audio = 1;
 +        ui_vflow = 1;
 +        ui_vflow_p = 1.0;
 +        ui_vflow_ep = 1.0;
@@ -16139,7 +16185,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +17390,14 @@
+@@ -1456,9 +17436,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -16154,7 +16200,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +17406,20 @@
+@@ -1467,6 +17452,20 @@
      }
  }
  
@@ -16175,7 +16221,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +17447,11 @@
+@@ -1494,9 +17493,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -16190,7 +16236,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +17536,7 @@
+@@ -1581,7 +17582,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -16199,7 +16245,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +17554,12 @@
+@@ -1599,9 +17600,12 @@
              if (is->paused)
                  goto display;
  
@@ -16213,7 +16259,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +17578,7 @@
+@@ -1620,7 +17624,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -16222,7 +16268,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1757,6 +17715,30 @@
+@@ -1757,6 +17761,30 @@
      return 0;
  }
  
@@ -16253,7 +16299,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +17754,11 @@
+@@ -1772,6 +17800,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -16265,7 +16311,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +18028,11 @@
+@@ -2041,6 +18074,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -16277,7 +16323,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2049,7 +18041,9 @@
+@@ -2049,7 +18087,9 @@
                                     frame->format, frame->ch_layout.nb_channels)    ||
                      av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
                      is->audio_filter_src.freq           != frame->sample_rate ||
@@ -16288,7 +16334,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,8 +18061,26 @@
+@@ -2067,8 +18107,26 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -16317,7 +16363,7 @@
                  }
  
              if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
-@@ -2081,6 +18093,12 @@
+@@ -2081,6 +18139,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -16330,7 +16376,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2410,9 +18428,10 @@
+@@ -2410,9 +18474,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -16342,7 +16388,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +18449,7 @@
+@@ -2430,7 +18495,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -16351,7 +16397,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2451,12 +18470,24 @@
+@@ -2451,12 +18516,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -16378,7 +16424,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +18496,8 @@
+@@ -2465,7 +18542,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -16388,7 +16434,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +18701,8 @@
+@@ -2669,7 +18747,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -16398,7 +16444,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +18767,55 @@
+@@ -2734,6 +18813,55 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -16454,7 +16500,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +18931,7 @@
+@@ -2849,6 +18977,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -16462,7 +16508,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +19029,10 @@
+@@ -2946,6 +19075,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -16473,7 +16519,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +19052,19 @@
+@@ -2965,6 +19098,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -16493,7 +16539,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +19100,14 @@
+@@ -3000,8 +19146,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -16510,7 +16556,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +19163,11 @@
+@@ -3057,6 +19209,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -16522,7 +16568,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +19222,17 @@
+@@ -3111,8 +19268,17 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -16541,7 +16587,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +19244,7 @@
+@@ -3124,7 +19290,7 @@
      return is;
  }
  
@@ -16550,7 +16596,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +19323,83 @@
+@@ -3203,13 +19369,83 @@
  }
  
  
@@ -16636,7 +16682,7 @@
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +19411,5155 @@
+@@ -3221,24 +19457,5155 @@
      }
  }
  
@@ -21795,7 +21841,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +24587,4294 @@
+@@ -3266,6 +24633,4310 @@
  }
  
  /* handle an event sent by the GUI */
@@ -23989,6 +24035,7 @@
 +    t->pip_close = cfg_tab_pip_close;           /* v97 */
 +    t->end_over = 0;                            /* v97: a new tab follows Preferences for the end of its queue */
 +    t->orphan = 0;
++    t->park_on = 0;                             /* v98b: a new tab has no parked search */
 +    ui_pip_reset(t);                            /* v95: the copy above would carry the PiP window of this tab over */
 +    p = ui_tab_pos(ui_tab_want >= 0 && ui_tabs[ui_tab_want].used ? ui_tab_want : (int)(keep - ui_tabs)) + 1;
 +    if (p <= 0)                                 /* v96: right of the tab that is shown, or of the one a fast + click is already going to */
@@ -24186,6 +24233,7 @@
 +static void ui_tab_view_reset(void)
 +{
 +    ui_vflow = 0;
++    ui_vflow_by_audio = 0;                      /* v98b */
 +    ui_vflow_auto = 0;
 +    ui_vflow_p = 0.0;
 +    ui_vflow_ep = 0.0;
@@ -24227,6 +24275,8 @@
 +    ui_vflow_p = cur_tab->sv_vflow_p;
 +    ui_vflow_ep = ui_vflow_p * ui_vflow_p * (3.0 - 2.0 * ui_vflow_p);
 +    ui_sf_mode = cur_tab->sv_sf_mode;
++    ui_vflow_by_audio = ui_vflow && !ui_sf_mode && cur_tab->is && cur_tab->is->audio_st &&      /* v98b: a song's tab has the queue view on only for the song */
++                        (!cur_tab->is->video_st || (cur_tab->is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC));
 +    ui_pt_reset++;
 +    if (cur_tab->pip_win && cur_tab->pip_auto) {    /* v95: a tab that went to PiP by leaving it is shown again: its picture comes back */
 +        ui_pip_close(cur_tab);
@@ -26048,7 +26098,19 @@
 +        is->force_refresh = 1;
 +        return;
 +    }
++    if (cur_tab->park_on && !zone && ay * UI_TV_UP_SIGN > 0.0 && ui_tv_on(is) && (ui_tv_audio || ui_sf_cur(is) == 2))
++        ui_tv_unpark();                         /* v98b: swiped back up before the view was left: the search comes back, and the swipe goes on as usual */
 +    if ((ui_tv_q[0] || ui_tv_searching) && ui_tv_on(is) && !zone) {     /* v64: while searching, up and down scroll the page of sections (v65: also when the search was started by a tap) */
++        if (ay * UI_TV_UP_SIGN < 0.0 && ui_tv_vt <= 1.0) {      /* v98b: a swipe down with the page of results at its top leaves the view, like overscroll: the search is parked, not closed */
++            ui_tv_park();
++            if (ui_sf_video(is))
++                ui_sf_swipe(is, ay);
++            else
++                ui_tv_swipe_y(is, ay);
++            ui_tv_moving = 1;
++            is->force_refresh = 1;
++            return;
++        }
 +        if (ui_tv_q[0])
 +            ui_tv_vt -= ay * 60.0;              /* a wheel up (or fingers down) goes up the page; fingers up goes down it */
 +        ui_tv_moving = 1;                       /* v65: with nothing typed yet there are no sections, and the swipe still never closes the view */
@@ -26090,7 +26152,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +28883,110 @@
+@@ -3274,86 +28945,110 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -26251,7 +26313,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +29003,86 @@
+@@ -3370,40 +29065,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -26350,7 +26412,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +29119,23 @@
+@@ -3440,9 +29181,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -26374,7 +26436,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +29145,32 @@
+@@ -3452,9 +29207,32 @@
              }
              break;
          case SDL_QUIT:
@@ -26408,7 +26470,7 @@
          default:
              break;
          }
-@@ -3524,17 +29240,70 @@
+@@ -3524,17 +29302,70 @@
      return 0;
  }
  
@@ -26486,7 +26548,7 @@
  
      return 0;
  }
-@@ -3678,13 +29447,7 @@
+@@ -3678,13 +29509,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -26501,7 +26563,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +29463,34 @@
+@@ -3700,13 +29525,34 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -26537,7 +26599,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +29501,155 @@
+@@ -3717,40 +29563,155 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
