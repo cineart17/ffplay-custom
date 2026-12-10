@@ -2,6 +2,9 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
+## v99b
+- Roomier music screen with a seek line under the waveform; animated volume speaker and slider across the player.
+
 ## v99
 - Music screen: cover and seek waveform on the left, title and controls on the right, short unfolding volume line.
 
