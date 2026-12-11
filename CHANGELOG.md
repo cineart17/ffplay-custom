@@ -1,5 +1,15 @@
 # Changelog
 
+## v100g
+
+A Subtitles menu and Preferences page, loading a subtitle file by hand, and two view fixes.
+
+- Right-click menu: a new Subtitles row while something plays. Its panel lists Off, the tracks inside the video and the files beside it, with size and delay for text subtitles. A song with lyrics gets the Show lyrics row there.
+- Load subtitle file: opens the file picker on subtitle files only. It is in the Subtitles panel, and in the Playback panel when the video already has subtitles.
+- Preferences: a new Subtitles page with text size, background box (none, light, medium, solid), position (bottom, raised, top), colour (white, yellow) and loading files found beside videos.
+- A parked search keeps its scroll position when you come back to it.
+- Songs now have the Stripfilm view in PiP too.
+
 ## v100f — 2026-12-11
 
 **One Stripfilm view for songs and videos.** Songs now open the same Stripfilm view as videos, with the music screen itself as the large tile.
