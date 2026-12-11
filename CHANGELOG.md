@@ -2,6 +2,9 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
+## v99f
+- Opening the music queue: the cover shrinks into its tile.
+
 ## v99e
 - Closing the music queue: the playing tile grows into the cover.
 
