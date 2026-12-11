@@ -11459,11 +11459,11 @@ static int ui_pb_wheel(SDL_Event *ev)
         if (rows[i].type == UI_PB_XF || rows[i].type == UI_PB_SLEEP || rows[i].type == UI_PB_SPEED || rows[i].type == UI_PB_STSIZE)
             ui_qs_nudge(rows[i].idx, y > 0 ? -1 : 1);       /* the same way round as in Preferences */
         else if (rows[i].type == UI_PB_STDLY || rows[i].type == UI_PB_LYDLY)
-            ui_pb_delay_add(rows[i].type, y > 0 ? 0.1 : -0.1);      /* v100d */
+            ui_pb_delay_add(rows[i].type, y > 0 ? -0.1 : 0.1);      /* v100d. v100n: a swipe up = more, like every slider */
         else if (rows[i].type == UI_PB_TRANSPORT && is)
-            update_volume(is, y > 0 ? 1 : -1, 0);
+            update_volume(is, y > 0 ? -1 : 1, 0);               /* v100n: a swipe up = louder */
         else if (rows[i].type == UI_PB_TRANSPORT)
-            ui_pb_vol_set(NULL, ui_pb_vol_get(NULL) + (y > 0 ? 1 : -1) * cfg_vol_step);
+            ui_pb_vol_set(NULL, ui_pb_vol_get(NULL) + (y > 0 ? -1 : 1) * cfg_vol_step);
         break;
     }
     return 1;
@@ -18560,7 +18560,7 @@ static int ui_ms_wheel(VideoState *is, double dy)    /* the wheel over the speak
     }
     if (!ui_ms_on || dy == 0.0 || !(ui_ms_in(&ui_ms_bt[3], x, y) || (ui_ms_u > 0.5 && ui_ms_in(&ui_ms_vl, x, y))))
         return 0;
-    update_volume(is, dy > 0 ? 1 : -1, 0);
+    update_volume(is, dy > 0 ? -1 : 1, 0);                  /* v100n: a swipe up = louder, as on the volume bar */
     is->force_refresh = 1;
     return 1;
 }
@@ -28795,7 +28795,7 @@ static int ui_pip_event(SDL_Event *ev)
             int steps = FFMAX((int)floor(FFABS(ay) + 0.5), 1), k;
 
             for (k = 0; k < steps; k++)
-                update_volume(is, ay > 0.0 ? 1 : -1, SDL_VOLUME_STEP);
+                update_volume(is, ay > 0.0 ? -1 : 1, SDL_VOLUME_STEP);      /* v100n: a swipe up = louder, as in the main window */
         }
         break;
     }
@@ -31166,7 +31166,7 @@ static void ui_wheel_action(VideoState *is, SDL_Event *ev)
         for (i = 0; i < FFABS(steps); i++)
             update_volume(is, steps > 0 ? -1 : 1, SDL_VOLUME_STEP);        /* reversed */
     } else {
-        ui_seek_relative(is, steps * ui_seek_len(is));        /* the same step as the arrow keys */
+        ui_seek_relative(is, -steps * ui_seek_len(is));       /* the same step as the arrow keys. v100n: a swipe up (steps < 0) seeks forward, like it raises a volume */
     }
     ui_wake();                                  /* the bars show what happened */
     is->force_refresh = 1;

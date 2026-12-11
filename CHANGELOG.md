@@ -1,5 +1,17 @@
 # Changelog
 
+## v100n
+
+One direction for every slider: a two finger swipe up (or the wheel turned the same way) always makes the value bigger, a swipe
+down always makes it smaller.
+
+- Seek bar: a swipe up seeks forward, a swipe down back (it was the other way round).
+- Playback panel: the volume on the transport row, the Subtitle delay and the Lyrics timing follow the same rule.
+- Music screen: a swipe up over the speaker or its volume line is louder.
+- PiP window: a swipe up on a video's miniplayer is louder, as in the main window.
+- Unchanged, already right: the Preferences sliders and the colour hue strip, Crossfade, Sleep timer, Speed, Subtitle size,
+  and the volume bar.
+
 ## v100m
 
 - Lyrics timing and subtitle delay are remembered per file (~/.config/ffplay-custom/timing.conf, like resume.conf; the last 200 are kept, a file set back to 0 is forgotten).
