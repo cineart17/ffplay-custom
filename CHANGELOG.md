@@ -1,5 +1,12 @@
 # Changelog
 
+## v100m
+
+- Lyrics timing and subtitle delay are remembered per file (~/.config/ffplay-custom/timing.conf, like resume.conf; the last 200 are kept, a file set back to 0 is forgotten).
+- Subtitle size is a smooth slider (50 to 200 percent of the medium size) in the Playback panel and in Preferences > Subtitles. Same look as the speed slider: no knob, a fill. The wheel moves it in steps of 5 (the arrow keys too in Preferences); in the Playback panel a click on the name goes back to 100.
+- An old settings file keeps its subtitle size: sub_size (Small to Extra large) becomes sub_scale (78, 100, 130, 174 percent).
+- The subtitle size is no longer rounded to even pixels, so the slider moves the text in finer steps.
+
 ## v100g
 
 A Subtitles menu and Preferences page, loading a subtitle file by hand, and two view fixes.

@@ -1199,6 +1199,7 @@ static void ui_ms_draw(VideoState *is);
 /* v100d: timed text. The subtitle engine is written just before the Playback panel; the lyrics are written much later. */
 static int ui_ly_n, ui_ly_timed;
 static double ui_ly_delay;                      /* seconds: + shows the lines later */
+static char ui_ly_path[4096];                   /* v100m: the song the lyrics were read for (it was further down) */
 static void ui_apl_say(const char *fmt, ...);
 static void stream_cycle_channel(VideoState *is, int codec_type);
 static int stream_component_open(VideoState *is, int stream_index);
@@ -1676,7 +1677,8 @@ static int     cfg_tab_resume = 1;          /* v94b: Tab Options default for new
 static int     cfg_tab_pause_switch = 0;    /* v94: Tab Options default for new tabs: pause the tab when it is left */
 static int     cfg_tab_pip_cont = 0;        /* v96b: Tab Options default for new tabs: leaving the tab moves it to a PiP window */
 static int     cfg_sub_back = 2, cfg_sub_pos = 0, cfg_sub_col = 0, cfg_sub_auto = 1;    /* v100g */
-static int     cfg_sub_size = 1;            /* v100d: size of text subtitles: 0 = small, 1 = medium, 2 = large, 3 = extra large */
+static int     cfg_sub_size = -1;           /* v100m: the old four steps (0 to 3): only read once from an old settings file, to fill cfg_sub_pct */
+static int     cfg_sub_pct = 100;           /* v100m: size of text subtitles: 50 to 200, a percent of the medium size (100). A slider */
 static int     cfg_show_lyrics = 1;         /* v100d: 1 = a song shows its lyrics when it has them */
 static int     cfg_tab_pip_close = 0;       /* v97: Tab Options default for new tabs: closing the tab leaves its PiP window playing */
 static int     cfg_drop_add = 0;            /* v94: a dropped file: 0 = plays right away, 1 = is added to the queue */
@@ -1834,9 +1836,10 @@ static const Setting settings_table[] = {
     { "tab_pip_close_continue", ST_BOOL, &cfg_tab_pip_close, 0, 0, 1, 0,
       "Tab Options: 1 = closing a tab that is playing leaves its picture in picture window playing on its own (the window closes with its x, or when its queue ends), 0 = the window goes with the tab. New tabs start with the value last set",
       "Continue in PiP when closing a tab", SC_PLAYBACK, 23 },
-    { "sub_size", ST_INT, &cfg_sub_size, 1, 0, 3, 0,
-      "v100d: size of text subtitles: 0 = small, 1 = medium, 2 = large, 3 = extra large (a share of the picture height)",
+    { "sub_scale", ST_INT, &cfg_sub_pct, 100, 50, 200, 0,
+      "v100m: size of text subtitles, a percent of the medium size (50 to 200). The Subtitle size slider",
       "Subtitle text size", SC_SUBS, 24 },
+    { "sub_size", ST_INT, &cfg_sub_size, -1, -1, 3, 0, NULL },      /* v100m: old setting: read once to fill sub_scale, not written any more */
     { "sub_background", ST_INT, &cfg_sub_back, 2, 0, 3, 0, "Box behind subtitles: 0 = none, 1 = light, 2 = medium, 3 = solid",
       "Subtitle background", SC_SUBS, 25 },
     { "sub_position", ST_INT, &cfg_sub_pos, 0, 0, 2, 0, "0 = bottom, 1 = raised, 2 = top",
@@ -1986,6 +1989,18 @@ static void ui_queue_end_fix(void)
         cfg_queue_end = cfg_quit_when_done ? 2 : cfg_tab_close_end ? 1 : 0;
 }
 
+/* v100m: Subtitle size was four steps (sub_size 0 to 3), it is a slider now (sub_scale, a percent). A step of an old file becomes
+   the percent that step was (Small, Medium, Large and Extra large were 0.036, 0.046, 0.060 and 0.080 of the picture height). */
+static void ui_sub_size_fix(void)
+{
+    static const int pct[4] = { 78, 100, 130, 174 };
+
+    if (cfg_sub_size >= 0 && cfg_sub_size <= 3)
+        cfg_sub_pct = pct[cfg_sub_size];
+    cfg_sub_size = -1;
+    cfg_sub_pct = av_clip(cfg_sub_pct, 50, 200);
+}
+
 /* Read the settings file. If there is none yet, write one with the defaults. */
 static void settings_load(void)
 {
@@ -2032,6 +2047,7 @@ static void settings_load(void)
     }
     fclose(f);
     ui_queue_end_fix();                         /* v97 */
+    ui_sub_size_fix();                          /* v100m */
 
     is_full_screen = 0;                         /* v40: never the borderless full screen at the start: it is one double tap away */
     ui_start_max = cfg_fullscreen;              /* On = the conventional full screen, Off = a normal window */
@@ -6149,7 +6165,7 @@ static const char *ui_pref_title(int row)
 /* The rows that are a slider and not a list of choices */
 static int ui_pref_slider(int row)
 {
-    return row == 0 || row == 1 || row == 7 || row == 8 || row == 9 || row == 10;
+    return row == 0 || row == 1 || row == 7 || row == 8 || row == 9 || row == 10 || row == 24;     /* v100m: 24 = Subtitle text size */
 }
 static void ui_sleep_set_minutes(int m);
 
@@ -6489,7 +6505,7 @@ static void ui_pref_choose(int row, int idx)
     case 20: cfg_resume_min = ui_res_mins[av_clip(idx, 0, 5)]; break;   /* v94c: Resume files longer than */
     case 22: cfg_tab_pause_switch = idx != 0; break;    /* v96b: what new tabs start with */
     case 23: cfg_tab_pip_cont = idx != 0; break;
-    case 25: cfg_sub_size = idx; break;                 /* v100g */
+    case 25: break;                                     /* v100m: Subtitle text size is a slider now */
     case 26: cfg_sub_back = idx; break;
     case 27: cfg_sub_pos = idx; break;
     case 28: cfg_sub_col = idx; break;
@@ -6540,12 +6556,12 @@ static int ui_pref_drag = -1;           /* the slider that is being dragged (-1 
 
 static double ui_sl_lo(int r)
 {
-    return r == 1 ? 0.5 : r == 0 ? 1.0 : 0.0;
+    return r == 1 ? 0.5 : r == 0 ? 1.0 : r == 24 ? 50.0 : 0.0;
 }
 
 static double ui_sl_hi(int r)
 {
-    return r == 0 ? 16.0 : r == 1 ? 30.0 : r == 7 ? 10.0 : r == 8 ? 120.0 : 100.0;
+    return r == 0 ? 16.0 : r == 1 ? 30.0 : r == 7 ? 10.0 : r == 8 ? 120.0 : r == 24 ? 200.0 : 100.0;
 }
 
 static double ui_sl_get(int r)
@@ -6556,6 +6572,7 @@ static double ui_sl_get(int r)
     case 7: return cfg_crossfade;
     case 8: return q_sleep_end ? ceil((q_sleep_end - av_gettime_relative()) / 60000000.0) : 0.0;     /* the minutes left of the timer that runs */
     case 9: return cfg_tint;
+    case 24: return cfg_sub_pct;                /* v100m */
     default: return cfg_round;
     }
 }
@@ -6572,6 +6589,7 @@ static void ui_sl_put(int r, double v)
     case 7: cfg_crossfade = (int)(v + 0.5); break;
     case 8: ui_sleep_set_minutes((int)(v + 0.5)); break;
     case 9: cfg_tint = (int)(v + 0.5); break;
+    case 24: cfg_sub_pct = (int)(v + 0.5); break;       /* v100m */
     default: cfg_round = (int)(v + 0.5); break;
     }
 }
@@ -6601,6 +6619,7 @@ static void ui_sl_text(int r, char *out, size_t size)
             snprintf(out, size, q_sleep_item ? "Track end" : "Off");
         break;
     case 9: snprintf(out, size, "%d%%", cfg_tint); break;
+    case 24: snprintf(out, size, "%d%%", cfg_sub_pct); break;       /* v100m */
     default:
         if (cfg_round)
             snprintf(out, size, "%d%%", cfg_round);
@@ -9508,7 +9527,7 @@ static void ui_speed_set(double s)
 #define UI_QS_N 10
 static const int ui_qs_min[UI_QS_N] = { 0, 0, 5, 10, 15, 30, 45, 60, 90, 120 };
 static int ui_qs_drag = -1;             /* the slider being dragged: 0 = crossfade, 1 = sleep timer, -1 = none */
-static double ui_qs_nud[3];             /* 0 to 1: how far the name of each row has moved for the mouse on it (v93: row 2 = speed) */
+static double ui_qs_nud[4];             /* 0 to 1: how far the name of each row has moved for the mouse on it (v93: row 2 = speed, v100m: row 3 = subtitle size) */
 
 /* The stop the sleep timer is at: it follows the timer that runs (the nearest stop to the minutes left) */
 static int ui_qs_stop_cur(void)
@@ -9563,6 +9582,8 @@ static void ui_qs_drag_to(const SDL_Rect *p, int row, int x)
     t = av_clipd((double)(x - x0) / FFMAX(x1 - x0, 1), 0.0, 1.0);
     if (row == 2)
         ui_speed_set(UI_SPEED_MIN + t * (UI_SPEED_MAX - UI_SPEED_MIN));     /* v93 */
+    else if (row == 3)
+        cfg_sub_pct = av_clip((int)(50.0 + t * 150.0 + 0.5), 50, 200);      /* v100m: Subtitle size */
     else if (row == 0)
         cfg_crossfade = av_clip((int)(t * 10.0 + 0.5), 0, 10);
     else
@@ -9573,6 +9594,11 @@ static void ui_qs_nudge(int row, int dir)
 {
     if (row == 2) {                             /* v93: speed, a step of 0.05 (it is not a saved setting) */
         ui_speed_set(ui_tab_speed() + dir * 0.05);
+        return;
+    }
+    if (row == 3) {                             /* v100m: subtitle size, a step of 5 percent */
+        cfg_sub_pct = av_clip(cfg_sub_pct + dir * 5, 50, 200);
+        settings_save();
         return;
     }
     if (row == 0)
@@ -9846,6 +9872,125 @@ static int ui_info_collect(VideoState *is)
         }
     }
     return n;
+}
+
+/* ----- v100m: the timing of a song's lyrics and the delay of a video's subtitles are kept per file -----
+   ~/.config/ffplay-custom/timing.conf, one line each: S (subtitles) or L (lyrics), a tab, the milliseconds (+ shows the words later),
+   a tab, the path. Like resume.conf: the 200 set last are kept, and a file that is set back to 0 is forgotten. */
+#define UI_TM_MAX 200
+enum { UI_TM_SUB, UI_TM_LYR };
+
+static char *ui_tm_path_v[UI_TM_MAX];
+static int ui_tm_kind_v[UI_TM_MAX], ui_tm_ms_v[UI_TM_MAX];
+static int ui_tm_n, ui_tm_loaded;
+
+static void ui_tm_file(char *out, size_t size)
+{
+    const char *home = getenv("HOME");
+
+    snprintf(out, size, "%s/.config/ffplay-custom/timing.conf", home ? home : "/tmp");
+}
+
+static void ui_tm_load(void)                    /* once, the first time it is needed */
+{
+    char file[1024], line[PATH_MAX + 64], *tab, *tab2;
+    FILE *f;
+
+    if (ui_tm_loaded)
+        return;
+    ui_tm_loaded = 1;
+    ui_tm_file(file, sizeof(file));
+    f = fopen(file, "r");
+    if (!f)
+        return;
+    while (ui_tm_n < UI_TM_MAX && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        tab = strchr(line, '\t');
+        tab2 = tab ? strchr(tab + 1, '\t') : NULL;
+        if ((line[0] != 'S' && line[0] != 'L') || !tab2 || !atoi(tab + 1))
+            continue;
+        ui_tm_path_v[ui_tm_n] = av_strdup(tab2 + 1);
+        if (!ui_tm_path_v[ui_tm_n])
+            break;
+        ui_tm_kind_v[ui_tm_n] = line[0] == 'L' ? UI_TM_LYR : UI_TM_SUB;
+        ui_tm_ms_v[ui_tm_n] = atoi(tab + 1);
+        ui_tm_n++;
+    }
+    fclose(f);
+}
+
+static void ui_tm_write(void)                   /* the whole list (it is small) */
+{
+    char file[1024];
+    FILE *f;
+    int i;
+
+    ui_tm_file(file, sizeof(file));
+    f = fopen(file, "w");
+    if (!f)
+        return;
+    for (i = 0; i < ui_tm_n; i++)
+        fprintf(f, "%c\t%d\t%s\n", ui_tm_kind_v[i] == UI_TM_LYR ? 'L' : 'S', ui_tm_ms_v[i], ui_tm_path_v[i]);
+    fclose(f);
+}
+
+static int ui_tm_find(int kind, const char *path)
+{
+    int i;
+
+    for (i = 0; i < ui_tm_n; i++)
+        if (ui_tm_kind_v[i] == kind && !strcmp(ui_tm_path_v[i], path))
+            return i;
+    return -1;
+}
+
+/* The seconds this file was given before (0 if none) */
+static double ui_tm_get(int kind, const char *path)
+{
+    int i;
+
+    if (!path || !*path)
+        return 0.0;
+    ui_tm_load();
+    i = ui_tm_find(kind, path);
+    return i >= 0 ? ui_tm_ms_v[i] / 1000.0 : 0.0;
+}
+
+/* Keep sec for this file (it goes to the top of the list). 0 = forget the file. */
+static void ui_tm_set(int kind, const char *path, double sec)
+{
+    int i, ms = (int)floor(sec * 1000.0 + 0.5);
+    char *copy;
+
+    if (!path || !*path)
+        return;
+    ui_tm_load();
+    i = ui_tm_find(kind, path);
+    if (i >= 0) {
+        if (ui_tm_ms_v[i] == ms)
+            return;                             /* nothing changed: nothing to write */
+        av_free(ui_tm_path_v[i]);               /* take it out: it goes back on top below */
+        memmove(&ui_tm_path_v[i], &ui_tm_path_v[i + 1], (ui_tm_n - i - 1) * sizeof(ui_tm_path_v[0]));
+        memmove(&ui_tm_kind_v[i], &ui_tm_kind_v[i + 1], (ui_tm_n - i - 1) * sizeof(ui_tm_kind_v[0]));
+        memmove(&ui_tm_ms_v[i], &ui_tm_ms_v[i + 1], (ui_tm_n - i - 1) * sizeof(ui_tm_ms_v[0]));
+        ui_tm_n--;
+    } else if (!ms) {
+        return;                                 /* it was not there and there is nothing to keep */
+    }
+    if (ms && (copy = av_strdup(path))) {
+        if (ui_tm_n >= UI_TM_MAX) {             /* the list is full: the one set longest ago goes */
+            av_free(ui_tm_path_v[UI_TM_MAX - 1]);
+            ui_tm_n--;
+        }
+        memmove(&ui_tm_path_v[1], &ui_tm_path_v[0], ui_tm_n * sizeof(ui_tm_path_v[0]));
+        memmove(&ui_tm_kind_v[1], &ui_tm_kind_v[0], ui_tm_n * sizeof(ui_tm_kind_v[0]));
+        memmove(&ui_tm_ms_v[1], &ui_tm_ms_v[0], ui_tm_n * sizeof(ui_tm_ms_v[0]));
+        ui_tm_path_v[0] = copy;
+        ui_tm_kind_v[0] = kind;
+        ui_tm_ms_v[0] = ms;
+        ui_tm_n++;
+    }
+    ui_tm_write();
 }
 
 /* ----- v100d: subtitles that are text. One list of cues (start, end, words) per video, filled from a .srt, .vtt, .ass or .ssa file that
@@ -10186,8 +10331,11 @@ static UiSt *ui_st_get(VideoState *is)
 {
     if (!is->st) {
         is->st = av_mallocz(sizeof(UiSt));
-        if (is->st)
+        if (is->st) {
             is->st->sel = -1;
+            if (is->filename)
+                is->st->delay = ui_tm_get(UI_TM_SUB, is->filename);        /* v100m: the delay this video was given before */
+        }
     }
     return is->st;
 }
@@ -10451,10 +10599,10 @@ static void ui_st_layout(const char *text, int px, int maxw)
 
 static void ui_st_paint(VideoState *is, const SDL_Rect *pic, const char *text)
 {
-    static const double pct[4] = { 0.036, 0.046, 0.060, 0.080 };    /* S, M, L, XL: a share of the picture height */
+    const double medium = 0.046;                /* v100m: the medium size, a share of the picture height. The slider scales it (50 to 200 percent) */
     static double bt = 0.0;
     char key[1200];
-    int px = av_clip((int)(pic->h * pct[av_clip(cfg_sub_size, 0, 3)]) & ~1, 14, 96);
+    int px = av_clip((int)(pic->h * medium * av_clip(cfg_sub_pct, 50, 200) / 100.0), 14, 96);
     int maxw = pic->w * 9 / 10, i, lh, pad = px / 3, y;
     double want = pic->y + pic->h - pic->h * 0.05;
 
@@ -10608,7 +10756,7 @@ static int ui_pb_rows(UiPbRow *r)
             ui_pb_add(r, &n, UI_PB_STPICK, 1000 + i, UI_PB_ROW);
         ui_pb_add(r, &n, UI_PB_STLOAD, 0, UI_PB_ROW);
         if (ui_st_is_text(is)) {
-            ui_pb_add(r, &n, UI_PB_STSIZE, 0, UI_PB_ROW);
+            ui_pb_add(r, &n, UI_PB_STSIZE, 3, UI_PB_ROW);
             ui_pb_add(r, &n, UI_PB_STDLY, 0, UI_PB_ROW);
         }
         return n;
@@ -10625,7 +10773,7 @@ static int ui_pb_rows(UiPbRow *r)
         ui_pb_add(r, &n, UI_PB_SUB, 0, UI_PB_ROW);
         ui_pb_add(r, &n, UI_PB_STLOAD, 0, UI_PB_ROW);
         if (ui_st_is_text(is)) {                                /* v100d: size and delay only mean something for text */
-            ui_pb_add(r, &n, UI_PB_STSIZE, 0, UI_PB_ROW);
+            ui_pb_add(r, &n, UI_PB_STSIZE, 3, UI_PB_ROW);
             ui_pb_add(r, &n, UI_PB_STDLY, 0, UI_PB_ROW);
         }
     }
@@ -10836,11 +10984,13 @@ static void ui_pb_slider(const SDL_Rect *p, const SDL_Rect *r, int row, int hot,
     if (mv)
         ui_xf_anim = 1;
     nudge = (int)(UI_PREF_NUDGE * ne + 0.5);
-    ui_icon(row == 2 ? UI_IC_SPEED : row ? UI_IC_MOON : UI_IC_FADE, p->x + 20 + nudge, rcy, 18, 240, 240, 240, hot ? 255 : 190);
-    ui_label(p->x + 20 + UI_Q_ICW + nudge, rcy, row == 2 ? "Playback speed" : row ? "Sleep timer" : "Crossfade", 18, 240, 240, 240, hot ? 255 : 210);
+    ui_icon(row == 3 ? UI_IC_TSIZE : row == 2 ? UI_IC_SPEED : row ? UI_IC_MOON : UI_IC_FADE, p->x + 20 + nudge, rcy, 18, 240, 240, 240, hot ? 255 : 190);
+    ui_label(p->x + 20 + UI_Q_ICW + nudge, rcy, row == 3 ? "Subtitle size" : row == 2 ? "Playback speed" : row ? "Sleep timer" : "Crossfade", 18, 240, 240, 240, hot ? 255 : 210);
     ui_qs_geom(p, &x0, &x1, &xr);
     if (row == 2)
         t = (ui_tab_speed() - UI_SPEED_MIN) / (UI_SPEED_MAX - UI_SPEED_MIN);
+    else if (row == 3)
+        t = (av_clip(cfg_sub_pct, 50, 200) - 50) / 150.0;       /* v100m */
     else
         t = row ? ui_qs_stop_cur() / (double)(UI_QS_N - 1) : cfg_crossfade / 10.0;
     tr.x = x0;
@@ -10857,6 +11007,8 @@ static void ui_pb_slider(const SDL_Rect *p, const SDL_Rect *r, int row, int hot,
         ui_pill(&fill);
     if (row == 2) {
         snprintf(text, sizeof(text), "%gx", ui_tab_speed());
+    } else if (row == 3) {
+        snprintf(text, sizeof(text), "%d%%", cfg_sub_pct);      /* v100m */
     } else if (row == 0) {
         if (cfg_crossfade)
             snprintf(text, sizeof(text), "%d s", cfg_crossfade);
@@ -11001,10 +11153,15 @@ static void ui_pb_delay_add(int type, double d)        /* in steps of 0.1 s, a t
     double v = av_clipd(floor((ui_pb_delay_get(type) + d) * 10.0 + 0.5) / 10.0, -30.0, 30.0);
     UiSt *s;
 
-    if (type == UI_PB_LYDLY)
+    if (type == UI_PB_LYDLY) {
         ui_ly_delay = v;
-    else if (cur_tab->is && (s = ui_st_get(cur_tab->is)))
+        if (ui_ly_path[0])
+            ui_tm_set(UI_TM_LYR, ui_ly_path, v);                    /* v100m: this song keeps its timing */
+    } else if (cur_tab->is && (s = ui_st_get(cur_tab->is))) {
         s->delay = v;
+        if (cur_tab->is->filename)
+            ui_tm_set(UI_TM_SUB, cur_tab->is->filename, v);         /* v100m: this video keeps its delay */
+    }
     ui_apl_say("%s %+.1f s", type == UI_PB_LYDLY ? "Lyrics timing" : "Subtitle delay", v);
     if (cur_tab->is)
         cur_tab->is->force_refresh = 1;
@@ -11171,8 +11328,10 @@ static void ui_pb_draw(int ww, int wh)
         case UI_PB_OPT:
             ui_pb_option(&r, rows[i].idx, hot);
             break;
-        case UI_PB_STSIZE:                      /* v100d */
-        case UI_PB_STDLY:
+        case UI_PB_STSIZE:                      /* v100m: a slider, like the speed */
+            ui_pb_slider(&p, &r, rows[i].idx, hot, dt);
+            break;
+        case UI_PB_STDLY:                       /* v100d */
         case UI_PB_LYON:
         case UI_PB_LYDLY:
             ui_pb_extra(&r, rows[i].type, hot);
@@ -11206,12 +11365,16 @@ static void ui_pb_click(VideoState *is, const SDL_Rect *p, int x, int y)
         case UI_PB_SPEED:
         case UI_PB_XF:
         case UI_PB_SLEEP:
+        case UI_PB_STSIZE:                      /* v100m */
             if (ui_qs_hit(p, x)) {              /* v48: the slider takes the mouse until the button is let go */
                 ui_qs_drag = rows[i].idx;
                 SDL_CaptureMouse(SDL_TRUE);
                 ui_qs_drag_to(p, ui_qs_drag, x);
             } else if (rows[i].type == UI_PB_SPEED) {
                 ui_speed_set(1.0);              /* v93: a click on the name: back to normal speed */
+            } else if (rows[i].type == UI_PB_STSIZE) {
+                cfg_sub_pct = 100;              /* v100m: a click on the name: back to the medium size */
+                settings_save();
             }
             break;
         case UI_PB_TRANSPORT: {
@@ -11247,8 +11410,7 @@ static void ui_pb_click(VideoState *is, const SDL_Rect *p, int x, int y)
             else if (is)
                 stream_cycle_channel(is, ui_pb_avtype(rows[i].type));       /* the next stream (after the last subtitles: off) */
             break;
-        case UI_PB_STSIZE:                      /* v100d */
-        case UI_PB_STDLY:
+        case UI_PB_STDLY:                       /* v100d */
         case UI_PB_LYON:
         case UI_PB_LYDLY:
             ui_pb_extra_click(&r, rows[i].type, x, y);
@@ -11294,7 +11456,7 @@ static int ui_pb_wheel(SDL_Event *ev)
         r = ui_pb_rect(&p, rows, i);
         if (my < r.y || my >= r.y + r.h)
             continue;
-        if (rows[i].type == UI_PB_XF || rows[i].type == UI_PB_SLEEP || rows[i].type == UI_PB_SPEED)
+        if (rows[i].type == UI_PB_XF || rows[i].type == UI_PB_SLEEP || rows[i].type == UI_PB_SPEED || rows[i].type == UI_PB_STSIZE)
             ui_qs_nudge(rows[i].idx, y > 0 ? -1 : 1);       /* the same way round as in Preferences */
         else if (rows[i].type == UI_PB_STDLY || rows[i].type == UI_PB_LYDLY)
             ui_pb_delay_add(rows[i].type, y > 0 ? 0.1 : -0.1);      /* v100d */
@@ -17648,8 +17810,7 @@ static void ui_ms_wave(VideoState *is, int x0, int base, int w, int hmax)
 static struct { double t; char *s; } ui_ly[UI_LY_LINES];
 static struct { SDL_Texture *tex; int w, h, line; } ui_lyr[UI_LY_ROWS];
 static int ui_ly_nr, ui_ly_w, ui_ly_px;
-static char ui_ly_path[4096];
-static SDL_Rect ui_ly_area;
+static SDL_Rect ui_ly_area;                     /* v100m: (ui_ly_path is up with ui_ly_delay) */
 static double ui_ly_man, ui_ly_at;
 static int64_t ui_ly_man_t;
 
@@ -17745,7 +17906,7 @@ static void ui_ly_load(VideoState *is, const char *path)
         av_free(ui_ly[i].s);
     ui_ly_n = ui_ly_timed = 0;
     ui_ly_man = ui_ly_at = 0;
-    ui_ly_delay = 0;                            /* v100d */
+    ui_ly_delay = ui_tm_get(UI_TM_LYR, path);   /* v100m: the timing this song was given before (0 if none) */
     av_strlcpy(ui_ly_path, path, sizeof(ui_ly_path));
     n = dot && !strchr(dot, '/') ? (int)(dot - path) : (int)strlen(path);
     if (ui_ly_over[0] && !strcmp(ui_ly_over_for, path))
