@@ -25,6 +25,7 @@ A Subtitles menu and Preferences page, loading a subtitle file by hand, and two 
 - The queue button on the music screen steps on to the strip when the view is already active.
 
 ### Changed
+- v100i: a song that plays in a PiP window opens the Stripfilm and the tiles in the main window (the view was not drawn, so the window went black)
 - v100h: the caret of the search boxes (Preferences, tiled view, file picker) goes where you click and edits there; Load lyrics file for songs; the music-screen title is trimmed like the small tiles; a song in PiP gets its tile in the Stripfilm
 - Songs and videos share one set of steps, swipes and Esc handling (the separate v100b music strip path is gone).
 - The large tile of a song keeps the window's shape, with no title above it (the music screen has its own) and no letterbox bars.

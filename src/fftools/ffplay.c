@@ -8877,9 +8877,7 @@ static int SDLCALL ui_dnd_filter(void *data, SDL_Event *ev)
 static void ui_picture_draw(VideoState *is)
 {
     if (ui_pip_music_now(is)) {
-        if (ui_tv_on(is) && ui_sfm_fits(is))
-            ui_pip_music_standin(is);           /* v100h: the Stripfilm has a tile for it, with the note inside */
-        else
+        if (!(ui_tv_on(is) && ui_sfm_fits(is)))     /* v100i: with the Stripfilm open its big tile shows the music screen, as for a song in the window */
             ui_pip_placeholder(is);             /* v95b: the music is in its PiP window */
     }
     else if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
@@ -8907,7 +8905,7 @@ static void ui_glass_frame(VideoState *is)
         ui_blobs();
     else
         ui_picture_draw(is);                    /* v96c: a picture that is in a PiP window stays there (a menu does not bring it back) */
-    if (is && ui_pip_music_now(is))
+    if (is && ui_pip_music_now(is) && !ui_tv_on(is))     /* v100i: unless the Stripfilm / tiles are open: they are drawn here */
         ui_flow_n = 0;                          /* v96c: the music tiles are in the PiP window */
     else if (is)
         ui_flow_draw(is);
@@ -19299,7 +19297,7 @@ static void video_display(VideoState *is)
             ui_picture_draw(is);                /* v96c: the same rule as the menu / Preferences drawing */
             is->height = full_h;
         }
-        if (ui_pip_music_now(is))
+        if (ui_pip_music_now(is) && !ui_tv_on(is))      /* v100i */
             ui_flow_n = 0;                      /* v95b: the tiles are in the PiP window */
         else
             ui_flow_draw(is);
@@ -28772,7 +28770,7 @@ static void ui_pip_standin(VideoState *is)
         SDL_RenderCopy(renderer, ui_live_tex, NULL, &rect);     /* the full window: in the video's place */
 }
 
-static void ui_pip_music_standin(VideoState *is)       /* v100h: the music screen's shape, a dark panel with the note, as the video's */
+static av_unused void ui_pip_music_standin(VideoState *is)       /* v100h: the music screen's shape, a dark panel with the note, as the video's */
 {
     SDL_Texture *prev;
     int w = FFMIN(is->width, 1920), h = is->width > 0 ? (int)((double)w * is->height / is->width) : 0;
