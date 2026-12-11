@@ -2,6 +2,9 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
+## v99c
+- Centred right column, live waveform, knob-free bars, steady seeking, fade to the queue, end-of-queue switch in the Playback panel.
+
 ## v99b
 - Roomier music screen with a seek line under the waveform; animated volume speaker and slider across the player.
 
