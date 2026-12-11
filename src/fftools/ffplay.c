@@ -1234,7 +1234,6 @@ static int ui_live_w = 0, ui_live_h = 0;
 static int ui_live_note = 0;            /* v96c: 1 = ui_live_tex holds the PiP note (not a video frame) */
 static int ui_flow_n;                   /* v96c: (defined further down; the menu drawing above it clears it too) */
 static void ui_flow_swipe(VideoState *is, SDL_Event *ev, int vertical);
-static int ui_tv_on(VideoState *is);                    /* v37: the tiled queue view */
 static int ui_tv_cap(VideoState *is);
 static void ui_tv_swipe_x(VideoState *is, double ax);               /* v38: the parts of a swipe that belong to the tiled view */
 static void ui_tv_swipe_y(VideoState *is, double ay);
@@ -6922,7 +6921,6 @@ static void ui_ps_geom(const SDL_Rect *p, SDL_Rect *box, SDL_Rect *xb)
 static void ui_ps_draw(const SDL_Rect *p)
 {
     SDL_Rect box, xb, v = ui_pg_view(p);
-    char shown[UI_PS_MAX + 1];
     const char *s = ui_ps_q;
     int cy, tx, room, on = ui_ps_active(), px = 15, ink = ui_ink_dark, i, sh;
     static int64_t last = 0;
@@ -10442,7 +10440,7 @@ static void ui_st_layout(const char *text, int px, int maxw)
                 line[0] = 0;
                 continue;
             }
-            snprintf(line, sizeof(line), "%s", trial);
+            snprintf(line, sizeof(line), "%.1023s", trial);   /* v100k: cap at the size of line */
             w += wl;
             while (*w == ' ')
                 w++;
@@ -10688,7 +10686,6 @@ static int ui_tabopt_get(int i)
     return i == 4 ? cur_tab->pip_close : i == 3 ? cur_tab->pip_cont : i == 2 ? cur_tab->resume : i == 1 ? cur_tab->pause_switch : cur_tab->end_over;
 }
 
-static int ui_end_action_cur(void);             /* v97b */
 
 static void ui_tabopt_flip(int i)
 {
@@ -10719,7 +10716,6 @@ static void ui_tabopt_flip(int i)
 /* ----- v92: the parts of the Playback panel ----- */
 static void toggle_mute(VideoState *is);
 static void update_volume(VideoState *is, int sign, double step);
-static void stream_cycle_channel(VideoState *is, int codec_type);
 
 static SDL_Rect ui_pb_rect(const SDL_Rect *p, const UiPbRow *r, int i)     /* where row i is */
 {
@@ -17651,7 +17647,7 @@ static void ui_ms_wave(VideoState *is, int x0, int base, int w, int hmax)
 #define UI_LY_ROWS 1200
 static struct { double t; char *s; } ui_ly[UI_LY_LINES];
 static struct { SDL_Texture *tex; int w, h, line; } ui_lyr[UI_LY_ROWS];
-static int ui_ly_n, ui_ly_nr, ui_ly_timed, ui_ly_w, ui_ly_px;
+static int ui_ly_nr, ui_ly_w, ui_ly_px;
 static char ui_ly_path[4096];
 static SDL_Rect ui_ly_area;
 static double ui_ly_man, ui_ly_at;
@@ -17921,13 +17917,13 @@ static void ui_ms_draw(VideoState *is)
     int W = is->width, H = is->height, tall = W < H * 11 / 10;
     int side = tall ? FFMIN(W * 84 / 100, H * 42 / 100) : FFMIN(H * 63 / 100, W * 40 / 100);
     int cx = W * (tall ? 8 : 9) / 100, cy = H * 10 / 100;
-    int tc = tall ? W / 2 : (cx + side + W) / 2, tw = tall ? W - 2 * cx : (W - cx - side) * 8 / 10, tx;
+    int tc = tall ? W / 2 : (cx + side + W) / 2, tw = tall ? W - 2 * cx : (W - cx - side) * 8 / 10, tx av_unused;
     int ty = tall ? cy + side + 40 : cy + 16;
     int ly = tall ? H - 100 : H * 89 / 100, by = tall ? H - 46 : ly;
     int sx = tall ? cx : W * 45 / 1000, sw = tall ? W - 2 * cx : W * 37 / 100;
     int gap = tall ? FFMIN(tw / 5, 96) : av_clip(W * 75 / 1000, 56, 150);
     int px = av_clip(H / 18, 18, 44), bx;
-    int i, x, n, cw = 0, ch = 0, vol = is->muted ? 0 : is->audio_volume, hov, spk;
+    int i, x, cw = 0, ch = 0, vol = is->muted ? 0 : is->audio_volume, hov, spk;
     double k = av_clipd(H / 720.0, 0.85, 1.5);
     int64_t now = av_gettime_relative();
     double dur = is->ic && is->ic->duration > 0 ? is->ic->duration / (double)AV_TIME_BASE : 0.0;
@@ -19203,7 +19199,6 @@ static void ui_ctrl_draw(VideoState *is, const SDL_Rect *sk, double frac, double
     }
 }
 
-static void toggle_mute(VideoState *is);
 static void ui_seek_relative(VideoState *is, double incr);
 
 /* A click on an element that is a button. Returns 1 if it was one (the seek bar and the volume bar are dragged: ui_mouse). */
@@ -20847,11 +20842,6 @@ static int ui_end_action(const Tab *t)
     if (!t->end_over)
         return 0;                               /* v99c: off: stay */
     return cfg_tabs && ui_ntabs > 1 ? 1 : 2;    /* on: close this tab, or quit if it is the only one */
-}
-
-static int ui_end_action_cur(void)              /* v97b */
-{
-    return ui_end_action(cur_tab);
 }
 
 /* v97: another tab (not a closed tab's PiP) still plays, or has items waiting: the player must not quit under it */
@@ -27410,8 +27400,8 @@ static void ui_pip_pos_save(Tab *t)             /* the miniplayer's place file: 
 
 static void ui_pip_free_window(Tab *t)          /* only the window, the renderer and the textures go */
 {
-    ui_pip_thbusy = 0;
     int k;
+    ui_pip_thbusy = 0;
 
     if (t->pip_win)
         SDL_CaptureMouse(SDL_FALSE);            /* v95b: a drag that was going on has no window to follow any more */
@@ -27530,46 +27520,6 @@ static SDL_HitTestResult SDLCALL ui_pip_hit(SDL_Window *win, const SDL_Point *a,
 }
 
 /* A small speaker: a box, a cone, and two waves (or a cross when muted) */
-static void ui_spk_icon(double cx, double cy, int muted, int a)
-{
-    SDL_Rect body;
-    SDL_Vertex v[4];
-    int idx[6] = { 0, 1, 2, 0, 2, 3 }, k;
-    double ang;
-
-    SDL_SetRenderDrawColor(renderer, 245, 245, 245, a);
-    body.x = (int)(cx - 7);
-    body.y = (int)(cy - 2);
-    body.w = 3;
-    body.h = 5;
-    SDL_RenderFillRect(renderer, &body);
-    v[0].position.x = (float)(cx - 4);
-    v[0].position.y = (float)(cy - 2.5);
-    v[1].position.x = (float)(cx + 1);
-    v[1].position.y = (float)(cy - 6.5);
-    v[2].position.x = (float)(cx + 1);
-    v[2].position.y = (float)(cy + 6.5);
-    v[3].position.x = (float)(cx - 4);
-    v[3].position.y = (float)(cy + 3.5);
-    for (k = 0; k < 4; k++) {
-        v[k].color.r = v[k].color.g = v[k].color.b = 245;
-        v[k].color.a = (Uint8)a;
-        v[k].tex_coord.x = v[k].tex_coord.y = 0;
-    }
-    SDL_RenderGeometry(renderer, NULL, v, 4, idx, 6);
-    if (muted) {
-        ui_tb_line(cx + 4, cy - 3.5, cx + 10, cy + 3.5, 1.5);
-        ui_tb_line(cx + 4, cy + 3.5, cx + 10, cy - 3.5, 1.5);
-        return;
-    }
-    for (k = 0; k < 2; k++) {
-        double r = k ? 8.5 : 5.0, px = cx + 1.5, py = cy;
-
-        for (ang = -0.85; ang < 0.80; ang += 0.34)
-            ui_tb_line(px + r * cos(ang), py + r * sin(ang), px + r * cos(ang + 0.34), py + r * sin(ang + 0.34), 1.3);
-    }
-}
-
 /* A window with a small window in its corner (the PiP sign), sc = its size */
 static void ui_pip_glyph(double cx, double cy, double sc, int r, int g, int b, int a)
 {
