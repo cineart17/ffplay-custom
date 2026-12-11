@@ -57,7 +57,7 @@
      struct AudioParams audio_src;
      struct AudioParams audio_filter_src;
      struct AudioParams audio_tgt;
-@@ -286,6 +303,21 @@
+@@ -286,8 +303,24 @@
      double max_frame_duration;      // maximum duration of a frame - above this, we consider the jump a timestamp discontinuity
      struct SwsContext *sub_convert_ctx;
      int eof;
@@ -78,8 +78,11 @@
 +    int ui_seek_exact;          /* v41: 1 = the key frames of this file are so close that a step can land exactly on its time */
  
      char *filename;
++    struct UiSt *st;            /* v100d: the subtitle files beside the video and the cues of the one in use (NULL until asked) */
      int width, height, xleft, ytop;
-@@ -320,7 +352,7 @@
+     int step;
+ 
+@@ -320,7 +353,7 @@
  static int seek_by_bytes = -1;
  static float seek_interval = 10;
  static int display_disable;
@@ -88,7 +91,7 @@
  static int alwaysontop;
  static int startup_volume = 100;
  static int show_status = -1;
-@@ -331,7 +363,7 @@
+@@ -331,7 +364,7 @@
  static int genpts = 0;
  static int lowres = 0;
  static int decoder_reorder_pts = -1;
@@ -97,7 +100,7 @@
  static int exit_on_keydown;
  static int exit_on_mousedown;
  static int loop = 1;
-@@ -352,15 +384,222 @@
+@@ -352,15 +385,222 @@
  static int filter_nbthreads = 0;
  
  /* current context */
@@ -325,7 +328,7 @@
  
  static const struct TextureFormatEntry {
      enum AVPixelFormat format;
-@@ -947,6 +1186,78 @@
+@@ -947,6 +1187,86 @@
  #endif
  }
  
@@ -334,6 +337,14 @@
 +static void ui_flow_draw(VideoState *is);
 +static int ui_ms_on, ui_ms_anim, ui_ms_drag;    /* v99: the music screen */
 +static void ui_ms_draw(VideoState *is);
++/* v100d: timed text. The subtitle engine is written just before the Playback panel; the lyrics are written much later. */
++static int ui_ly_n, ui_ly_timed;
++static double ui_ly_delay;                      /* seconds: + shows the lines later */
++static void ui_apl_say(const char *fmt, ...);
++static void stream_cycle_channel(VideoState *is, int codec_type);
++static void ui_st_free(VideoState *is);
++static double ui_st_delay_of(VideoState *is);
++static void ui_st_draw(VideoState *is, Frame *sp, double pts, const SDL_Rect *pic);
 +static void ui_ms_fade(void);                   /* v99c */
 +static int ui_ms_strip;                         /* v100b: the Stripfilm view of the music screen is up */
 +static void ui_ms_view(VideoState *is);
@@ -404,7 +415,20 @@
  static void video_image_display(VideoState *is)
  {
      Frame *vp;
-@@ -1011,7 +1322,13 @@
+@@ -958,8 +1278,10 @@
+         if (frame_queue_nb_remaining(&is->subpq) > 0) {
+             sp = frame_queue_peek(&is->subpq);
+ 
+-            if (vp->pts >= sp->pts + ((float) sp->sub.start_display_time / 1000)) {
+-                if (!sp->uploaded) {
++            if (vp->pts - ui_st_delay_of(is) >= sp->pts + ((float) sp->sub.start_display_time / 1000)) {
++                if (sp->sub.format == 1) {      /* v100d: text: nothing to convert, ui_st_draw puts it on the picture */
++                    sp->uploaded = 1;
++                } else if (!sp->uploaded) {
+                     uint8_t* pixels[4];
+                     int pitch[4];
+                     int i;
+@@ -1011,9 +1333,15 @@
          vp->flip_v = vp->frame->linesize[0] < 0;
      }
  
@@ -417,9 +441,21 @@
 +        ui_xf_video_draw(is, 0);                /* the next video fades in over the end of this one */
 +    }
      set_sdl_yuv_conversion_mode(NULL);
-     if (sp) {
+-    if (sp) {
++    if (sp && sp->sub.format == 0) {
  #if USE_ONEPASS_SUBTITLE_RENDER
-@@ -1037,6 +1354,9 @@
+         SDL_RenderCopy(renderer, is->sub_texture, NULL, &rect);
+ #else
+@@ -1030,6 +1358,8 @@
+         }
+ #endif
+     }
++    if (!ui_has_cover(is) && !ui_flow_video(is))
++        ui_st_draw(is, sp, vp->pts, &rect);     /* v100d: text subtitles, from the file itself or from a file beside the video */
+ }
+ 
+ static inline int compute_mod(int a, int b)
+@@ -1037,6 +1367,9 @@
      return a < 0 ? a%b + b : a%b;
  }
  
@@ -429,7 +465,7 @@
  static void video_audio_display(VideoState *s)
  {
      int i, i_start, x, y1, y, ys, delay, n, nb_display_channels;
-@@ -1044,6 +1364,9 @@
+@@ -1044,6 +1377,9 @@
      int64_t time_diff;
      int rdft_bits, nb_freq;
  
@@ -439,7 +475,7 @@
      for (rdft_bits = 1; (1 << rdft_bits) < 2 * s->height; rdft_bits++)
          ;
      nb_freq = 1 << (rdft_bits - 1);
-@@ -1200,7 +1523,7 @@
+@@ -1200,7 +1536,7 @@
      switch (codecpar->codec_type) {
      case AVMEDIA_TYPE_AUDIO:
          decoder_abort(&is->auddec, &is->sampq);
@@ -448,7 +484,15 @@
          decoder_destroy(&is->auddec);
          swr_free(&is->swr_ctx);
          av_freep(&is->audio_buf1);
-@@ -1282,15 +1605,689 @@
+@@ -1272,6 +1608,7 @@
+     frame_queue_destroy(&is->subpq);
+     SDL_DestroyCond(is->continue_read_thread);
+     sws_freeContext(is->sub_convert_ctx);
++    ui_st_free(is);                             /* v100d */
+     av_free(is->filename);
+     if (is->vis_texture)
+         SDL_DestroyTexture(is->vis_texture);
+@@ -1282,15 +1619,695 @@
      av_free(is);
  }
  
@@ -508,6 +552,8 @@
 +static int     cfg_tab_resume = 1;          /* v94b: Tab Options default for new tabs: offer to resume where a file was left */
 +static int     cfg_tab_pause_switch = 0;    /* v94: Tab Options default for new tabs: pause the tab when it is left */
 +static int     cfg_tab_pip_cont = 0;        /* v96b: Tab Options default for new tabs: leaving the tab moves it to a PiP window */
++static int     cfg_sub_size = 1;            /* v100d: size of text subtitles: 0 = small, 1 = medium, 2 = large, 3 = extra large */
++static int     cfg_show_lyrics = 1;         /* v100d: 1 = a song shows its lyrics when it has them */
 +static int     cfg_tab_pip_close = 0;       /* v97: Tab Options default for new tabs: closing the tab leaves its PiP window playing */
 +static int     cfg_drop_add = 0;            /* v94: a dropped file: 0 = plays right away, 1 = is added to the queue */
 +static int     cfg_resume_ask = 1;          /* v94c: 1 = a file left part-way asks (the resume card), 0 = it goes on from there at once */
@@ -664,6 +710,10 @@
 +    { "tab_pip_close_continue", ST_BOOL, &cfg_tab_pip_close, 0, 0, 1, 0,
 +      "Tab Options: 1 = closing a tab that is playing leaves its picture in picture window playing on its own (the window closes with its x, or when its queue ends), 0 = the window goes with the tab. New tabs start with the value last set",
 +      "Continue in PiP when closing a tab", SC_PLAYBACK, 23 },
++    { "sub_size", ST_INT, &cfg_sub_size, 1, 0, 3, 0,
++      "v100d: size of text subtitles: 0 = small, 1 = medium, 2 = large, 3 = extra large (a share of the picture height)" },
++    { "show_lyrics", ST_BOOL, &cfg_show_lyrics, 1, 0, 1, 0,
++      "v100d: 1 = a song shows its lyrics (from a .lrc or .txt file beside it, or from its own tags) when it has them, 0 = never" },
 +    { "tab_resume", ST_BOOL, &cfg_tab_resume, 1, 0, 1, 0,
 +      "Tab Options: 1 = a file that was left part-way offers to go on from there (a prompt that waits 5 seconds), 0 = it starts from the beginning. New tabs start with the value last set" },
 +    { "drop_action", ST_INT, &cfg_drop_add, 0, 0, 1, 0,
@@ -1140,7 +1190,7 @@
      uninit_opts();
      av_freep(&vfilters_list);
      avformat_network_deinit();
-@@ -1298,7 +2295,7 @@
+@@ -1298,7 +2315,7 @@
          printf("\n");
      SDL_Quit();
      av_log(NULL, AV_LOG_QUIET, "%s", "");
@@ -1149,7 +1199,7 @@
  }
  
  static void sigterm_handler(int sig)
-@@ -1318,6 +2315,121 @@
+@@ -1318,6 +2335,121 @@
      default_height = rect.h;
  }
  
@@ -1271,7 +1321,7 @@
  static int video_open(VideoState *is)
  {
      int w,h;
-@@ -1327,13 +2439,44 @@
+@@ -1327,13 +2459,44 @@
  
      if (!window_title)
          window_title = input_filename;
@@ -1322,7 +1372,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2484,15883 @@
+@@ -1341,19 +2504,16704 @@
      return 0;
  }
  
@@ -2241,7 +2291,7 @@
 +static int ui_flow_release(VideoState *is, int x, int y);
 +static int ui_flow_snap_back(VideoState *is);
 +static int ui_ctrl_click(VideoState *is, int x);
- 
++
 +static int ui_mouse(VideoState *is, SDL_Event *ev)
 +{
 +    SDL_Rect sk, vo;
@@ -4028,7 +4078,7 @@
 +        ui_rr_fill(&e, r + i * 2);
 +    }
 +}
-+
+ 
 +/* ----- frosted glass ----- */
 +static SDL_Texture *ui_scene_tex = NULL;    /* the finished picture, so it can be blurred */
 +static SDL_Texture *ui_blur_tex[4];         /* the picture at 1/2, 1/4, 1/8 and 1/16 size */
@@ -8554,14 +8604,700 @@
 +    return n;
 +}
 +
++/* ----- v100d: subtitles that are text. One list of cues (start, end, words) per video, filled from a .srt, .vtt, .ass or .ssa file that
++   lies beside it (or was dropped on it). Once per picture the player asks "what is on at this time?" and draws the answer. The text
++   tracks inside the video file come through the decoder and are drawn by the same painter. Nothing here needs libass. ----- */
++#define UI_ST_FILES 8
++#define UI_ST_MAXCUE 30000
++#define UI_ST_LINES 8
++
++typedef struct UiStCue {
++    double t0, t1;              /* seconds */
++    char *s;                    /* the words, the lines apart by \n */
++} UiStCue;
++
++typedef struct UiSt {
++    char *file[UI_ST_FILES];    /* subtitle files beside the video (and the one that was dropped on it), full paths */
++    int nfile, sel;             /* sel: the file in use, -1 = none */
++    UiStCue *cue;               /* its cues, sorted by start */
++    int ncue, cap;
++    double delay;               /* seconds: + shows the words later */
++    int scanned;                /* the folder was looked through */
++} UiSt;
++
++/* ---- text: UTF-8 or Windows-1252 ---- */
++static int ui_utf8_ok(const unsigned char *s)
++{
++    int n;
++
++    while (*s) {
++        if (*s < 0x80) {
++            s++;
++            continue;
++        }
++        if (*s < 0xc2 || *s >= 0xf8)            /* never the first byte of a character */
++            return 0;
++        n = *s >= 0xf0 ? 3 : *s >= 0xe0 ? 2 : 1;
++        for (s++; n > 0; n--, s++)
++            if ((*s & 0xc0) != 0x80)
++                return 0;
++    }
++    return 1;
++}
++
++static const unsigned short ui_cp1252[32] = {   /* what the bytes 0x80 to 0x9f mean in Windows-1252 */
++    0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f,
++    0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178 };
++
++/* In place: text that is not UTF-8 is taken as Windows-1252 (old .srt and .lrc files often are). size = the room buf has. */
++static void ui_text_fix(char *buf, size_t size)
++{
++    const unsigned char *in = (const unsigned char *)buf;
++    char *tmp;
++    size_t i, o = 0;
++
++    if (ui_utf8_ok(in))
++        return;
++    tmp = av_malloc(size);
++    if (!tmp)
++        return;
++    for (i = 0; in[i] && o + 4 < size; i++) {
++        unsigned c = in[i];
++
++        if (c >= 0x80 && c < 0xa0)
++            c = ui_cp1252[c - 0x80];
++        if (c < 0x80) {
++            tmp[o++] = c;
++        } else if (c < 0x800) {
++            tmp[o++] = 0xc0 | (c >> 6);
++            tmp[o++] = 0x80 | (c & 63);
++        } else {
++            tmp[o++] = 0xe0 | (c >> 12);
++            tmp[o++] = 0x80 | ((c >> 6) & 63);
++            tmp[o++] = 0x80 | (c & 63);
++        }
++    }
++    tmp[o] = 0;
++    memcpy(buf, tmp, o + 1);
++    av_free(tmp);
++}
++
++/* The words of one cue, cleaned: {\...} blocks and <i> style tags go, \N is a new line, a drawing (\p1) is dropped altogether */
++static void ui_st_clean(const char *in, char *out, size_t size)
++{
++    size_t o = 0;
++    int draw = 0;
++
++    while (*in && o + 2 < size) {
++        if (*in == '{') {
++            const char *e = strchr(in, '}'), *p;
++
++            if (e) {
++                for (p = in; p + 2 < e; p++)
++                    if (p[0] == '\\' && p[1] == 'p' && p[2] >= '1' && p[2] <= '9')
++                        draw = 1;
++                in = e + 1;
++                continue;
++            }
++        } else if (*in == '\\' && (in[1] == 'N' || in[1] == 'n')) {
++            out[o++] = '\n';
++            in += 2;
++            continue;
++        } else if (*in == '\\' && in[1] == 'h') {
++            out[o++] = ' ';
++            in += 2;
++            continue;
++        } else if (*in == '<' && (in[1] == '/' || (in[1] >= 'a' && in[1] <= 'z') || (in[1] >= 'A' && in[1] <= 'Z'))) {
++            const char *e = strchr(in, '>');
++
++            if (e && e - in < 60) {             /* <i> </i> <b> <font color="..."> */
++                in = e + 1;
++                continue;
++            }
++        } else if (*in == '\r') {
++            in++;
++            continue;
++        }
++        out[o++] = *in++;
++    }
++    while (o && (out[o - 1] == '\n' || out[o - 1] == ' '))
++        o--;
++    out[o] = 0;
++    if (draw)
++        out[0] = 0;
++}
++
++/* "1:02:03.45", "00:01,500", "01:02.250" > seconds. Returns 1 if there was a time. */
++static int ui_st_time(const char *p, double *t, const char **end)
++{
++    int a[3], n = 0;
++    char *e;
++    double frac = 0, sc = 0.1;
++
++    while (n < 3) {
++        a[n++] = (int)strtol(p, &e, 10);
++        if (e == p)
++            return 0;
++        p = e;
++        if (*p == ':')
++            p++;
++        else
++            break;
++    }
++    if (n < 2)
++        return 0;
++    if (*p == '.' || *p == ',')
++        for (p++; *p >= '0' && *p <= '9'; p++, sc /= 10)
++            frac += (*p - '0') * sc;
++    *t = n == 3 ? a[0] * 3600.0 + a[1] * 60.0 + a[2] + frac : a[0] * 60.0 + a[1] + frac;
++    if (end)
++        *end = p;
++    return 1;
++}
++
++static void ui_st_add(UiSt *s, double t0, double t1, const char *raw)
++{
++    char clean[1024];
++
++    ui_st_clean(raw, clean, sizeof(clean));
++    if (!clean[0] || s->ncue >= UI_ST_MAXCUE)
++        return;
++    if (s->ncue >= s->cap) {
++        UiStCue *n = av_realloc(s->cue, (s->cap ? s->cap * 2 : 256) * sizeof(UiStCue));
++
++        if (!n)
++            return;
++        s->cue = n;
++        s->cap = s->cap ? s->cap * 2 : 256;
++    }
++    s->cue[s->ncue].t0 = t0;
++    s->cue[s->ncue].t1 = FFMAX(t1, t0);
++    s->cue[s->ncue].s = av_strdup(clean);
++    if (s->cue[s->ncue].s)
++        s->ncue++;
++}
++
++static void ui_st_free_cues(UiSt *s)
++{
++    int i;
++
++    for (i = 0; i < s->ncue; i++)
++        av_free(s->cue[i].s);
++    s->ncue = 0;
++}
++
++static int ui_st_cmp(const void *a, const void *b)
++{
++    double d = ((const UiStCue *)a)->t0 - ((const UiStCue *)b)->t0;
++
++    return d < 0 ? -1 : d > 0;
++}
++
++/* .srt and .vtt: a line with "-->" holds the times, the lines under it up to a blank one are the words */
++static void ui_st_parse_srt(UiSt *s, char *p)
++{
++    char *next, *arrow, body[1024];
++    double t0, t1;
++    size_t l;
++
++    while (p && *p) {
++        next = strchr(p, '\n');
++        if (next)
++            *next++ = 0;
++        arrow = strstr(p, "-->");
++        if (arrow && ui_st_time(p + strspn(p, " \t"), &t0, NULL) && ui_st_time(arrow + 3 + strspn(arrow + 3, " \t"), &t1, NULL)) {
++            body[0] = 0;
++            for (p = next; p && *p; p = next) {
++                next = strchr(p, '\n');
++                if (next)
++                    *next++ = 0;
++                l = strlen(p);
++                if (l && p[l - 1] == '\r')
++                    p[--l] = 0;
++                if (!l)
++                    break;                      /* the blank line ends the cue */
++                if (strlen(body) + l + 2 < sizeof(body)) {
++                    if (body[0])
++                        strcat(body, "\n");
++                    strcat(body, p);
++                }
++            }
++            ui_st_add(s, t0, t1, body);
++            p = next;
++            continue;
++        }
++        p = next;
++    }
++}
++
++/* .ass and .ssa: the Dialogue lines of [Events], the columns as the Format line says (the usual ones if it is missing) */
++static void ui_st_parse_ass(UiSt *s, char *p)
++{
++    int istart = 1, iend = 2, itext = 9, nf = 10, events = 0, k;
++    char *next, *f[16], *q;
++    double t0, t1;
++
++    while (p && *p) {
++        next = strchr(p, '\n');
++        if (next)
++            *next++ = 0;
++        if (*p == '[') {
++            events = !av_strncasecmp(p, "[Events]", 8);
++        } else if (events && !av_strncasecmp(p, "Format:", 7)) {
++            int a = -1, b = -1, c = -1;
++
++            for (k = 0, q = p + 7; q; k++) {
++                while (*q == ' ')
++                    q++;
++                if (!av_strncasecmp(q, "Start", 5))
++                    a = k;
++                else if (!av_strncasecmp(q, "End", 3))
++                    b = k;
++                else if (!av_strncasecmp(q, "Text", 4))
++                    c = k;
++                q = strchr(q, ',');
++                if (q)
++                    q++;
++            }
++            if (a >= 0 && b >= 0 && c >= 0 && k <= 16) {
++                istart = a;
++                iend = b;
++                itext = c;
++                nf = k;
++            }
++        } else if (events && !av_strncasecmp(p, "Dialogue:", 9)) {
++            for (k = 0, q = p + 9; k < nf - 1; k++) {
++                f[k] = q;
++                q = strchr(q, ',');
++                if (!q)
++                    break;
++                *q++ = 0;
++            }
++            if (q && k == nf - 1 && itext < nf) {
++                f[k] = q;                       /* the last column (the words) is the rest of the line, commas and all */
++                if (ui_st_time(f[istart] + strspn(f[istart], " "), &t0, NULL) && ui_st_time(f[iend] + strspn(f[iend], " "), &t1, NULL))
++                    ui_st_add(s, t0, t1, f[itext]);
++            }
++        }
++        p = next;
++    }
++}
++
++/* Read a subtitle file into the cue list. Returns how many cues it holds. */
++static int ui_st_load(UiSt *s, const char *file)
++{
++    FILE *f = fopen(file, "rb");
++    const char *dot = strrchr(file, '.');
++    char *buf, *text;
++    long n;
++    size_t cap;
++
++    ui_st_free_cues(s);
++    if (!f)
++        return 0;
++    fseek(f, 0, SEEK_END);
++    n = ftell(f);
++    fseek(f, 0, SEEK_SET);
++    if (n <= 0 || n > 3 * 1024 * 1024) {
++        fclose(f);
++        return 0;
++    }
++    cap = (size_t)n * 3 + 8;                    /* room for text that grows when it is turned into UTF-8 */
++    buf = av_malloc(cap);
++    if (!buf) {
++        fclose(f);
++        return 0;
++    }
++    n = (long)fread(buf, 1, n, f);
++    fclose(f);
++    buf[n] = 0;
++    text = buf;
++    if (!strncmp(text, "\xef\xbb\xbf", 3))
++        text += 3;
++    ui_text_fix(text, cap - (size_t)(text - buf));
++    if (dot && (!av_strcasecmp(dot, ".ass") || !av_strcasecmp(dot, ".ssa")))
++        ui_st_parse_ass(s, text);
++    else
++        ui_st_parse_srt(s, text);
++    av_free(buf);
++    if (s->ncue > 1)
++        qsort(s->cue, s->ncue, sizeof(UiStCue), ui_st_cmp);
++    return s->ncue;
++}
++
++/* ---- the files beside a video ---- */
++static int ui_st_ext_ok(const char *name)
++{
++    const char *dot = strrchr(name, '.');
++
++    return dot && (!av_strcasecmp(dot, ".srt") || !av_strcasecmp(dot, ".vtt") || !av_strcasecmp(dot, ".ass") || !av_strcasecmp(dot, ".ssa"));
++}
++
++static int ui_st_real_video(VideoState *is)     /* a picture that is not cover art */
++{
++    return is && is->video_st && !(is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC);
++}
++
++static UiSt *ui_st_get(VideoState *is)
++{
++    if (!is->st) {
++        is->st = av_mallocz(sizeof(UiSt));
++        if (is->st)
++            is->st->sel = -1;
++    }
++    return is->st;
++}
++
++static void ui_st_free(VideoState *is)
++{
++    int i;
++
++    if (!is->st)
++        return;
++    ui_st_free_cues(is->st);
++    av_free(is->st->cue);
++    for (i = 0; i < is->st->nfile; i++)
++        av_free(is->st->file[i]);
++    av_freep(&is->st);
++}
++
++static double ui_st_delay_of(VideoState *is)
++{
++    return is && is->st ? is->st->delay : 0.0;
++}
++
++static int ui_st_nfile(VideoState *is)
++{
++    return is && is->st ? is->st->nfile : 0;
++}
++
++static void ui_st_addfile(UiSt *s, char *full)  /* the list stays in alphabetical order */
++{
++    int j;
++
++    if (s->nfile >= UI_ST_FILES) {
++        av_free(full);
++        return;
++    }
++    for (j = s->nfile; j > 0 && strcmp(s->file[j - 1], full) > 0; j--)
++        s->file[j] = s->file[j - 1];
++    s->file[j] = full;
++    s->nfile++;
++}
++
++/* Look through the folder of the video for name.srt, name.en.srt, name.vtt, name.ass, name.ssa */
++static void ui_st_scan(VideoState *is, UiSt *s)
++{
++    char dir[4096], base[512];
++    const char *slash, *name, *dot;
++    struct dirent *de;
++    DIR *d;
++    size_t bl;
++
++    if (!is->filename || strstr(is->filename, "://"))
++        return;
++    slash = strrchr(is->filename, '/');
++    name = slash ? slash + 1 : is->filename;
++    if (!slash)
++        snprintf(dir, sizeof(dir), ".");
++    else if (slash == is->filename)
++        snprintf(dir, sizeof(dir), "/");
++    else
++        snprintf(dir, sizeof(dir), "%.*s", (int)(slash - is->filename), is->filename);
++    dot = strrchr(name, '.');
++    bl = dot && dot != name ? (size_t)(dot - name) : strlen(name);
++    snprintf(base, sizeof(base), "%.*s", (int)FFMIN(bl, sizeof(base) - 1), name);
++    bl = strlen(base);
++    d = opendir(dir);
++    if (!d)
++        return;
++    while ((de = readdir(d))) {
++        if (!strncmp(de->d_name, base, bl) && de->d_name[bl] == '.' && ui_st_ext_ok(de->d_name)) {
++            char *full = av_asprintf("%s/%s", dir, de->d_name);
++
++            if (full)
++                ui_st_addfile(s, full);
++        }
++    }
++    closedir(d);
++}
++
++/* Switch to file i: a subtitle stream inside the video goes off, the file's cues are read */
++static void ui_st_open(VideoState *is, int i)
++{
++    UiSt *s = ui_st_get(is);
++    const char *slash;
++
++    if (!s || i < 0 || i >= s->nfile)
++        return;
++    if (is->subtitle_stream >= 0) {
++        stream_component_close(is, is->subtitle_stream);
++        is->last_subtitle_stream = -1;
++    }
++    s->sel = i;
++    if (!ui_st_load(s, s->file[i])) {
++        slash = strrchr(s->file[i], '/');
++        ui_apl_say("No subtitles found in %s", slash ? slash + 1 : s->file[i]);
++    }
++    is->force_refresh = 1;
++}
++
++/* The list of the video is looked through once; a video with no subtitles of its own shows the first file beside it */
++static UiSt *ui_st_ready(VideoState *is)
++{
++    UiSt *s = ui_st_get(is);
++
++    if (s && !s->scanned) {
++        s->scanned = 1;
++        ui_st_scan(is, s);
++        if (s->nfile && !is->subtitle_st && !subtitle_disable && ui_st_real_video(is))
++            ui_st_open(is, 0);
++    }
++    return s;
++}
++
++/* The Subtitles row: the streams inside the video, then the files beside it, then off */
++static void ui_st_cycle(VideoState *is)
++{
++    UiSt *s = ui_st_ready(is);
++    int old = is->subtitle_stream, inside = 0, i;
++
++    if (!s)
++        return;
++    if (s->sel >= 0) {                          /* a file is on: the next file, or off */
++        if (s->sel + 1 < s->nfile) {
++            ui_st_open(is, s->sel + 1);
++        } else {
++            s->sel = -1;
++            ui_st_free_cues(s);
++            is->force_refresh = 1;
++        }
++        return;
++    }
++    for (i = 0; i < (int)is->ic->nb_streams; i++)
++        if (is->ic->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE)
++            inside++;
++    stream_cycle_channel(is, AVMEDIA_TYPE_SUBTITLE);
++    if (is->subtitle_stream < 0 && s->nfile > 0 && (old >= 0 || !inside))
++        ui_st_open(is, 0);                      /* after the last stream inside (or when there is none): the first file */
++}
++
++/* A subtitle file dropped on a playing video: it is kept in the list and shown */
++static void ui_st_drop(VideoState *is, const char *file)
++{
++    UiSt *s = ui_st_ready(is);
++    int i;
++
++    if (!s)
++        return;
++    for (i = 0; i < s->nfile; i++)
++        if (!strcmp(s->file[i], file)) {
++            ui_st_open(is, i);
++            return;
++        }
++    if (s->nfile >= UI_ST_FILES) {              /* the list is full: the last place is given up */
++        av_freep(&s->file[UI_ST_FILES - 1]);
++        s->nfile--;
++    }
++    ui_st_addfile(s, av_strdup(file));
++    for (i = 0; i < s->nfile; i++)
++        if (!strcmp(s->file[i], file))
++            ui_st_open(is, i);
++}
++
++/* What the Subtitles row says when a file is on */
++static int ui_st_name(VideoState *is, char *out, size_t size)
++{
++    const char *slash;
++
++    if (!is || !is->st || is->st->sel < 0 || is->st->sel >= is->st->nfile)
++        return 0;
++    slash = strrchr(is->st->file[is->st->sel], '/');
++    snprintf(out, size, "%s", slash ? slash + 1 : is->st->file[is->st->sel]);
++    return 1;
++}
++
++/* Is what shows text (a file, or a text track inside the video)? Then size and delay mean something. */
++static int ui_st_is_text(VideoState *is)
++{
++    const AVCodecDescriptor *cd;
++
++    if (!is)
++        return 0;
++    if (is->st && is->st->sel >= 0)
++        return 1;
++    cd = is->subtitle_st ? avcodec_descriptor_get(is->subtitle_st->codecpar->codec_id) : NULL;
++    return cd && (cd->props & AV_CODEC_PROP_TEXT_SUB);
++}
++
++/* The words of an ASS dialogue line the decoder made: after the 8 commas of "ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,"
++   (9 when the line starts with "Dialogue:") */
++static const char *ui_st_ass_words(const char *ass)
++{
++    int n, want = !strncmp(ass, "Dialogue:", 9) ? 9 : 8;
++
++    for (n = 0; *ass && n < want; ass++)
++        if (*ass == ',')
++            n++;
++    return ass;
++}
++
++/* ---- drawing: the words in a soft dark box, bottom centre, lifted while the bar is up ---- */
++static char ui_stc_key[1200];                   /* what the lines below were made for */
++static int ui_stc_n;
++static struct { SDL_Texture *tex; int w, h; } ui_stc[UI_ST_LINES];
++
++static void ui_st_line(TTF_Font *font, const char *s)
++{
++    SDL_Color white = { 255, 255, 255, 255 };
++    SDL_Surface *sf;
++
++    if (!*s || ui_stc_n >= UI_ST_LINES)
++        return;
++    sf = TTF_RenderUTF8_Blended(font, s, white);
++    if (!sf)
++        return;
++    ui_stc[ui_stc_n].tex = SDL_CreateTextureFromSurface(renderer, sf);
++    ui_stc[ui_stc_n].w = sf->w;
++    ui_stc[ui_stc_n].h = sf->h;
++    ui_stc_n++;
++    SDL_FreeSurface(sf);
++}
++
++/* Break the text into lines that fit maxw (at the spaces), one texture per line */
++static void ui_st_layout(const char *text, int px, int maxw)
++{
++    TTF_Font *font = ui_font(px);
++    char par[1024], line[1024], trial[1100];
++    const char *p = text, *w;
++    int i, tw, th;
++
++    for (i = 0; i < ui_stc_n; i++)
++        if (ui_stc[i].tex)
++            SDL_DestroyTexture(ui_stc[i].tex);
++    ui_stc_n = 0;
++    if (!font)
++        return;
++    while (*p && ui_stc_n < UI_ST_LINES) {
++        size_t n = strcspn(p, "\n");
++
++        snprintf(par, sizeof(par), "%.*s", (int)n, p);
++        p += n;
++        if (*p == '\n')
++            p++;
++        line[0] = 0;
++        for (w = par; *w; ) {
++            const char *sp = strchr(w, ' ');
++            size_t wl = sp ? (size_t)(sp - w) : strlen(w);
++
++            snprintf(trial, sizeof(trial), "%s%s%.*s", line, line[0] ? " " : "", (int)wl, w);
++            if (line[0] && !TTF_SizeUTF8(font, trial, &tw, &th) && tw > maxw) {
++                ui_st_line(font, line);         /* it does not fit: the line so far is done, the word starts the next */
++                line[0] = 0;
++                continue;
++            }
++            snprintf(line, sizeof(line), "%s", trial);
++            w += wl;
++            while (*w == ' ')
++                w++;
++        }
++        ui_st_line(font, line);
++    }
++}
++
++static void ui_st_paint(VideoState *is, const SDL_Rect *pic, const char *text)
++{
++    static const double pct[4] = { 0.036, 0.046, 0.060, 0.080 };    /* S, M, L, XL: a share of the picture height */
++    static double bt = 0.0;
++    char key[1200];
++    int px = av_clip((int)(pic->h * pct[av_clip(cfg_sub_size, 0, 3)]) & ~1, 14, 96);
++    int maxw = pic->w * 9 / 10, i, lh, pad = px / 3, y;
++    double want = pic->y + pic->h - pic->h * 0.05;
++
++    if (!cursor_hidden && UI_ON(is))            /* the bar is up: the words stay above it */
++        want = FFMIN(want, is->height - UI_BAR_GLASS - 10.0);
++    if (fabs(want - bt) > 200.0)
++        bt = want;
++    bt += (want - bt) * 0.3;
++    if (fabs(want - bt) < 0.5)
++        bt = want;
++    snprintf(key, sizeof(key), "%d|%d|%s", px, maxw, text);
++    if (strcmp(key, ui_stc_key)) {
++        snprintf(ui_stc_key, sizeof(ui_stc_key), "%s", key);
++        ui_st_layout(text, px, maxw);
++    }
++    if (!ui_stc_n)
++        return;
++    lh = ui_stc[0].h;
++    y = (int)bt - ui_stc_n * lh;
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++    for (i = 0; i < ui_stc_n; i++, y += lh) {
++        SDL_Rect box = { pic->x + (pic->w - ui_stc[i].w) / 2 - pad, y, ui_stc[i].w + 2 * pad, ui_stc[i].h };
++        SDL_Rect dst = { box.x + pad, y, ui_stc[i].w, ui_stc[i].h };
++
++        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 150);
++        ui_rr_fill(&box, pad);
++        SDL_RenderCopy(renderer, ui_stc[i].tex, NULL, &dst);
++    }
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
++}
++
++/* Called for every picture of a video: sp = the text subtitle of the file itself that is on (or NULL), pts = the picture's time */
++static void ui_st_draw(VideoState *is, Frame *sp, double pts, const SDL_Rect *pic)
++{
++    UiSt *s;
++    char text[1024] = "", line[512];
++    int i, lo, hi, k;
++    double t;
++
++    if (!ui_st_real_video(is) || pic->w < 64 || pic->h < 48)
++        return;
++    s = ui_st_ready(is);
++    if (sp && sp->sub.format == 1) {
++        for (i = 0; i < (int)sp->sub.num_rects; i++) {
++            AVSubtitleRect *r = sp->sub.rects[i];
++            const char *w = r->type == SUBTITLE_ASS && r->ass ? ui_st_ass_words(r->ass) : r->type == SUBTITLE_TEXT ? r->text : NULL;
++
++            if (!w)
++                continue;
++            ui_st_clean(w, line, sizeof(line));
++            if (line[0] && strlen(text) + strlen(line) + 2 < sizeof(text)) {
++                if (text[0])
++                    strcat(text, "\n");
++                strcat(text, line);
++            }
++        }
++    } else if (s && s->sel >= 0 && s->ncue) {
++        t = pts - s->delay;
++        lo = 0;
++        hi = s->ncue;                           /* lo = the first cue that starts after t */
++        while (lo < hi) {
++            k = (lo + hi) / 2;
++            if (s->cue[k].t0 <= t)
++                lo = k + 1;
++            else
++                hi = k;
++        }
++        for (k = FFMAX(lo - 4, 0); k < lo; k++)     /* the few before it that may still be on (cues can overlap) */
++            if (t < s->cue[k].t1 && strlen(text) + strlen(s->cue[k].s) + 2 < sizeof(text)) {
++                if (text[0])
++                    strcat(text, "\n");
++                strcat(text, s->cue[k].s);
++            }
++    }
++    if (text[0])
++        ui_st_paint(is, pic, text);
++}
++
 +/* ----- v92: the rows of the Playback panel, top to bottom. Which rows there are depends on what is going on: the sliders and the
 +   transport row are always there; the track rows only while a file with something to choose plays; the options of the tab only in
 +   the tabs layout. Each row says how tall it is, so the panel is as tall as its rows. ----- */
 +#define UI_PB_ROW   40          /* one slider, one track row, one option */
 +#define UI_PB_TRANS 48          /* the Repeat, Shuffle and volume row */
 +#define UI_PB_HEAD  34          /* the title of the "This tab" part */
-+#define UI_PB_MAXR  14
-+enum { UI_PB_XF, UI_PB_SLEEP, UI_PB_TRANSPORT, UI_PB_AUDIO, UI_PB_VIDEO, UI_PB_SUB, UI_PB_TABHEAD, UI_PB_OPT, UI_PB_SPEED };
++#define UI_PB_MAXR  18
++enum { UI_PB_XF, UI_PB_SLEEP, UI_PB_TRANSPORT, UI_PB_AUDIO, UI_PB_VIDEO, UI_PB_SUB, UI_PB_TABHEAD, UI_PB_OPT, UI_PB_SPEED,
++       UI_PB_STSIZE, UI_PB_STDLY, UI_PB_LYON, UI_PB_LYDLY };      /* v100d: subtitle size and delay, show lyrics, lyrics timing */
 +
 +typedef struct {
 +    int type;                   /* UI_PB_* */
@@ -8610,8 +9346,18 @@
 +        ui_pb_add(r, &n, UI_PB_AUDIO, 0, UI_PB_ROW);
 +    if (ui_pb_count(is, AVMEDIA_TYPE_VIDEO) >= 2)
 +        ui_pb_add(r, &n, UI_PB_VIDEO, 0, UI_PB_ROW);
-+    if (ui_pb_count(is, AVMEDIA_TYPE_SUBTITLE) >= 1)        /* subtitles can also be switched off */
++    if (ui_pb_count(is, AVMEDIA_TYPE_SUBTITLE) >= 1 || ui_st_nfile(is) > 0) {   /* subtitles can also be switched off (v100d: or a file beside the video) */
 +        ui_pb_add(r, &n, UI_PB_SUB, 0, UI_PB_ROW);
++        if (ui_st_is_text(is)) {                                /* v100d: size and delay only mean something for text */
++            ui_pb_add(r, &n, UI_PB_STSIZE, 0, UI_PB_ROW);
++            ui_pb_add(r, &n, UI_PB_STDLY, 0, UI_PB_ROW);
++        }
++    }
++    if (ui_ms_on && ui_ly_n > 0) {                              /* v100d: the song on the music screen has lyrics */
++        ui_pb_add(r, &n, UI_PB_LYON, 0, UI_PB_ROW);
++        if (ui_ly_timed && cfg_show_lyrics)
++            ui_pb_add(r, &n, UI_PB_LYDLY, 0, UI_PB_ROW);
++    }
 +    if (cfg_tabs) {                                         /* the options of the tab: the tabs layout only */
 +        ui_pb_add(r, &n, UI_PB_TABHEAD, 0, 14);                 /* v96b: no "This tab" text any more, only the line between the parts */
 +        for (i = 0; i < ui_tabopt_n(); i++) {
@@ -8787,6 +9533,8 @@
 +    AVStream *st;
 +    AVDictionaryEntry *e;
 +
++    if (type == AVMEDIA_TYPE_SUBTITLE && ui_st_name(is, out, size))     /* v100d: a file beside the video is on */
++        return;
 +    if (!is->ic || idx < 0 || idx >= (int)is->ic->nb_streams) {
 +        snprintf(out, size, "Off");
 +        return;
@@ -8960,6 +9708,101 @@
 +    ui_pill(&kn);
 +}
 +
++/* ----- v100d: the extra rows of the panel: subtitle size and delay, show lyrics, lyrics timing ----- */
++static const char *const ui_st_sizes[4] = { "Small", "Medium", "Large", "Extra large" };
++
++static void ui_pb_step_geom(const SDL_Rect *r, SDL_Rect *minus, SDL_Rect *plus)    /* the - and + buttons of a delay row */
++{
++    *plus = (SDL_Rect){ r->x + r->w - 20 - 34, r->y + 5, 34, r->h - 10 };
++    *minus = (SDL_Rect){ plus->x - 96 - 34, r->y + 5, 34, r->h - 10 };
++}
++
++static double ui_pb_delay_get(int type)
++{
++    return type == UI_PB_LYDLY ? ui_ly_delay : ui_st_delay_of(cur_tab->is);
++}
++
++static void ui_pb_delay_add(int type, double d)        /* in steps of 0.1 s, a toast says where it is */
++{
++    double v = av_clipd(floor((ui_pb_delay_get(type) + d) * 10.0 + 0.5) / 10.0, -30.0, 30.0);
++    UiSt *s;
++
++    if (type == UI_PB_LYDLY)
++        ui_ly_delay = v;
++    else if (cur_tab->is && (s = ui_st_get(cur_tab->is)))
++        s->delay = v;
++    ui_apl_say("%s %+.1f s", type == UI_PB_LYDLY ? "Lyrics timing" : "Subtitle delay", v);
++    if (cur_tab->is)
++        cur_tab->is->force_refresh = 1;
++}
++
++static void ui_pb_extra(const SDL_Rect *r, int type, int hot)
++{
++    int cy = r->y + r->h / 2, mx, my;
++    SDL_Rect b = { r->x + 10, r->y + 3, r->w - 20, r->h - 6 }, mn, pl, sw, kn;
++    char val[40];
++
++    if (hot) {
++        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
++        ui_pill(&b);
++    }
++    ui_label(r->x + 20, cy, type == UI_PB_STSIZE ? "Subtitle size" : type == UI_PB_STDLY ? "Subtitle delay" :
++             type == UI_PB_LYON ? "Show lyrics" : "Lyrics timing", 18, 240, 240, 240, hot ? 255 : 220);
++    if (type == UI_PB_STSIZE) {
++        const char *v = ui_st_sizes[av_clip(cfg_sub_size, 0, 3)];
++
++        ui_label(r->x + r->w - 20 - ui_text_width(v, 16), cy, v, 16, 200, 200, 200, 230);
++    } else if (type == UI_PB_LYON) {            /* a switch, like the options of the tab */
++        sw.w = 40;
++        sw.h = 20;
++        sw.x = r->x + r->w - 20 - sw.w;
++        sw.y = cy - sw.h / 2;
++        if (cfg_show_lyrics)
++            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 235);
++        else
++            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 70);
++        ui_pill(&sw);
++        kn.w = 14;
++        kn.h = 14;
++        kn.y = cy - kn.h / 2;
++        kn.x = cfg_show_lyrics ? sw.x + sw.w - kn.w - 3 : sw.x + 3;
++        SDL_SetRenderDrawColor(renderer, 245, 245, 245, 255);
++        ui_pill(&kn);
++    } else {                                    /* - 0.0 s + */
++        SDL_GetMouseState(&mx, &my);
++        ui_pb_step_geom(r, &mn, &pl);
++        if (ui_pf_in(&mn, mx, my) || ui_pf_in(&pl, mx, my)) {
++            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 40);
++            ui_pill(ui_pf_in(&mn, mx, my) ? &mn : &pl);
++        }
++        snprintf(val, sizeof(val), "%+.1f s", ui_pb_delay_get(type));
++        ui_label_c(mn.x + mn.w + 48, cy, val, 16, 200, 200, 200, 230);
++        ui_label_c(mn.x + mn.w / 2, cy, "-", 22, 240, 240, 240, 230);
++        ui_label_c(pl.x + pl.w / 2, cy, "+", 22, 240, 240, 240, 230);
++    }
++}
++
++static void ui_pb_extra_click(SDL_Rect *r, int type, int x, int y)
++{
++    SDL_Rect mn, pl;
++
++    if (type == UI_PB_STSIZE) {
++        cfg_sub_size = (cfg_sub_size + 1) % 4;
++        settings_save();
++    } else if (type == UI_PB_LYON) {
++        cfg_show_lyrics = !cfg_show_lyrics;
++        settings_save();
++    } else {
++        ui_pb_step_geom(r, &mn, &pl);
++        if (ui_pf_in(&mn, x, y))
++            ui_pb_delay_add(type, -0.1);
++        else if (ui_pf_in(&pl, x, y))
++            ui_pb_delay_add(type, 0.1);
++        else if (x < mn.x)
++            ui_pb_delay_add(type, -ui_pb_delay_get(type));      /* a click on the name: back to 0 */
++    }
++}
++
 +static void ui_pb_draw(int ww, int wh)
 +{
 +    SDL_Rect p = ui_info_rect(ww, wh, 1), r, sep;
@@ -8997,6 +9840,12 @@
 +            break;
 +        case UI_PB_OPT:
 +            ui_pb_option(&r, rows[i].idx, hot);
++            break;
++        case UI_PB_STSIZE:                      /* v100d */
++        case UI_PB_STDLY:
++        case UI_PB_LYON:
++        case UI_PB_LYDLY:
++            ui_pb_extra(&r, rows[i].type, hot);
 +            break;
 +        default:                                /* the track rows */
 +            ui_pb_track(&r, rows[i].type, hot);
@@ -9056,8 +9905,16 @@
 +        case UI_PB_AUDIO:
 +        case UI_PB_VIDEO:
 +        case UI_PB_SUB:
-+            if (is)
++            if (is && rows[i].type == UI_PB_SUB)
++                ui_st_cycle(is);                /* v100d: the streams inside the video, then the files beside it, then off */
++            else if (is)
 +                stream_cycle_channel(is, ui_pb_avtype(rows[i].type));       /* the next stream (after the last subtitles: off) */
++            break;
++        case UI_PB_STSIZE:                      /* v100d */
++        case UI_PB_STDLY:
++        case UI_PB_LYON:
++        case UI_PB_LYDLY:
++            ui_pb_extra_click(&r, rows[i].type, x, y);
 +            break;
 +        case UI_PB_OPT:
 +            ui_tabopt_flip(rows[i].idx);
@@ -9091,6 +9948,8 @@
 +            continue;
 +        if (rows[i].type == UI_PB_XF || rows[i].type == UI_PB_SLEEP || rows[i].type == UI_PB_SPEED)
 +            ui_qs_nudge(rows[i].idx, y > 0 ? -1 : 1);       /* the same way round as in Preferences */
++        else if (rows[i].type == UI_PB_STDLY || rows[i].type == UI_PB_LYDLY)
++            ui_pb_delay_add(rows[i].type, y > 0 ? 0.1 : -0.1);      /* v100d */
 +        else if (rows[i].type == UI_PB_TRANSPORT && is)
 +            update_volume(is, y > 0 ? 1 : -1, 0);
 +        else if (rows[i].type == UI_PB_TRANSPORT)
@@ -15472,7 +16331,7 @@
 +static void ui_ly_load(VideoState *is, const char *path)
 +{
 +    static char buf[131072];
-+    const char *dot = strrchr(path, '.'), *ext[2] = { ".lrc", ".LRC" };
++    const char *dot = strrchr(path, '.'), *ext[4] = { ".lrc", ".LRC", ".txt", ".TXT" };
 +    char file[4200];
 +    AVDictionary *d[2] = { is->ic->metadata, is->audio_st ? is->audio_st->metadata : NULL };
 +    AVDictionaryEntry *e = NULL;
@@ -15484,6 +16343,7 @@
 +        av_free(ui_ly[i].s);
 +    ui_ly_n = ui_ly_timed = 0;
 +    ui_ly_man = ui_ly_at = 0;
++    ui_ly_delay = 0;                            /* v100d */
 +    av_strlcpy(ui_ly_path, path, sizeof(ui_ly_path));
 +    n = dot && !strchr(dot, '/') ? (int)(dot - path) : (int)strlen(path);
 +    for (i = 0; i < 2 && !f; i++) {
@@ -15500,10 +16360,21 @@
 +            if (!e)
 +                e = av_dict_get(d[i], "unsyncedlyrics", NULL, 0);
 +        }
-+        if (!e)
-+            return;
-+        av_strlcpy(buf, e->value, sizeof(buf));
++        if (e) {
++            av_strlcpy(buf, e->value, sizeof(buf));
++        } else {                                /* v100d: last, a .txt beside the song (plain words, no times) */
++            for (i = 2; i < 4 && !f; i++) {
++                snprintf(file, sizeof(file), "%.*s%s", n, path, ext[i]);
++                f = fopen(file, "rb");
++            }
++            if (!f)
++                return;
++            n = fread(buf, 1, sizeof(buf) - 1, f);
++            fclose(f);
++            buf[n] = 0;
++        }
 +    }
++    ui_text_fix(buf, sizeof(buf));              /* v100d: Windows-1252 text becomes UTF-8 */
 +    ui_ly_parse(buf);
 +}
 +
@@ -15589,7 +16460,7 @@
 +    if (strcmp(ui_ly_path, q_items[q_pos]))
 +        ui_ly_load(is, q_items[q_pos]);
 +    ui_ly_area = (SDL_Rect){ tc - w / 2, top, w, FFMAX(h, 0) };
-+    if (!ui_ly_n || h < lh * 2) {
++    if (!cfg_show_lyrics || !ui_ly_n || h < lh * 2) {          /* v100d: Show lyrics off: nothing is drawn */
 +        ui_ly_area.h = 0;
 +        return;
 +    }
@@ -15597,7 +16468,7 @@
 +        ui_ly_layout(w, px);
 +    if (ui_ly_timed) {
 +        if (!isnan(pos))
-+            while (cur + 1 < ui_ly_n && ui_ly[cur + 1].t <= pos + 0.15)
++            while (cur + 1 < ui_ly_n && ui_ly[cur + 1].t <= pos - ui_ly_delay + 0.15)       /* v100d: the timing row */
 +                cur++;
 +        for (i = 0; i < ui_ly_nr; i++)
 +            if (ui_lyr[i].line == FFMAX(cur, 0)) {
@@ -17212,7 +18083,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +18463,14 @@
+@@ -1456,9 +19304,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -17227,7 +18098,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +18479,20 @@
+@@ -1467,6 +19320,20 @@
      }
  }
  
@@ -17248,7 +18119,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +18520,11 @@
+@@ -1494,9 +19361,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -17263,7 +18134,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +18609,7 @@
+@@ -1581,7 +19450,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -17272,7 +18143,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +18627,12 @@
+@@ -1599,9 +19468,12 @@
              if (is->paused)
                  goto display;
  
@@ -17286,7 +18157,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +18651,7 @@
+@@ -1620,7 +19492,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -17295,7 +18166,21 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1757,6 +18788,30 @@
+@@ -1638,10 +19510,10 @@
+                         sp2 = NULL;
+ 
+                     if (sp->serial != is->subtitleq.serial
+-                            || (is->vidclk.pts > (sp->pts + ((float) sp->sub.end_display_time / 1000)))
+-                            || (sp2 && is->vidclk.pts > (sp2->pts + ((float) sp2->sub.start_display_time / 1000))))
++                            || (is->vidclk.pts - ui_st_delay_of(is) > (sp->pts + ((float) sp->sub.end_display_time / 1000)))
++                            || (sp2 && is->vidclk.pts - ui_st_delay_of(is) > (sp2->pts + ((float) sp2->sub.start_display_time / 1000))))
+                     {
+-                        if (sp->uploaded) {
++                        if (sp->uploaded && sp->sub.format == 0) {      /* v100d: (a text subtitle has no texture to clear) */
+                             int i;
+                             for (i = 0; i < sp->sub.num_rects; i++) {
+                                 AVSubtitleRect *sub_rect = sp->sub.rects[i];
+@@ -1757,6 +19629,30 @@
      return 0;
  }
  
@@ -17326,7 +18211,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +18827,11 @@
+@@ -1772,6 +19668,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -17338,7 +18223,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +19101,11 @@
+@@ -2041,6 +19942,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -17350,7 +18235,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2049,7 +19114,9 @@
+@@ -2049,7 +19955,9 @@
                                     frame->format, frame->ch_layout.nb_channels)    ||
                      av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
                      is->audio_filter_src.freq           != frame->sample_rate ||
@@ -17361,7 +18246,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,8 +19134,26 @@
+@@ -2067,8 +19975,26 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -17390,7 +18275,7 @@
                  }
  
              if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
-@@ -2081,6 +19166,12 @@
+@@ -2081,6 +20007,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -17403,7 +18288,16 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2410,9 +19501,10 @@
+@@ -2231,7 +20163,7 @@
+ 
+         pts = 0;
+ 
+-        if (got_subtitle && sp->sub.format == 0) {
++        if (got_subtitle && (sp->sub.format == 0 || sp->sub.format == 1)) {     /* v100d: 1 = text (it was thrown away before) */
+             if (sp->sub.pts != AV_NOPTS_VALUE)
+                 pts = sp->sub.pts / (double)AV_TIME_BASE;
+             sp->pts = pts;
+@@ -2410,9 +20342,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -17415,7 +18309,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +19522,7 @@
+@@ -2430,7 +20363,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -17424,7 +18318,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2442,7 +19534,7 @@
+@@ -2442,7 +20375,7 @@
                 is->audio_buf = NULL;
                 is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
             } else {
@@ -17433,7 +18327,7 @@
                     update_sample_display(is, (int16_t *)is->audio_buf, audio_size);
                 is->audio_buf_size = audio_size;
             }
-@@ -2451,12 +19543,24 @@
+@@ -2451,12 +20384,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -17460,7 +18354,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +19569,8 @@
+@@ -2465,7 +20410,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -17470,7 +18364,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +19774,8 @@
+@@ -2669,7 +20615,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -17480,7 +18374,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +19840,53 @@
+@@ -2734,6 +20681,53 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -17534,7 +18428,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +20002,7 @@
+@@ -2849,6 +20843,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -17542,7 +18436,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +20100,10 @@
+@@ -2946,6 +20941,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -17553,7 +18447,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +20123,19 @@
+@@ -2965,6 +20964,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -17573,7 +18467,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +20171,14 @@
+@@ -3000,8 +21012,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -17590,7 +18484,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +20234,11 @@
+@@ -3057,6 +21075,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -17602,7 +18496,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +20293,17 @@
+@@ -3111,8 +21134,17 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -17621,7 +18515,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +20315,7 @@
+@@ -3124,7 +21156,7 @@
      return is;
  }
  
@@ -17630,7 +18524,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +20394,83 @@
+@@ -3203,13 +21235,83 @@
  }
  
  
@@ -17687,9 +18581,8 @@
 +        ui_pip_left_fs();
 +    if (!is_full_screen && ui_maxed)
 +        ui_max_set(1);
- }
- 
--static void toggle_audio_display(VideoState *is)
++}
++
 +/* A double tap in the picture: window or filled window -> complete full screen (no bars at all) -> the filled window,
 +   with the title bar and the panel of the window manager, where the corners can be dragged -> complete full screen... */
 +static void ui_fs_cycle(VideoState *is)
@@ -17710,13 +18603,14 @@
 +        is_full_screen = 1;
 +        SDL_SetWindowFullscreen(cur_tab->window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 +    }
-+}
-+
+ }
+ 
+-static void toggle_audio_display(VideoState *is)
 +static av_unused void toggle_audio_display(VideoState *is)
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +20482,5155 @@
+@@ -3221,24 +21323,5155 @@
      }
  }
  
@@ -22875,7 +23769,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +25658,4319 @@
+@@ -3266,6 +26499,4327 @@
  }
  
  /* handle an event sent by the GUI */
@@ -26850,6 +27744,14 @@
 +    path = ev->drop.file;
 +    if (!path)
 +        return;
++    if (ui_st_ext_ok(path)) {                   /* v100d: a subtitle file is never queued: it loads for the video that plays */
++        if (shown && ui_st_real_video(shown))
++            ui_st_drop(shown, path);
++        else
++            ui_apl_say("Subtitle files go to a video that is playing");
++        SDL_free(path);
++        return;
++    }
 +    kind = ui_drop_kind(path);
 +    if (!kind) {                                /* v96d: a document, a script...: the player cannot open it, so it is not queued */
 +        ui_drop_bad++;
@@ -27195,7 +28097,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +29979,113 @@
+@@ -3274,86 +30828,113 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -27359,7 +28261,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +30102,86 @@
+@@ -3370,40 +30951,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -27458,7 +28360,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +30218,23 @@
+@@ -3440,9 +31067,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -27482,7 +28384,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +30244,32 @@
+@@ -3452,9 +31093,32 @@
              }
              break;
          case SDL_QUIT:
@@ -27516,7 +28418,7 @@
          default:
              break;
          }
-@@ -3524,17 +30339,70 @@
+@@ -3524,17 +31188,70 @@
      return 0;
  }
  
@@ -27594,7 +28496,7 @@
  
      return 0;
  }
-@@ -3678,13 +30546,7 @@
+@@ -3678,13 +31395,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -27609,7 +28511,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +30562,35 @@
+@@ -3700,13 +31411,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -27646,7 +28548,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +30601,155 @@
+@@ -3717,40 +31450,155 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
@@ -27692,8 +28594,7 @@
 +    /* Play the queue. The window stays open between files and when the queue is empty. */
 +    {
 +    int missing_run = 0;                        /* v47: how many items in a row were skipped */
- 
--    event_loop(is);
++
 +    for (;;) {
 +        int next, skip_dir;
 +
@@ -27793,7 +28694,8 @@
 +ui_run_stream:
 +        {
 +            const void *me = is;
-+
+ 
+-    event_loop(is);
 +            cur_tab->is = is;                   /* v86: the tab knows its stream */
 +            event_loop(is);                     /* returns when this item is over */
 +            if (ui_tab_left) {                  /* v87: left for another tab: parked (the stream stays) or closed */

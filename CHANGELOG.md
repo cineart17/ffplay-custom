@@ -1,6 +1,14 @@
 # Changelog
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
+## v100d
+
+- Text subtitles: the text tracks inside a video (SRT, ASS, mov_text, WebVTT) are now drawn; they were thrown away before. Words sit in a soft dark box at the bottom, lifted while the bar is up.
+- Subtitle files beside a video (name.srt, name.en.srt, .vtt, .ass, .ssa) are found. A video with no subtitles of its own shows the first one; the Subtitles row of the Playback panel goes through the tracks inside the video, then the files, then off.
+- A subtitle file dropped on a playing video loads for that video and is never queued.
+- Playback panel: Subtitle size (Small, Medium, Large, Extra large) and Subtitle delay (0.1 s steps, wheel too) while text subtitles show.
+- Lyrics: a .txt beside the song is read last (no times), Show lyrics and Lyrics timing rows in the Playback panel (settings: show_lyrics, sub_size).
+- Subtitle and lyrics files in Windows-1252 are read correctly.
 
 ## v100c
 - Music Stripfilm: the strip stays where you leave it.
