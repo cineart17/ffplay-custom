@@ -162,7 +162,7 @@ static void ui_ms_set(VideoState *is, int x)
 patch("        ui_flow_draw(is);\n    if (is)\n        ui_draw(is);\n", "        ui_flow_draw(is);\n    if (is)\n        ui_draw(is);\n    if (is)\n        ui_ms_fade();\n", "fade drawn")
 
 # live samples while the music screen shows
-a = "if (is->show_mode != SHOW_MODE_VIDEO)\n               update_sample_display"
+a = "if (is->show_mode != SHOW_MODE_VIDEO)\n                   update_sample_display"
 patch(a, a.replace("SHOW_MODE_VIDEO)", "SHOW_MODE_VIDEO || ui_ms_on)"), "sample capture")
 
 # end of queue: a switch of the tab, last in the Playback panel, gone from Preferences

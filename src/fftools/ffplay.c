@@ -1191,6 +1191,10 @@ static int ui_has_cover(VideoState *is);
 static void ui_flow_draw(VideoState *is);
 static int ui_ms_on, ui_ms_anim, ui_ms_drag;    /* v99: the music screen */
 static void ui_ms_draw(VideoState *is);
+static void ui_ms_fade(void);                   /* v99c */
+static SDL_Texture *ui_ms_snap;
+static int ui_ms_want_snap;
+static int64_t ui_ms_snap_t;
 static int64_t ui_vi_until;                     /* v99b: a speaker is still moving until then */
 static void ui_vol_anim(double cx, double cy, double k, double level, int a);
 static void ui_vol_line(int x, int cy, int len, double frac, int a);
@@ -1782,7 +1786,7 @@ static const Setting settings_table[] = {
       "Remember volume", SC_PLAYBACK, 4 },
     { "queue_end", ST_INT, &cfg_queue_end, -1, -1, 2, 0,
       "When the queue ends: 0 = stay on the idle screen, 1 = close the tab (the last tab goes to its idle screen), 2 = quit the player when no other tab is playing or has items waiting (otherwise the tab closes). -1 = take it from the old quit_when_done and tab_close_at_end settings",
-      "End-of-queue action", SC_PLAYBACK, 5 },
+      NULL },
     { "quit_when_done", ST_BOOL, &cfg_quit_when_done, 0, 0, 1, 0, NULL },       /* v97: old setting: read once to fill queue_end, not written any more */
     { "scroll_action", ST_INT, &cfg_wheel, 2, 0, 2, 0,
       "Scroll action (mouse wheel and two finger swipes up and down): 0 = seek by the seek step, 1 = volume, 2 = navigation (a swipe up opens the tiled view)",
@@ -8754,6 +8758,8 @@ static void ui_glass_frame(VideoState *is)
         ui_flow_draw(is);
     if (is)
         ui_draw(is);
+    if (is)
+        ui_ms_fade();
     ui_titlebar_draw(is);                       /* on the idle screen too */
     if (ui_scene_tex) {
         SDL_SetRenderTarget(renderer, NULL);
@@ -9751,10 +9757,12 @@ static int ui_pb_rows(UiPbRow *r)
     if (cfg_tabs) {                                         /* the options of the tab: the tabs layout only */
         ui_pb_add(r, &n, UI_PB_TABHEAD, 0, 14);                 /* v96b: no "This tab" text any more, only the line between the parts */
         for (i = 0; i < ui_tabopt_n(); i++) {
-            static const int shown[4] = { 0, 1, 3, 4 };     /* v97: when the queue ends, pause when switching, continue in PiP when switching, when closing */
+            static const int shown[4] = { 1, 3, 4, 0 };     /* v97: when the queue ends, pause when switching, continue in PiP when switching, when closing */
 
             ui_pb_add(r, &n, UI_PB_OPT, shown[i], UI_PB_ROW);
         }
+    } else {
+        ui_pb_add(r, &n, UI_PB_OPT, 0, UI_PB_ROW);
     }
     return n;
 }
@@ -9820,7 +9828,8 @@ static void ui_tabopt_flip(int i)
         cur_tab->pause_switch = !cur_tab->pause_switch;
         cfg_tab_pause_switch = cur_tab->pause_switch;
     } else {                                        /* v97: When the queue ends: this tab follows Preferences, stays, or closes (only this tab: new tabs follow Preferences) */
-        cur_tab->end_over = (ui_end_action_cur() + 1) % 3 + 1;     /* v97b: from what is shown to the next one */
+        cur_tab->end_over = !cur_tab->end_over;
+        cfg_queue_end = cur_tab->end_over;
     }
     settings_save();
 }
@@ -10047,7 +10056,6 @@ static void ui_pb_transport(const SDL_Rect *r, int mx, int my)
     SDL_SetRenderDrawColor(renderer, vr, vg, vb, hot ? 235 : 200);
     if (fill.w > 0)
         ui_pill(&fill);
-    ui_vol_line(bar.x, cy, bar.w, vol / (double)SDL_MIX_MAXVOLUME, 235);
 }
 
 /* A track row: the name on the left, the stream that is on at the right. A click switches to the next stream. */
@@ -10076,14 +10084,7 @@ static void ui_pb_option(const SDL_Rect *r, int i, int hot)
     SDL_Rect sw, kn;
     int cy = r->y + r->h / 2, on = ui_tabopt_get(i);
 
-    ui_label(r->x + 20, cy, ui_tabopt_name(i), 18, 240, 240, 240, hot ? 255 : 220);
-    if (i == 0) {                                   /* v97: When the queue ends: a choice of three, shown as words (a click goes on to the next) */
-        static const char *const nm[3] = { "Keep tab open", "Close tab", "Quit player" };
-        const char *v = nm[ui_end_action_cur()];    /* v97b: what will happen, not where it comes from */
-
-        ui_label(r->x + r->w - 20 - ui_text_width(v, 16), cy, v, 16, 200, 200, 200, hot ? 255 : 230);
-        return;
-    }
+    ui_label(r->x + 20, cy, i ? ui_tabopt_name(i) : cfg_tabs && ui_ntabs > 1 ? "Close tab at the end of the queue" : "Quit at the end of queue", 18, 240, 240, 240, hot ? 255 : 220);
     sw.w = 40;
     sw.h = 20;
     sw.x = r->x + r->w - 20 - sw.w;
@@ -16451,19 +16452,11 @@ static void ui_vol_anim(double cx, double cy, double k, double level, int a)
 
 static void ui_vol_line(int x, int cy, int len, double frac, int a)
 {
-    SDL_Rect t = { x, cy - 2, len, 4 }, kn;
-    int r, g, b, d = 12;
+    SDL_Rect t = { x, cy - 3, len, 6 };
+    int r, g, b;
 
     ui_col_pick(cfg_volc, &r, &g, &b);
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, a * 2 / 3);
-    ui_rr_fill(&t, 2);
-    t.w = len * frac;
-    SDL_SetRenderDrawColor(renderer, r, g, b, a);
-    if (t.w > 3)
-        ui_rr_fill(&t, 2);
-    kn = (SDL_Rect){ x + t.w - d / 2, cy - d / 2, d, d };
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, a);
-    ui_rr_fill(&kn, d / 2);
+    ui_bar_c(&t, frac, r, g, b);
 }
 
 /* v99: the music screen: cover and seek wave on the left, title and controls on the right */
@@ -16489,6 +16482,36 @@ static void ui_ms_tri(int bx, int cy, int tx, int h)  /* upright base at bx, poi
     SDL_RenderGeometry(renderer, NULL, v, 3, NULL, 0);
 }
 
+static double ui_ms_seek_f;
+static int64_t ui_ms_seek_t;
+
+static void ui_ms_wave(VideoState *is, int x0, int base, int w, int hmax)
+{
+    static float lv[160];
+    int ch = FFMAX(is->audio_tgt.ch_layout.nb_channels, 1), n = av_clip(w / 7, 1, 160), b, i;
+    int from = is->sample_array_index - is->audio_hw_buf_size / 2 - 1024 * ch;
+
+    from -= ((from % ch) + ch) % ch;
+    for (b = 0; b < n; b++) {                   /* the strength of one pitch each, low to high */
+        double hz = 60.0 * pow(200.0, b / (double)n), c = 2.0 * cos(2.0 * M_PI * hz / FFMAX(is->audio_tgt.freq, 8000));
+        double q1 = 0, q2 = 0, v = 0;
+
+        if (!is->paused) {
+            for (i = 0; i < 1024; i++) {
+                int at = (from + i * ch) % SAMPLE_ARRAY_SIZE;
+                double q = c * q1 - q2 + is->sample_array[at < 0 ? at + SAMPLE_ARRAY_SIZE : at] / 32768.0;
+                q2 = q1;
+                q1 = q;
+            }
+            v = av_clipd(sqrt(FFMAX(q1 * q1 + q2 * q2 - c * q1 * q2, 0)) / 1024 * 4 * (1 + b * 3.0 / n), 0, 1);
+            v = sqrt(v);
+        }
+        lv[b] += (v - lv[b]) * (v > lv[b] ? 0.6 : 0.18);
+        i = 3 + (int)(lv[b] * hmax);
+        ui_ms_box(x0 + b * w / n, base - i, 2, i, 150);
+    }
+}
+
 static void ui_ms_draw(VideoState *is)
 {
     static int last_vol = -1;
@@ -16496,12 +16519,12 @@ static void ui_ms_draw(VideoState *is)
     int W = is->width, H = is->height, tall = W < H * 11 / 10;
     int side = tall ? FFMIN(W * 84 / 100, H * 42 / 100) : FFMIN(H * 63 / 100, W * 40 / 100);
     int cx = W * (tall ? 8 : 9) / 100, cy = H * 10 / 100;
-    int tx = tall ? cx : W / 2, tw = tall ? W - 2 * cx : W * 43 / 100;
+    int tc = tall ? W / 2 : (cx + side + W) / 2, tw = tall ? W - 2 * cx : (W - cx - side) * 8 / 10, tx;
     int ty = tall ? cy + side + 40 : cy + 16;
     int ly = tall ? H - 100 : H * 89 / 100, by = tall ? H - 46 : ly;
     int sx = tall ? cx : W * 45 / 1000, sw = tall ? W - 2 * cx : W * 37 / 100;
     int gap = tall ? FFMIN(tw / 5, 96) : av_clip(W * 75 / 1000, 56, 150);
-    int px = av_clip(H / 18, 18, 44), bx = tx + (tall ? 0 : W / 200);
+    int px = av_clip(H / 18, 18, 44), bx;
     int i, x, n, cw = 0, ch = 0, vol = is->muted ? 0 : is->audio_volume, hov, spk;
     double k = av_clipd(H / 720.0, 0.85, 1.5);
     int64_t now = av_gettime_relative();
@@ -16511,8 +16534,9 @@ static void ui_ms_draw(VideoState *is)
     SDL_Texture *cov = ui_cov_get(path, &cw, &ch);
     AVDictionaryEntry *e;
     char name[320], sub[320];
-    float wv[UI_WAVE_N];
 
+    tx = tc - tw / 2;
+    bx = tc - 2 * gap - 14;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     {
         SDL_Rect r = { cx, cy, side, side };
@@ -16531,32 +16555,30 @@ static void ui_ms_draw(VideoState *is)
     av_strlcpy(name, e ? e->value : av_basename(path), sizeof(name));
     ui_tv_clean(name);
     ui_fit_text(name, px, tw);
-    ui_label(tx, ty, name, px, 255, 255, 255, 255);
+    ui_label_c(tc, ty, name, px, 255, 255, 255, 255);
     e = av_dict_get(is->ic->metadata, "artist", NULL, 0);
     av_strlcpy(sub, e ? e->value : "Unknown artist", sizeof(sub));
     e = av_dict_get(is->ic->metadata, "album", NULL, 0);
     if (e)
         av_strlcatf(sub, sizeof(sub), "  \xc2\xb7  %s", e->value);
     ui_fit_text(sub, px * 3 / 5, tw);
-    ui_label(tx, ty + px * 5 / 4, sub, px * 3 / 5, 255, 255, 255, 150);
+    ui_label_c(tc, ty + px * 5 / 4, sub, px * 3 / 5, 255, 255, 255, 150);
     snprintf(sub, sizeof(sub), "Track %d of %d", q_pos + 1, q_count);    /* the lyrics go here in v100 */
-    ui_label(tx, ty + px * 3, sub, px / 2, 255, 255, 255, 90);
+    ui_label_c(tc, ty + px * 3, sub, px / 2, 255, 255, 255, 90);
 
-    /* the waveform, and the seek line with its knob below it */
-    ui_ms_sk = (SDL_Rect){ sx, ly - 46 * k, sw, 58 * k };
-    frac = dur > 0 && !isnan(pos) ? av_clipd((pos - is->ic->start_time / (double)AV_TIME_BASE) / dur, 0, 1) : 0;
-    n = FFMAX(sw / 7, 1);
-    i = ui_wave_get(path, wv);
-    for (x = 0; x < n; x++) {
-        int h = i ? 3 + (int)(av_clipd(wv[x * UI_WAVE_N / n], 0, 1) * 30 * k) : 3;
-        ui_ms_box(sx + x * sw / n, ly - 9 - h, 2, h, x < frac * n ? 255 : 90);
-    }
-    ui_ms_box(sx, ly, sw, 2, 80);
-    ui_ms_box(sx, ly, sw * frac, 2, 255);
+    /* the live waveform (only a picture), and the seek bar below it */
+    ui_ms_sk = (SDL_Rect){ sx, ly - 8, sw, 22 };
+    frac = dur > 0 && !isnan(pos) ? av_clipd((pos - is->ic->start_time / (double)AV_TIME_BASE) / dur, 0, 1) : -1;
+    if (now - ui_ms_seek_t < 700000 && (frac < 0 || fabs(frac - ui_ms_seek_f) > 0.01))
+        frac = ui_ms_seek_f;                    /* a seek is on its way: stay where it was asked for */
+    frac = FFMAX(frac, 0);
+    ui_ms_wave(is, sx, ly - 10, sw, 36 * k);
     {
-        SDL_Rect kn = { sx + (int)(sw * frac) - 6, ly - 5, 12, 12 };
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
-        ui_rr_fill(&kn, 6);
+        SDL_Rect t = { sx, ly, sw, 6 };
+        int r, g, b;
+
+        ui_col_pick(cfg_seekc, &r, &g, &b);
+        ui_bar_c(&t, frac, r, g, b);
     }
 
     /* previous, play or pause, next, speaker, queue: spread out */
@@ -16600,11 +16622,56 @@ static void ui_ms_draw(VideoState *is)
         ui_ms_box(x + 8, by - 7 * k + i * 7 * k, (i < 2 ? 20 : 12) * k, 2, 255);
 }
 
+static void ui_ms_fade(void)
+{
+    int w, h;
+    double t;
+    SDL_Rect d;
+
+    SDL_GetRendererOutputSize(renderer, &w, &h);
+    if (ui_ms_want_snap) {                      /* take the picture, then open the queue under it */
+        SDL_Surface *sf = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+        SDL_Event k = { 0 };
+
+        ui_ms_want_snap = 0;
+        if (ui_ms_snap)
+            SDL_DestroyTexture(ui_ms_snap);
+        ui_ms_snap = NULL;
+        if (sf && !SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_ARGB8888, sf->pixels, sf->pitch))
+            ui_ms_snap = SDL_CreateTextureFromSurface(renderer, sf);
+        SDL_FreeSurface(sf);
+        ui_ms_snap_t = 0;
+        ui_vi_until = av_gettime_relative() + 600000;
+        k.type = SDL_KEYDOWN;
+        k.key.windowID = SDL_GetWindowID(SDL_RenderGetWindow(renderer));
+        k.key.keysym.sym = SDLK_TAB;
+        SDL_PushEvent(&k);
+        return;
+    }
+    if (!ui_ms_snap || ui_ms_on)
+        return;
+    if (!ui_ms_snap_t)
+        ui_ms_snap_t = av_gettime_relative();
+    t = (av_gettime_relative() - ui_ms_snap_t) / 320000.0;
+    if (t >= 1) {
+        SDL_DestroyTexture(ui_ms_snap);
+        ui_ms_snap = NULL;
+        return;
+    }
+    t = t * t * (3 - 2 * t);
+    d = (SDL_Rect){ -w * t * 0.04, -h * t * 0.04, w * (1 + t * 0.08), h * (1 + t * 0.08) };
+    SDL_SetTextureBlendMode(ui_ms_snap, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureAlphaMod(ui_ms_snap, 255 * (1 - t));
+    SDL_RenderCopy(renderer, ui_ms_snap, NULL, &d);
+}
+
 static void ui_ms_set(VideoState *is, int x)
 {
     if (ui_ms_drag == 1 && is->ic->duration > 0) {
         double f = av_clipd((x - ui_ms_sk.x) / (double)ui_ms_sk.w, 0, 0.995);
         int64_t start = is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time : 0;
+        ui_ms_seek_f = f;
+        ui_ms_seek_t = av_gettime_relative();
         stream_seek(is, start + (int64_t)(f * is->ic->duration), 0, 0);
     } else if (ui_ms_drag == 2) {
         is->audio_volume = av_clip((x - ui_ms_vl.x - 8) * SDL_MIX_MAXVOLUME / 56, 0, SDL_MIX_MAXVOLUME);
@@ -16645,11 +16712,7 @@ static int ui_ms_mouse(VideoState *is, SDL_Event *ev)
     } else if (i == 3) {
         is->muted = !is->muted;
     } else if (i == 4) {                             /* the queue: the same as Tab */
-        SDL_Event k = { 0 };
-        k.type = SDL_KEYDOWN;
-        k.key.windowID = ev->button.windowID;
-        k.key.keysym.sym = SDLK_TAB;
-        SDL_PushEvent(&k);
+        ui_ms_want_snap = 1;
     } else {
         ui_user_skip = 1;
         q_step = i ? 1 : -1;
@@ -18808,7 +18871,7 @@ static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
                is->audio_buf = NULL;
                is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
            } else {
-               if (is->show_mode != SHOW_MODE_VIDEO)
+               if (is->show_mode != SHOW_MODE_VIDEO || ui_ms_on)
                    update_sample_display(is, (int16_t *)is->audio_buf, audio_size);
                is->audio_buf_size = audio_size;
            }
@@ -19118,11 +19181,9 @@ static int is_realtime(AVFormatContext *s)
    It is the choice of Preferences, unless the tab has its own (Playback panel, This tab). */
 static int ui_end_action(const Tab *t)
 {
-    int a = av_clip(cfg_queue_end, 0, 2);
-
-    if (t->end_over > 0)
-        a = av_clip(t->end_over - 1, 0, 2);
-    return a;
+    if (!t->end_over)
+        return 0;                               /* v99c: off: stay */
+    return cfg_tabs && ui_ntabs > 1 ? 1 : 2;    /* on: close this tab, or quit if it is the only one */
 }
 
 static int ui_end_action_cur(void)              /* v97b */
@@ -27122,7 +27183,7 @@ static void ui_tab_new(void)                    /* a new tab next to this one, o
     t->resume = 1;                              /* v96: the per-tab switch is gone from the panel; Preferences > Resume files decides */
     t->pip_cont = cfg_tab_pip_cont;             /* v96b: the value last set (Preferences > Playback or the Playback panel) */
     t->pip_close = cfg_tab_pip_close;           /* v97 */
-    t->end_over = 0;                            /* v97: a new tab follows Preferences for the end of its queue */
+    t->end_over = cfg_queue_end > 0;            /* v99c: the value last set */
     t->orphan = 0;
     t->park_on = 0;                             /* v98b: a new tab has no parked search */
     ui_pip_reset(t);                            /* v95: the copy above would carry the PiP window of this tab over */
@@ -29845,6 +29906,7 @@ int main(int argc, char **argv)
     ui_tabs[0].pause_switch = cfg_tab_pause_switch; /* v94 */
     ui_tabs[0].resume = 1;                          /* v96 */
     ui_tabs[0].pip_cont = cfg_tab_pip_cont;         /* v96b */
+    ui_tabs[0].end_over = cfg_queue_end > 0;        /* v99c */
     ui_tabs[0].pip_close = cfg_tab_pip_close;       /* v97 */
     ui_key_load();
     SDL_SetHint(SDL_HINT_VIDEODRIVER, "x11,wayland");
