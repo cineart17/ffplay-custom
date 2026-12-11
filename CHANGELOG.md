@@ -2,6 +2,9 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
+## v100b
+- Stripfilm view for songs: the music screen over a strip of the queue.
+
 ## v100
 - Lyrics on the music screen, from .lrc files and song tags (local only).
 
