@@ -17693,6 +17693,7 @@ static void video_display(VideoState *is)
         }
     }
     ui_draw(is);
+    ui_ms_fade();                               /* v99d: the normal drawing needs it too */
     ui_titlebar_draw(is);
     ui_menu_stream = is;
     ui_menu_draw();

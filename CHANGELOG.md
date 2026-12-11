@@ -2,6 +2,9 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
+## v99d
+- The queue button on the music screen opens the queue again, with its fade.
+
 ## v99c
 - Centred right column, live waveform, knob-free bars, steady seeking, fade to the queue, end-of-queue switch in the Playback panel.
 
