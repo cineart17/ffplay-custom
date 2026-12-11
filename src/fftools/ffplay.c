@@ -535,6 +535,8 @@ static int  ui_pip_event(SDL_Event *ev);
 static void ui_pip_free_window(Tab *t);
 static void ui_pip_placeholder(VideoState *is);
 static void ui_pip_standin(VideoState *is);     /* v96c */
+static void ui_pip_music_standin(VideoState *is);   /* v100h */
+static int ui_tv_on(VideoState *is);
 static void ui_pip_glyph(double cx, double cy, double sc, int r, int g, int b, int a);     /* v97: the badge of a small tile */
 static int  ui_pip_music_now(VideoState *is);   /* v95b */
 static int  ui_pip_hover_any(void);             /* v95b */
@@ -6754,6 +6756,87 @@ static void ui_ps_close(void)                   /* the x: search is put away and
     ui_ps_changed();
 }
 
+/* v100h: the caret of the three search boxes (0 = Preferences, 1 = tiled view, 2 = file picker) */
+static int ui_ps_cur, ui_tv_cur, ui_pkf_cur;
+static int ui_ed_gx[3], ui_ed_gs[3], ui_ed_gp[3];       /* where each box drew its text last: the left edge, the first letter shown, the text size */
+
+static int ui_ed_next(const char *b, int c)
+{
+    int n = (int)strlen(b);
+
+    if (c < n)
+        do
+            c++;
+        while (c < n && ((unsigned char)b[c] & 0xC0) == 0x80);
+    return c;
+}
+
+static int ui_ed_prev(const char *b, int c)
+{
+    if (c > 0)
+        do
+            c--;
+        while (c > 0 && ((unsigned char)b[c] & 0xC0) == 0x80);
+    return c;
+}
+
+static int ui_ed_ins(char *b, size_t sz, int c, const char *t)     /* returns the caret after the text */
+{
+    int n = (int)strlen(b), m = (int)strlen(t);
+
+    c = av_clip(c, 0, n);
+    if (n + m >= (int)sz - 1)
+        return c;
+    memmove(b + c + m, b + c, n - c + 1);
+    memcpy(b + c, t, m);
+    return c + m;
+}
+
+static int ui_ed_del(char *b, int c, int fwd)                      /* a letter after (fwd) or before the caret; returns the caret */
+{
+    int n = (int)strlen(b), e;
+
+    c = av_clip(c, 0, n);
+    e = fwd ? ui_ed_next(b, c) : ui_ed_prev(b, c);
+    if (fwd)
+        memmove(b + c, b + e, n - e + 1);
+    else
+        memmove(b + e, b + c, n - c + 1);
+    return fwd ? c : e;
+}
+
+static int ui_ed_cx(const char *b, int s, int c, int px)           /* the width of the letters from s up to the caret */
+{
+    char t[300];
+
+    snprintf(t, sizeof(t), "%.*s", FFMAX(c - s, 0), b + s);
+    return ui_text_width(t, px);
+}
+
+static int ui_ed_start(const char *b, int c, int px, int room)     /* the first letter to draw so that the caret is in sight */
+{
+    int s = 0;
+
+    while (s < c && ui_ed_cx(b, s, c, px) > room)
+        s = ui_ed_next(b, s);
+    return s;
+}
+
+static int ui_ed_hit(const char *b, int s, int px, int x)          /* the caret nearest to a click x pixels from the first letter */
+{
+    int c = s, n = (int)strlen(b), w0 = 0, e, w1;
+
+    while (c < n) {
+        e = ui_ed_next(b, c);
+        w1 = ui_ed_cx(b, s, e, px);
+        if (x < (w0 + w1) / 2)
+            break;
+        w0 = w1;
+        c = e;
+    }
+    return c;
+}
+
 static void ui_ps_add(const char *t)
 {
     size_t n = strlen(ui_ps_q);
@@ -6763,21 +6846,19 @@ static void ui_ps_add(const char *t)
     for (; *t; t++) {
         if ((unsigned char)*t < 0x20 || (*t == ' ' && n == 0))
             continue;
-        ui_ps_q[n++] = *t;
-        ui_ps_q[n] = 0;
+        {
+            char one[2] = { *t, 0 };
+
+            ui_ps_cur = ui_ed_ins(ui_ps_q, sizeof(ui_ps_q), ui_ps_cur, one);
+            n++;
+        }
     }
     ui_ps_changed();
 }
 
 static void ui_ps_back(void)
 {
-    size_t n = strlen(ui_ps_q);
-
-    while (n > 0 && ((unsigned char)ui_ps_q[n - 1] & 0xC0) == 0x80)
-        n--;                                    /* the rest of a letter that is more than one byte */
-    if (n > 0)
-        n--;
-    ui_ps_q[n] = 0;
+    ui_ps_cur = ui_ed_del(ui_ps_q, ui_ps_cur, 0);
     ui_ps_changed();
 }
 
@@ -6881,18 +6962,18 @@ static void ui_ps_draw(const SDL_Rect *p)
         if (!ui_ps_q[0]) {
             ui_label(tx, cy, "Search settings", box.h >= 28 ? px : 13, 245, 245, 245, a * 130 / 255);
         } else {
-            snprintf(shown, sizeof(shown), "%s", ui_ps_q);
-            s = shown;
-            while (*s && ui_text_width(s, px) > room - 4) {     /* a long text shows its end */
-                s++;
-                while (((unsigned char)*s & 0xC0) == 0x80)
-                    s++;
-            }
+            int c = av_clip(ui_ps_cur, 0, (int)strlen(ui_ps_q)), st = ui_ed_start(ui_ps_q, c, px, room - 4);
+
+            ui_ps_cur = c;
+            ui_ed_gx[0] = tx;
+            ui_ed_gs[0] = st;
+            ui_ed_gp[0] = px;
+            s = ui_ps_q + st;
             ui_label(tx, cy, s, px, 245, 245, 245, a);
         }
         if (ui_ps_focus && ui_ps_t > 0.9) {
             if ((av_gettime_relative() / 500000) & 1) {
-                SDL_Rect caret = { tx + (ui_ps_q[0] ? ui_text_width(s, px) : 0) + 1, box.y + 6, 1, box.h - 12 };
+                SDL_Rect caret = { tx + (ui_ps_q[0] ? ui_ed_cx(ui_ps_q, ui_ed_gs[0], ui_ps_cur, px) : 0) + 1, box.y + 6, 1, box.h - 12 };
 
                 SDL_SetRenderDrawColor(renderer, 245, 245, 245, 255);
                 SDL_RenderFillRect(renderer, &caret);
@@ -6926,6 +7007,7 @@ static int ui_ps_click(const SDL_Rect *p, int x, int y)
         return 1;
     }
     if (ui_pf_in(&box, x, y)) {
+        ui_ps_cur = ui_ed_hit(ui_ps_q, ui_ed_gs[0], ui_ed_gp[0], x - ui_ed_gx[0]);
         ui_ps_focus = 1;
         return 1;
     }
@@ -8495,6 +8577,13 @@ static int ui_prefs_event(VideoState *is, SDL_Event *ev)
             used = 1;                           /* the box has the keys: no shortcut fires while typing */
             if (sk == SDLK_ESCAPE) {
                 ui_ps_close();
+            } else if (sk == SDLK_LEFT || sk == SDLK_RIGHT || sk == SDLK_HOME || sk == SDLK_END) {
+                int n = (int)strlen(ui_ps_q), c = av_clip(ui_ps_cur, 0, n);
+
+                ui_ps_cur = sk == SDLK_LEFT ? ui_ed_prev(ui_ps_q, c) : sk == SDLK_RIGHT ? ui_ed_next(ui_ps_q, c) : sk == SDLK_HOME ? 0 : n;
+            } else if (sk == SDLK_DELETE) {
+                ui_ps_cur = ui_ed_del(ui_ps_q, ui_ps_cur, 1);
+                ui_ps_changed();
             } else if (sk == SDLK_BACKSPACE) {
                 ui_ps_back();
             } else if (sk == SDLK_RETURN || sk == SDLK_KP_ENTER) {
@@ -8787,8 +8876,12 @@ static int SDLCALL ui_dnd_filter(void *data, SDL_Event *ev)
 /* v96c: what the main window draws as its picture: the same rule for the plain picture and for the menu / Preferences drawing */
 static void ui_picture_draw(VideoState *is)
 {
-    if (ui_pip_music_now(is))
-        ui_pip_placeholder(is);                 /* v95b: the music is in its PiP window */
+    if (ui_pip_music_now(is)) {
+        if (ui_tv_on(is) && ui_sfm_fits(is))
+            ui_pip_music_standin(is);           /* v100h: the Stripfilm has a tile for it, with the note inside */
+        else
+            ui_pip_placeholder(is);             /* v95b: the music is in its PiP window */
+    }
     else if (is->audio_st && is->show_mode != SHOW_MODE_VIDEO)
         video_audio_display(is);
     else if (is->video_st && cur_tab->pip_win)
@@ -10500,10 +10593,13 @@ static int ui_pb_rows(UiPbRow *r)
 
     if (ui_info_mode == 2) {                    /* v100g: the Subtitles panel: Off, the tracks inside, the files */
         if (!is || !ui_st_real_video(is)) {
-            if (is && ui_ly_n > 0)
-                ui_pb_add(r, &n, UI_PB_LYON, 0, UI_PB_ROW);
-            else
+            if (!is) {
                 ui_pb_add(r, &n, UI_PB_STPICK, -2, UI_PB_ROW);
+            } else {
+                if (ui_ly_n > 0)
+                    ui_pb_add(r, &n, UI_PB_LYON, 0, UI_PB_ROW);
+                ui_pb_add(r, &n, UI_PB_STLOAD, 0, UI_PB_ROW);
+            }
             return n;
         }
         ui_st_ready(is);
@@ -11091,7 +11187,7 @@ static void ui_pb_draw(int ww, int wh)
             break;
         case UI_PB_STLOAD:
             ui_st_pick_row(&r, -3, hot);
-            ui_label(r.x + 34, r.y + r.h / 2, "Load subtitle file\xe2\x80\xa6", 17, 240, 240, 240, hot ? 255 : 200);
+            ui_label(r.x + 34, r.y + r.h / 2, cur_tab->is && ui_st_real_video(cur_tab->is) ? "Load subtitle file\xe2\x80\xa6" : "Load lyrics file\xe2\x80\xa6", 17, 240, 240, 240, hot ? 255 : 200);
             break;
         default:                                /* the track rows */
             ui_pb_track(&r, rows[i].type, hot);
@@ -11167,10 +11263,10 @@ static void ui_pb_click(VideoState *is, const SDL_Rect *p, int x, int y)
                 ui_st_pick(is, rows[i].idx);
             break;
         case UI_PB_STLOAD:
-            if (is && ui_st_real_video(is)) {
+            if (is) {
                 ui_menu_open = 0;
                 ui_info_open = 0;
-                ui_pk_start(3);
+                ui_pk_start(ui_st_real_video(is) ? 3 : 4);
             }
             break;
         case UI_PB_OPT:
@@ -14264,7 +14360,7 @@ static int ui_sf_active(VideoState *is)        /* the Stripfilm layout is what t
 static int ui_sfm_fits(VideoState *is)          /* v100f: a song in a window that has room for the music screen */
 {
     return is && is->audio_st && (!is->video_st || (is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC)) &&
-           q_count > 0 && q_pos >= 0 && q_pos < q_count && (ui_pip || (is->width >= 560 && is->height >= 360));
+           !ui_pip && q_count > 0 && q_pos >= 0 && q_pos < q_count && is->width >= 560 && is->height >= 360;
 }
 
 /* The strip moves by hand (a swipe, the arrow keys): the video that plays stays where it is */
@@ -14423,6 +14519,7 @@ static void ui_tv_unpark(void)
     ui_tv_searching = 1;                        /* the caret blinks again */
     ui_tv_search();
     ui_tv_vs = ui_tv_vt = cur_tab->park_vt;
+    ui_tv_cur = (int)strlen(ui_tv_q);
     ui_tv_lkey = 0;                             /* the focused tile does not pull the page back */
 }
 
@@ -14799,16 +14896,23 @@ static int ui_tv_key(VideoState *is, SDL_Event *ev)
 
         if (ui_sf_active(is))                   /* v68: the Stripfilm view has no search: the key does what it does everywhere */
             return 0;
-        if (n > 0) {
-            do
-                n--;
-            while (n > 0 && ((unsigned char)ui_tv_q[n] & 0xC0) == 0x80);
-            ui_tv_q[n] = 0;
+        ui_tv_cur = av_clip(ui_tv_cur, 0, (int)n);
+        if (n > 0 && ui_tv_cur > 0) {
+            ui_tv_cur = ui_ed_del(ui_tv_q, ui_tv_cur, 0);
             ui_tv_search();
             ui_tv_moving = 1;
         }
         return 1;
     }
+    case SDLK_DELETE:                           /* v100h */
+        if (ui_sf_active(is))
+            return 0;
+        if (ui_tv_q[0]) {
+            ui_tv_cur = ui_ed_del(ui_tv_q, ui_tv_cur, 1);
+            ui_tv_search();
+            ui_tv_moving = 1;
+        }
+        return 1;
     case SDLK_LEFT:
         ui_tv_step(is, -1, 0);
         return 1;
@@ -14855,7 +14959,7 @@ static int ui_tv_text(VideoState *is, const char *t)
         ui_sf_level(is, 2);                     /* v57: the search lives in the tiles of all */
     if (n + m >= sizeof(ui_tv_q) - 1)
         return 1;
-    memcpy(ui_tv_q + n, t, m + 1);
+    ui_tv_cur = ui_ed_ins(ui_tv_q, sizeof(ui_tv_q), ui_tv_cur, t);
     ui_tv_searching = 1;
     ui_tv_search();
     ui_tv_moving = 1;
@@ -16930,16 +17034,21 @@ static void ui_tv_draw(VideoState *is)
         }
         ui_icon(UI_IC_SEARCH, ix, cy, ipx, 210, 210, 210, al);
         if (ui_tv_q[0]) {
-            snprintf(vis, sizeof(vis), "%s", ui_tv_q);
-            while (vis[0] && ui_text_width(vis, tpx) > fw) {    /* too long for the box: the end of it stays in sight, with the caret */
-                int n = 1;
+            int c = av_clip(ui_tv_cur, 0, (int)strlen(ui_tv_q)), st = ui_ed_start(ui_tv_q, c, tpx, fw), n;
 
-                while ((vis[n] & 0xC0) == 0x80)
-                    n++;                        /* a whole character at a time */
-                memmove(vis, vis + n, strlen(vis + n) + 1);
+            ui_tv_cur = c;
+            ui_ed_gx[1] = tx;
+            ui_ed_gs[1] = st;
+            ui_ed_gp[1] = tpx;
+            snprintf(vis, sizeof(vis), "%s", ui_tv_q + st);
+            for (n = (int)strlen(vis); n > 0 && ui_text_width(vis, tpx) > fw; ) {      /* what is after the caret and does not fit goes */
+                do
+                    n--;
+                while (n > 0 && (vis[n] & 0xC0) == 0x80);
+                vis[n] = 0;
             }
             ui_label(tx, cy, vis, tpx, 255, 255, 255, al);
-            caret.x = tx + ui_text_width(vis, tpx) + 2;
+            caret.x = tx + ui_ed_cx(ui_tv_q, st, c, tpx) + 2;
         } else {
             snprintf(vis, sizeof(vis), "%s", "Search queue, videos, and music");
             if (ui_text_width(vis, tpx) > fw)   /* v97: a narrow box says "Search..." instead of a cut sentence */
@@ -17087,6 +17196,8 @@ static int ui_tv_click(VideoState *is, int x, int y)
     if (ui_tv_on(is) && ui_tv_cap(is) && !ui_sf_mode && ui_tv_sbox_ok && !ui_tvc_open && !ui_tvp_open &&
         x >= ui_tv_sbox.x && x < ui_tv_sbox.x + ui_tv_sbox.w && y >= ui_tv_sbox.y && y < ui_tv_sbox.y + ui_tv_sbox.h) {
         ui_tv_searching = 1;                    /* v65: a tap on the box: the caret blinks and the keys type into it */
+        if (ui_tv_q[0])
+            ui_tv_cur = ui_ed_hit(ui_tv_q, ui_ed_gs[1], ui_ed_gp[1], x - ui_ed_gx[1]);
         SDL_StartTextInput();
         ui_tv_moving = 1;
         is->force_refresh = 1;
@@ -17622,6 +17733,8 @@ static void ui_ly_parse(char *text)
     ui_ly_timed = timed;
 }
 
+static char ui_ly_over[4096], ui_ly_over_for[4096];     /* v100h: a lyrics file chosen by hand, and the song it is for */
+
 static void ui_ly_load(VideoState *is, const char *path)
 {
     static char buf[131072];
@@ -17640,6 +17753,8 @@ static void ui_ly_load(VideoState *is, const char *path)
     ui_ly_delay = 0;                            /* v100d */
     av_strlcpy(ui_ly_path, path, sizeof(ui_ly_path));
     n = dot && !strchr(dot, '/') ? (int)(dot - path) : (int)strlen(path);
+    if (ui_ly_over[0] && !strcmp(ui_ly_over_for, path))
+        f = fopen(ui_ly_over, "rb");
     for (i = 0; i < 2 && !f; i++) {
         snprintf(file, sizeof(file), "%.*s%s", n, path, ext[i]);
         f = fopen(file, "rb");
@@ -17832,8 +17947,17 @@ static void ui_ms_draw(VideoState *is)
     }
 
     e = av_dict_get(is->ic->metadata, "title", NULL, 0);
-    av_strlcpy(name, e ? e->value : av_basename(path), sizeof(name));
-    ui_tv_clean(name);
+    if (e) {                                    /* v100h: the same trimming as the small tiles (the .m stands in for an extension) */
+        char tt[300];
+
+        snprintf(tt, sizeof(tt), "%s.m", e->value);
+        for (i = 0; tt[i]; i++)
+            if (tt[i] == '/')
+                tt[i] = '-';
+        ui_tv_name(tt, name, sizeof(name));
+    } else {
+        ui_tv_name(path, name, sizeof(name));
+    }
     ui_fit_text(name, px, tw);
     ui_label_c(tc, ty, name, px, 255, 255, 255, 255);
     e = av_dict_get(is->ic->metadata, "artist", NULL, 0);
@@ -22606,6 +22730,8 @@ static int ui_pk_has_ext(const char *name)
 
     if (ui_pk_mode == 3)
         return ui_st_ext_ok(name);
+    if (ui_pk_mode == 4)
+        return dot && (!av_strcasecmp(dot, ".lrc") || !av_strcasecmp(dot, ".txt"));
     if (!dot || !dot[1])
         return 0;
     for (kind = 0; kind < 2; kind++)
@@ -24604,7 +24730,7 @@ static int ui_pk_busy(void)
 
 static const char *ui_pk_title(void)
 {
-    return ui_pk_mode == 3 ? "Load subtitle file" : ui_pk_mode == 2 ? "Add to Queue" : "Open Media";
+    return ui_pk_mode == 4 ? "Load lyrics file" : ui_pk_mode == 3 ? "Load subtitle file" : ui_pk_mode == 2 ? "Add to Queue" : "Open Media";
 }
 
 static const char *ui_pk_sortname(void)
@@ -24879,13 +25005,20 @@ static void ui_pk_do_ok(VideoState *is)
     char path[PATH_MAX + 300];
     UiPkEnt *e = ui_pk_cur_ent();
 
-    if (ui_pk_mode == 3) {                      /* v100g: a subtitle file is loaded, never queued */
+    if (ui_pk_mode >= 3) {                      /* v100g: a subtitle file is loaded, never queued */
         if (e && e->dir) {
             ui_pk_enter(e);
         } else if (e) {
             ui_pk_path_of(e, path, sizeof(path));
-            if (is && ui_st_real_video(is))
+            if (ui_pk_mode == 4) {              /* v100h: the lyrics of this song */
+                av_strlcpy(ui_ly_over, path, sizeof(ui_ly_over));
+                av_strlcpy(ui_ly_over_for, q_items[q_pos], sizeof(ui_ly_over_for));
+                ui_ly_path[0] = 0;              /* read again on the next drawing */
+                if (is)
+                    is->force_refresh = 1;
+            } else if (is && ui_st_real_video(is)) {
                 ui_st_drop(is, path);
+            }
             ui_pk_close(is);
         }
         return;
@@ -25726,9 +25859,15 @@ static void ui_pk_draw(void)
 
             SDL_RenderSetClipRect(renderer, &cr);       /* the text only shows where the pill already is */
             if (ui_pk_filter[0]) {
-                snprintf(tmp, sizeof(tmp), "%s", ui_pk_filter);
+                int c = av_clip(ui_pkf_cur, 0, (int)strlen(ui_pk_filter)), st = ui_ed_start(ui_pk_filter, c, 17, FFMAX(rm - 10, 20));
+
+                ui_pkf_cur = c;
+                ui_ed_gx[2] = tx0 + 4;
+                ui_ed_gs[2] = st;
+                ui_ed_gp[2] = 17;
+                snprintf(tmp, sizeof(tmp), "%s", ui_pk_filter + st);
                 ui_fit_text(tmp, 17, FFMAX(rm - 10, 20));
-                tw = ui_text_width(tmp, 17);
+                tw = ui_ed_cx(ui_pk_filter, st, c, 17);
                 ui_label(tx0 + 4, cyb, tmp, 17, 245, 245, 245, a);
                 if ((av_gettime_relative() / 500000) % 2 == 0) {
                     SDL_SetRenderDrawColor(renderer, 245, 245, 245, a);
@@ -26076,7 +26215,7 @@ static int ui_pk_mouse(VideoState *is, SDL_Event *ev)
         } else if (ui_pk_hbtn == 27) {
             ui_pk_toggle_search();              /* v90b: the x puts the search away (the text goes, the list is whole again) */
         } else if (ui_pk_hbtn == 28) {
-            ;                                   /* v90c: a click on the search pill itself: nothing under it is touched */
+            ui_pkf_cur = ui_ed_hit(ui_pk_filter, ui_ed_gs[2], ui_ed_gp[2], ui_hov_x - ui_ed_gx[2]);     /* v100h: the caret goes where the click is */
         } else if (ui_pk_hbtn == 1) {
             ui_pk_do_ok(is);
         } else if (ui_pk_hbtn == 3) {
@@ -26203,7 +26342,7 @@ static int ui_pk_event(VideoState *is, SDL_Event *ev)
         if (!ui_pk_filter[0] && !strcmp(t, " "))
             return 1;                           /* the space bar ticks; a search does not start with a space */
         if ((unsigned char)t[0] >= 32 && n + strlen(t) < sizeof(ui_pk_filter) - 1) {
-            strcat(ui_pk_filter, t);
+            ui_pkf_cur = ui_ed_ins(ui_pk_filter, sizeof(ui_pk_filter), ui_pkf_cur, t);
             ui_pk_touched = 0;
             ui_pk_search_start();
         }
@@ -26306,16 +26445,15 @@ static int ui_pk_event(VideoState *is, SDL_Event *ev)
                 ui_pk_activate(is);
         } else if (k == SDLK_LEFT || (k == SDLK_BACKSPACE && !ui_pk_filter[0])) {
             ui_pk_up();
+        } else if (k == SDLK_DELETE && ui_pk_filter[0]) {
+            ui_pkf_cur = ui_ed_del(ui_pk_filter, ui_pkf_cur, 1);
+            ui_pk_search_start();
         } else if (k == SDLK_BACKSPACE) {
-            size_t n = strlen(ui_pk_filter);
-
             if (ctrl) {
                 ui_pk_filter[0] = 0;
+                ui_pkf_cur = 0;
             } else {
-                while (n > 0 && (ui_pk_filter[n - 1] & 0xC0) == 0x80)
-                    n--;                        /* a whole character */
-                if (n > 0)
-                    ui_pk_filter[n - 1] = 0;
+                ui_pkf_cur = ui_ed_del(ui_pk_filter, ui_pkf_cur, 0);
             }
             ui_pk_search_start();
         } else if (k == SDLK_SPACE && !ui_pk_filter[0]) {
@@ -26367,7 +26505,7 @@ static void ui_pk_start(int item)
 
     if (ui_pk_open || !cur_tab->window)
         return;
-    ui_pk_mode = item == 2 || item == 3 ? item : 0;              /* v52: Open Media handles files and folders */
+    ui_pk_mode = item >= 2 && item <= 4 ? item : 0;              /* v52: Open Media handles files and folders */
     ui_pk_sel_seq = 0;
     ui_pk_all = 0;
     ui_pk_hidden = 0;
@@ -28632,6 +28770,40 @@ static void ui_pip_standin(VideoState *is)
         ui_live_ok = 1;                         /* the queue views draw it as the tile of the playing item */
     else
         SDL_RenderCopy(renderer, ui_live_tex, NULL, &rect);     /* the full window: in the video's place */
+}
+
+static void ui_pip_music_standin(VideoState *is)       /* v100h: the music screen's shape, a dark panel with the note, as the video's */
+{
+    SDL_Texture *prev;
+    int w = FFMIN(is->width, 1920), h = is->width > 0 ? (int)((double)w * is->height / is->width) : 0;
+
+    ui_live_ok = 0;
+    if (w < 16 || h < 16)
+        return;
+    if (!ui_live_tex || ui_live_w != w || ui_live_h != h) {
+        if (ui_live_tex)
+            SDL_DestroyTexture(ui_live_tex);
+        ui_live_tex = ui_make_target(w, h);
+        ui_live_w = w;
+        ui_live_h = h;
+        ui_live_note = 0;
+        if (ui_live_tex)
+            SDL_SetTextureBlendMode(ui_live_tex, SDL_BLENDMODE_BLEND);
+    }
+    if (!ui_live_tex)
+        return;
+    if (!ui_live_note) {
+        prev = SDL_GetRenderTarget(renderer);
+        SDL_SetRenderTarget(renderer, ui_live_tex);
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+        SDL_SetRenderDrawColor(renderer, 14, 14, 16, 255);
+        SDL_RenderClear(renderer);
+        ui_pip_note(w, h);
+        SDL_SetRenderTarget(renderer, prev);
+        ui_live_note = 1;
+    }
+    ui_live_rect = (SDL_Rect){ is->xleft, is->ytop, is->width, is->height };
+    ui_live_ok = 1;
 }
 
 /* v96: the title of the window (what the dock and the window switcher show): the name of what plays; with more than one tab
