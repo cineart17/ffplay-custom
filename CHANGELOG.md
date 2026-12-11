@@ -2,6 +2,10 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
+## v100c
+- Music Stripfilm: the strip stays where you leave it.
+- Music Stripfilm transitions are as smooth as the video ones.
+
 ## v100b
 - Stripfilm view for songs: the music screen over a strip of the queue.
 
