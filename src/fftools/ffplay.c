@@ -1192,6 +1192,7 @@ static void ui_flow_draw(VideoState *is);
 static int ui_ms_on, ui_ms_anim, ui_ms_drag;    /* v99: the music screen */
 static void ui_ms_draw(VideoState *is);
 static void ui_ms_fade(void);                   /* v99c */
+static const void *ui_ms_from;                  /* v99e: the tab that last showed the tiles of its songs */
 static SDL_Texture *ui_ms_snap;
 static int ui_ms_want_snap;
 static int64_t ui_ms_snap_t;
@@ -16538,18 +16539,6 @@ static void ui_ms_draw(VideoState *is)
     tx = tc - tw / 2;
     bx = tc - 2 * gap - 14;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    {
-        SDL_Rect r = { cx, cy, side, side };
-        if (cov && cw > 0 && ch > 0) {
-            ui_flow_quad_round(cov, &r, 255, 255, 0.0, side / 18);
-        } else {
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 28);
-            ui_rr_fill(&r, side / 18);
-            r.x += side * 3 / 8; r.y += side * 3 / 8; r.w = r.h = side / 4;
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45);
-            ui_rr_fill(&r, side / 8);
-        }
-    }
 
     e = av_dict_get(is->ic->metadata, "title", NULL, 0);
     av_strlcpy(name, e ? e->value : av_basename(path), sizeof(name));
@@ -16620,6 +16609,47 @@ static void ui_ms_draw(VideoState *is)
     ui_ms_bt[4] = (SDL_Rect){ x - 4, by - 22, 44, 44 };
     for (i = 0; i < 3; i++)
         ui_ms_box(x + 8, by - 7 * k + i * 7 * k, (i < 2 ? 20 : 12) * k, 2, 255);
+
+    {                                           /* v99e: the cover, growing out of its tile after the queue closes */
+        static SDL_Rect from;
+        static int64_t t0;
+        SDL_Rect r = { cx, cy, side, side };
+        int rad;
+
+        if (ui_ms_from == (const void *)cur_tab) {
+            from = (SDL_Rect){ W / 2 - side / 6, H / 2 - side / 6, side / 3, side / 3 };    /* its tile is out of sight */
+            for (i = 0; i < ui_tv_slot_n; i++)
+                if (ui_tv_slot_i[i] == q_pos)
+                    from = ui_tv_slot_r[i];
+            t0 = now;
+        }
+        ui_ms_from = NULL;
+        if (t0 && now - t0 < 340000) {
+            double t = (now - t0) / 340000.0, u;
+            SDL_Rect all = { 0, 0, W, H };
+
+            u = 1 - (1 - t) * (1 - t) * (1 - t);        /* quick off the mark, soft landing */
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(215 * (1 - u)));
+            SDL_RenderFillRect(renderer, &all);         /* the rest of the screen comes up out of the dark */
+            r.x = from.x + (r.x - from.x) * u;
+            r.y = from.y + (r.y - from.y) * u;
+            r.w = from.w + (r.w - from.w) * u;
+            r.h = from.h + (r.h - from.h) * u;
+            ui_vi_until = now + 120000;                 /* keep drawing, also while paused */
+        } else {
+            t0 = 0;
+        }
+        rad = FFMIN(r.w, r.h) / 18;
+        if (cov && cw > 0 && ch > 0) {
+            ui_flow_quad_round(cov, &r, 255, 255, 0.0, rad);
+        } else {
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 28);
+            ui_rr_fill(&r, rad);
+            r.x += r.w * 3 / 8; r.y += r.h * 3 / 8; r.w /= 4; r.h /= 4;
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45);
+            ui_rr_fill(&r, r.w / 2);
+        }
+    }
 }
 
 static void ui_ms_fade(void)
@@ -16768,6 +16798,7 @@ static void ui_flow_draw(VideoState *is)
         return;
     }
     if (ui_tv_on(is)) {                         /* v37: the tiled view draws instead */
+        ui_ms_from = ui_flow_video(is) ? NULL : (const void *)cur_tab;     /* v99e */
         ui_tv_draw(is);
         return;
     }

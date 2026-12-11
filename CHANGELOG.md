@@ -2,6 +2,9 @@
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 
+## v99e
+- Closing the music queue: the playing tile grows into the cover.
+
 ## v99d
 - The queue button on the music screen opens the queue again, with its fade.
 
