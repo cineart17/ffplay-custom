@@ -1192,6 +1192,11 @@ static int ui_has_cover(VideoState *is);
 static void ui_flow_draw(VideoState *is);
 static int ui_ms_on, ui_ms_anim, ui_ms_drag;    /* v99: the music screen */
 static void ui_ms_draw(VideoState *is);
+/* v100e: where a critically damped spring of rate w is, t seconds after it set off from 0 towards 1 */
+static double ui_spring_u(double t, double w)
+{
+    return 1.0 - (1.0 + w * t) * exp(-w * t);
+}
 /* v100d: timed text. The subtitle engine is written just before the Playback panel; the lyrics are written much later. */
 static int ui_ly_n, ui_ly_timed;
 static double ui_ly_delay;                      /* seconds: + shows the lines later */
@@ -17741,11 +17746,11 @@ static void ui_ms_draw(VideoState *is)
             t0 = now;
         }
         ui_ms_from = NULL;
-        if (t0 && now - t0 < 340000) {
-            double t = (now - t0) / 340000.0, u;
+        if (t0 && now - t0 < 600000) {          /* v100e */
+            double u;
             SDL_Rect all = { 0, 0, W, H };
 
-            u = 1 - (1 - t) * (1 - t) * (1 - t);        /* quick off the mark, soft landing */
+            u = ui_spring_u((now - t0) / 1e6, 13.0);    /* v100e: the video's way back */
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(215 * (1 - u)));
             SDL_RenderFillRect(renderer, &all);         /* the rest of the screen comes up out of the dark */
             r.x = from.x + (r.x - from.x) * u;
@@ -17776,13 +17781,69 @@ static double ui_ms_p, ui_ms_pv, ui_ms_f = 1.0, ui_ms_pos, ui_ms_tpos;     /* v1
 static int ui_ms_ox, ui_ms_oy, ui_ms_side, ui_ms_ty;
 static int64_t ui_ms_pt;
 
+/* v100e: the music screen as a picture of its own. cover = draw the cover into it; hx, hy = the pointer in its
+   own coordinates (-1 = none). What it holds is premultiplied, so it is blended and faded as such. */
+static SDL_Texture *ui_ms_snap(VideoState *is, int cover, int mx, int my)
+{
+    static SDL_Texture *tex;
+    static int tw, th;
+    SDL_Texture *prev = SDL_GetRenderTarget(renderer);
+    SDL_Rect vp, cov = ui_ms_cov;
+    const void *from = ui_ms_from;
+    int w, h, hx = ui_hov_x, hy = ui_hov_y, anim = ui_ms_anim;
+    float sx, sy;
+
+    SDL_RenderGetScale(renderer, &sx, &sy);
+    SDL_RenderGetViewport(renderer, &vp);
+    w = (int)(is->width * sx + 0.5);
+    h = (int)(is->height * sy + 0.5);
+    if (w < 1 || h < 1)
+        return NULL;
+    if (!tex || w != tw || h != th) {
+        if (tex)
+            SDL_DestroyTexture(tex);
+        tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, w, h);
+        tw = w;
+        th = h;
+    }
+    if (!tex || SDL_SetRenderTarget(renderer, tex))
+        return NULL;
+    if (SDL_SetTextureBlendMode(tex, SDL_ComposeCustomBlendMode(
+            SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD,
+            SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD)))
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);     /* a renderer without custom blending */
+    SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
+    SDL_RenderSetScale(renderer, sx, sy);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+    SDL_RenderClear(renderer);
+    ui_hov_x = mx;
+    ui_hov_y = my;
+    ui_ms_from = NULL;
+    ui_ms_nocov = !cover;
+    ui_ms_draw(is);
+    ui_ms_nocov = 0;
+    SDL_SetRenderTarget(renderer, prev);
+    SDL_RenderSetScale(renderer, sx, sy);
+    SDL_RenderSetViewport(renderer, &vp);
+    ui_hov_x = hx;
+    ui_hov_y = hy;
+    ui_ms_from = from;
+    if (!cover) {                               /* the morph keeps the cover's place and the volume's state */
+        ui_ms_cov = cov;
+        ui_ms_anim = anim;
+    }
+    return tex;
+}
+
 static void ui_ms_view(VideoState *is)
 {
     int W = is->width, H = is->height, i, al, hx = ui_hov_x, hy = ui_hov_y, avail, ty;
     int64_t now = av_gettime_relative();
     double dt = av_clipd((now - ui_ms_pt) / 1000000.0, 0.0, 0.05), pitch;
-    float sx, sy;
-    SDL_Rect vp, nv, big;
+    SDL_Rect big;
+    SDL_FRect fb;                               /* v100e */
+    SDL_Texture *snap;
 
     ui_ms_pt = now;
     for (i = 0; i < 4; i++) {                   /* v100c: the spring the videos use: a soft start and a soft landing */
@@ -17804,28 +17865,24 @@ static void ui_ms_view(VideoState *is)
         return;
     }
     ui_ms_f = 1.0 - 0.32 * ui_ms_p;
-    ui_ms_ox = (int)(W * (1 - ui_ms_f) / 2);
-    ui_ms_oy = (int)(FFMAX(H * 5 / 100, 44) * ui_ms_p);
-    big = (SDL_Rect){ ui_ms_ox, ui_ms_oy, (int)(W * ui_ms_f), (int)(H * ui_ms_f) };
+    fb.x = (float)(W * (1 - ui_ms_f) / 2);      /* v100e: fractions of a pixel are kept for what is drawn */
+    fb.y = (float)(FFMAX(H * 5 / 100, 44) * ui_ms_p);
+    fb.w = (float)(W * ui_ms_f);
+    fb.h = (float)(H * ui_ms_f);
+    ui_ms_ox = (int)fb.x;
+    ui_ms_oy = (int)fb.y;
+    big = (SDL_Rect){ ui_ms_ox, ui_ms_oy, (int)fb.w, (int)fb.h };
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(90 * ui_ms_p));
     ui_rr_fill(&big, 18);
 
     ui_ms_from = NULL;
-    if (ui_hov_x >= 0) {
-        ui_hov_x = (int)((hx - ui_ms_ox) / ui_ms_f);
-        ui_hov_y = (int)((hy - ui_ms_oy) / ui_ms_f);
+    snap = ui_ms_snap(is, 1, hx >= 0 ? (int)((hx - fb.x) / ui_ms_f) : -1, hx >= 0 ? (int)((hy - fb.y) / ui_ms_f) : -1);
+    if (snap) {
+        SDL_SetTextureAlphaMod(snap, 255);
+        SDL_SetTextureColorMod(snap, 255, 255, 255);
+        SDL_RenderCopyF(renderer, snap, NULL, &fb);
     }
-    SDL_RenderGetScale(renderer, &sx, &sy);
-    SDL_RenderGetViewport(renderer, &vp);
-    SDL_RenderSetScale(renderer, sx * ui_ms_f, sy * ui_ms_f);
-    nv = (SDL_Rect){ (int)(ui_ms_ox / ui_ms_f), (int)(ui_ms_oy / ui_ms_f), W, H };
-    SDL_RenderSetViewport(renderer, &nv);
-    ui_ms_draw(is);
-    SDL_RenderSetScale(renderer, sx, sy);
-    SDL_RenderSetViewport(renderer, &vp);
-    ui_hov_x = hx;
-    ui_hov_y = hy;
     ui_ms_cov = (SDL_Rect){ ui_ms_ox + (int)(ui_ms_cov.x * ui_ms_f), ui_ms_oy + (int)(ui_ms_cov.y * ui_ms_f),
                             (int)(ui_ms_cov.w * ui_ms_f), (int)(ui_ms_cov.h * ui_ms_f) };
 
@@ -17900,54 +17957,6 @@ static int ui_ms_swipe(VideoState *is, double ay)
     return 1;
 }
 
-/* v100c: the music screen as a picture of its own (without the cover), so the large tile can shrink and fade as one piece */
-static SDL_Texture *ui_ms_snap(VideoState *is)
-{
-    static SDL_Texture *tex;
-    static int tw, th;
-    SDL_Texture *prev = SDL_GetRenderTarget(renderer);
-    SDL_Rect vp, cov = ui_ms_cov;
-    const void *from = ui_ms_from;
-    int w, h, hx = ui_hov_x, hy = ui_hov_y, anim = ui_ms_anim;
-    float sx, sy;
-
-    SDL_RenderGetScale(renderer, &sx, &sy);
-    SDL_RenderGetViewport(renderer, &vp);
-    w = (int)(is->width * sx + 0.5);
-    h = (int)(is->height * sy + 0.5);
-    if (w < 1 || h < 1)
-        return NULL;
-    if (!tex || w != tw || h != th) {
-        if (tex)
-            SDL_DestroyTexture(tex);
-        tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, w, h);
-        tw = w;
-        th = h;
-    }
-    if (!tex || SDL_SetRenderTarget(renderer, tex))
-        return NULL;
-    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
-    SDL_RenderSetScale(renderer, sx, sy);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
-    SDL_RenderClear(renderer);
-    ui_hov_x = ui_hov_y = -1;
-    ui_ms_from = NULL;
-    ui_ms_nocov = 1;
-    ui_ms_draw(is);
-    ui_ms_nocov = 0;
-    SDL_SetRenderTarget(renderer, prev);
-    SDL_RenderSetScale(renderer, sx, sy);
-    SDL_RenderSetViewport(renderer, &vp);
-    ui_hov_x = hx;
-    ui_hov_y = hy;
-    ui_ms_from = from;
-    ui_ms_cov = cov;
-    ui_ms_anim = anim;
-    return tex;
-}
-
 /* v100c: drawn over all tiles. g = 0 looks like the Stripfilm view, g = 1 is all tiles: the large tile shrinks into the playing
    one, and the songs of the strip glide into their places. The same spring both ways. */
 static void ui_ms_morph(VideoState *is)
@@ -17994,7 +18003,7 @@ static void ui_ms_morph(VideoState *is)
     if (!have)
         slot = (SDL_Rect){ W / 2 - ui_ms_side / 4, H / 2 - ui_ms_side / 4, ui_ms_side / 2, ui_ms_side / 2 };
 
-    tex = ui_ms_snap(is);                       /* the large tile */
+    tex = ui_ms_snap(is, 0, -1, -1);            /* the large tile */
     al = (int)(255 * (1 - ui_sf_smooth(g / 0.6)));
     if (tex && al > 0) {
         d.w = (int)(big.w * (1 - 0.6 * g));
@@ -18002,6 +18011,7 @@ static void ui_ms_morph(VideoState *is)
         d.x = (int)(big.x + big.w / 2.0 + (slot.x + slot.w / 2.0 - big.x - big.w / 2.0) * g - d.w / 2.0);
         d.y = (int)(big.y + big.h / 2.0 + (slot.y + slot.h / 2.0 - big.y - big.h / 2.0) * g - d.h / 2.0);
         SDL_SetTextureAlphaMod(tex, al);
+        SDL_SetTextureColorMod(tex, al, al, al);    /* v100e: premultiplied */
         SDL_RenderCopy(renderer, tex, NULL, &d);
     }
 
@@ -18072,7 +18082,7 @@ static void ui_ms_fade(void)                    /* v99f: over the tiles: the cov
 
     if (!ui_ms_go)
         return;
-    t = (now - ui_ms_go) / 340000.0;
+    t = (now - ui_ms_go) / 600000.0;            /* v100e */
     if (t >= 1 || ui_ms_on || q_pos < 0 || q_pos >= q_count) {
         ui_ms_go = 0;
         return;
@@ -18082,7 +18092,7 @@ static void ui_ms_fade(void)                    /* v99f: over the tiles: the cov
     for (i = 0; i < ui_tv_slot_n; i++)
         if (ui_tv_slot_i[i] == q_pos)
             to = ui_tv_slot_r[i];
-    u = 1 - (1 - t) * (1 - t) * (1 - t);
+    u = ui_spring_u(t * 0.6, 11.0);             /* v100e: the video's way in */
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     all = (SDL_Rect){ 0, 0, w, h };
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(215 * (1 - u)));

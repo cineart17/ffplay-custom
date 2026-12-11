@@ -1,6 +1,12 @@
 # Changelog
 
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
+## v100e
+
+- Music screen: smoother move between full screen and Stripfilm (the screen now scales as one picture, without whole-pixel steps).
+- Music screen: the cover's flight to and from all tiles uses the same spring as the video views.
+- Fading the large music tile no longer dims its soft text first.
+
 ## v100d
 
 - Text subtitles: the text tracks inside a video (SRT, ASS, mov_text, WebVTT) are now drawn; they were thrown away before. Words sit in a soft dark box at the bottom, lifted while the bar is up.
