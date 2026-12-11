@@ -17910,6 +17910,22 @@ static void ui_ly_draw(VideoState *is, int tc, int w, int top, int bottom, doubl
 static int ui_ms_was_pip;                       /* v100j */
 static int64_t ui_ms_grow_t;                    /* when the song left its PiP window: the artwork grows out of the note tile */
 
+/* v100l: the note card of a song that is in its PiP window, drawn in the artwork's place (r = the artwork, rad = its corner radius,
+   pa = opacity). The music screen and the Stripfilm's large tile both use it. */
+static void ui_ms_pip_card(const SDL_Rect *r, int rad, int pa)
+{
+    int side = r->w, tpx = av_clip(side / 22, 13, 24), mx = r->x + r->w / 2, my = r->y + r->h / 2;
+    char l1[64] = "Playing in picture-in-picture", l2[96] = "Click the picture-in-picture icon on the tab to return";
+
+    SDL_SetRenderDrawColor(renderer, 14, 14, 16, pa);
+    ui_rr_fill(r, rad);
+    ui_pip_glyph(mx, my - side / 12.0, FFMAX(side / 120.0, 1.5), 245, 245, 245, pa * 110 / 255);
+    ui_fit_text(l1, tpx, side - 24);
+    ui_fit_text(l2, tpx * 2 / 3, side - 24);
+    ui_label_c(mx, my + side / 14, l1, tpx, 235, 235, 235, pa * 200 / 255);
+    ui_label_c(mx, my + side / 14 + tpx + 8, l2, tpx * 2 / 3, 235, 235, 235, pa * 120 / 255);
+}
+
 static void ui_ms_draw(VideoState *is)
 {
     static int last_vol = -1;
@@ -18044,18 +18060,8 @@ static void ui_ms_draw(VideoState *is)
             double g = ui_pip_music_now(is) ? 0.0 : av_clipd((now - ui_ms_grow_t) / 300000.0, 0.0, 1.0);
             double ge = 1.0 - (1.0 - g) * (1.0 - g) * (1.0 - g), sc = 0.6 + 0.4 * ge;
 
-            if (g < 1.0) {                      /* v100j: the note tile of the PiP window, fading as the artwork grows */
-                int pa = (int)(255 * (1.0 - ge)), tpx = av_clip(side / 22, 13, 24), mx = r.x + r.w / 2, my = r.y + r.h / 2;
-                char l1[64] = "Playing in picture-in-picture", l2[96] = "Click the picture-in-picture icon on the tab to return";
-
-                SDL_SetRenderDrawColor(renderer, 14, 14, 16, pa);
-                ui_rr_fill(&r, rad);
-                ui_pip_glyph(mx, my - side / 12.0, FFMAX(side / 120.0, 1.5), 245, 245, 245, pa * 110 / 255);
-                ui_fit_text(l1, tpx, side - 24);
-                ui_fit_text(l2, tpx * 2 / 3, side - 24);
-                ui_label_c(mx, my + side / 14, l1, tpx, 235, 235, 235, pa * 200 / 255);
-                ui_label_c(mx, my + side / 14 + tpx + 8, l2, tpx * 2 / 3, 235, 235, 235, pa * 120 / 255);
-            }
+            if (g < 1.0)                        /* v100j: the note tile of the PiP window, fading as the artwork grows */
+                ui_ms_pip_card(&r, rad, (int)(255 * (1.0 - ge)));
             if (g > 0.0) {                      /* the artwork, growing to its place */
                 SDL_Rect c2 = { r.x + (int)(r.w * (1.0 - sc) / 2), r.y + (int)(r.h * (1.0 - sc) / 2), (int)(r.w * sc), (int)(r.h * sc) };
 
@@ -18254,17 +18260,32 @@ static void ui_ms_big(VideoState *is, double ep, int64_t now)
     box = (SDL_Rect){ (int)(r.x + 0.5f), (int)(r.y + 0.5f), (int)(r.w + 0.5f), (int)(r.h + 0.5f) };
     rad = FFMIN(box.w, box.h) / 18;
     cov = ui_cov_get(path, &cw, &ch);
-    if (cov && cw > 0 && ch > 0) {
-        ui_flow_quad_round(cov, &box, al, 255, 0.0, rad);
-    } else {                                    /* no artwork: a solid card, so nothing shows through it */
-        SDL_Rect dot = { box.x + box.w * 3 / 8, box.y + box.h * 3 / 8, box.w / 4, box.h / 4 };
+    {
+        /* v100l: as on the music screen: a song in PiP shows its note card here; leaving PiP, the artwork grows out of it */
+        double g = ui_pip_music_now(is) ? 0.0 : av_clipd((now - ui_ms_grow_t) / 300000.0, 0.0, 1.0);
+        double ge = 1.0 - (1.0 - g) * (1.0 - g) * (1.0 - g), sc = 0.6 + 0.4 * ge;
 
-        SDL_SetRenderDrawColor(renderer, 40, 36, 31, (int)(al * ui_sf_smooth(ep / 0.3)));
-        ui_rr_fill(&box, rad);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 28 * al / 255);
-        ui_rr_fill(&box, rad);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45 * al / 255);
-        ui_rr_fill(&dot, dot.w / 2);
+        if (g < 1.0)
+            ui_ms_pip_card(&box, rad, (int)(al * (1.0 - ge)));
+        if (g > 0.0) {                          /* the artwork (the whole of it, as before, when the song is not in PiP) */
+            SDL_Rect ab = { box.x + (int)(box.w * (1.0 - sc) / 2), box.y + (int)(box.h * (1.0 - sc) / 2), (int)(box.w * sc), (int)(box.h * sc) };
+            int aa = (int)(al * ge);
+
+            if (g < 1.0)
+                ui_vi_until = now + 120000;     /* keep drawing while it grows */
+            if (cov && cw > 0 && ch > 0) {
+                ui_flow_quad_round(cov, &ab, aa, 255, 0.0, rad);
+            } else {                            /* no artwork: a solid card, so nothing shows through it */
+                SDL_Rect dot = { ab.x + ab.w * 3 / 8, ab.y + ab.h * 3 / 8, ab.w / 4, ab.h / 4 };
+
+                SDL_SetRenderDrawColor(renderer, 40, 36, 31, (int)(aa * ui_sf_smooth(ep / 0.3)));
+                ui_rr_fill(&ab, rad);
+                SDL_SetRenderDrawColor(renderer, 255, 255, 255, 28 * aa / 255);
+                ui_rr_fill(&ab, rad);
+                SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45 * aa / 255);
+                ui_rr_fill(&dot, dot.w / 2);
+            }
+        }
     }
     al = (int)(255 * ui_sf_smooth((k - 0.55) / 0.45));  /* it turns into its small tile as it lands */
     if (have && al > 0)

@@ -25,6 +25,7 @@ A Subtitles menu and Preferences page, loading a subtitle file by hand, and two 
 - The queue button on the music screen steps on to the strip when the view is already active.
 
 ### Changed
+- v100l: a song in PiP shows the PiP note card in the artwork of the Stripfilm's large tile too; leaving PiP, the artwork grows out of it there as well
 - v100k: all compiler warnings cleared (duplicate prototypes, unused variables and functions, one declaration moved, one snprintf capped); no change in behaviour
 - v100j: a song in PiP keeps the music screen, with the PiP note tile where the artwork is; leaving PiP, the artwork grows out of the tile
 - v100i: a song that plays in a PiP window opens the Stripfilm and the tiles in the main window (the view was not drawn, so the window went black)
