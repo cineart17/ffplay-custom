@@ -1,5 +1,28 @@
 # Changelog
 
+## v100f — 2026-12-11
+
+**One Stripfilm view for songs and videos.** Songs now open the same Stripfilm view as videos, with the music screen itself as the large tile.
+
+### New
+- The music screen shrinks into the large tile when the view opens and grows back to full window when it closes; reversing half way runs the same path backwards.
+- The cover artwork flies from the music screen to its own small tile in the strip (and back), turning into the tile as it lands. If its tile is out of sight it shrinks to the middle and fades.
+- The lyrics fold behind the artwork like a turning page as the view opens, and unfold on the way back.
+- Songs with no artwork get a solid placeholder card, so nothing shows through mid-flight.
+- If a song starts while the Stripfilm view is up, the view stays open instead of dropping back to the music screen.
+- Inside the large tile the music screen stays live: the mouse, seek bar, volume and buttons work there, scaled to the tile. A click elsewhere on the tile returns to the full music screen.
+- The wheel over lyrics and volume works in the strip too.
+- The queue button on the music screen steps on to the strip when the view is already active.
+
+### Changed
+- Songs and videos share one set of steps, swipes and Esc handling (the separate v100b music strip path is gone).
+- The large tile of a song keeps the window's shape, with no title above it (the music screen has its own) and no letterbox bars.
+- Keys are held while the view is closing back to the music screen.
+- Only shown when the window has room (at least 560×360), a queue is playing and PiP is off.
+
+### Removed
+- The old music-strip state (`ui_ms_strip`, `ui_ms_tab`), the old cover overlay (`ui_ms_fade` calls) and the unused `ui_spring_u` helper.
+
 Every update to ffplay-custom, newest first. The numbers match the `patch_queue/patch_queue_vN.py` scripts.
 ## v100e
 

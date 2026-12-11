@@ -1192,11 +1192,6 @@ static int ui_has_cover(VideoState *is);
 static void ui_flow_draw(VideoState *is);
 static int ui_ms_on, ui_ms_anim, ui_ms_drag;    /* v99: the music screen */
 static void ui_ms_draw(VideoState *is);
-/* v100e: where a critically damped spring of rate w is, t seconds after it set off from 0 towards 1 */
-static double ui_spring_u(double t, double w)
-{
-    return 1.0 - (1.0 + w * t) * exp(-w * t);
-}
 /* v100d: timed text. The subtitle engine is written just before the Playback panel; the lyrics are written much later. */
 static int ui_ly_n, ui_ly_timed;
 static double ui_ly_delay;                      /* seconds: + shows the lines later */
@@ -1205,20 +1200,16 @@ static void stream_cycle_channel(VideoState *is, int codec_type);
 static void ui_st_free(VideoState *is);
 static double ui_st_delay_of(VideoState *is);
 static void ui_st_draw(VideoState *is, Frame *sp, double pts, const SDL_Rect *pic);
-static void ui_ms_fade(void);                   /* v99c */
-static int ui_ms_strip;                         /* v100b: the Stripfilm view of the music screen is up */
 static void ui_ms_view(VideoState *is);
-static int ui_ms_swipe(VideoState *is, double ay);
-static void ui_ms_morph(VideoState *is);        /* v100c: Stripfilm <> all tiles for songs */
-static int ui_ms_gdir;                          /* v100c: 1 = on the way to (or in) all tiles, -1 = on the way back, 0 = not from the strip */
-static int ui_ms_nocov;                         /* v100c: draw the music screen without its cover (it flies on its own) */
-static const void *ui_ms_gtab;
-static double ui_ms_g, ui_ms_gv;
-static int64_t ui_ms_gt;
-static const void *ui_ms_from;                  /* v99e: the tab that last showed the tiles of its songs */
-static int64_t ui_ms_go;                        /* v99f: when the cover set off for its tile */
+/* v100f: songs use the Stripfilm view of the videos, with the music screen as the large tile */
+static int ui_sfm;                              /* 1 = the view being drawn is a song's */
+static const void *ui_sfm_closing;              /* the tab whose view is on its way back to the music screen */
+static int ui_ms_layer;                         /* what ui_ms_draw draws: 0 all, 1 no cover and no lyrics, 2 lyrics only */
+static double ui_ms_f = 1.0;                    /* the music screen's size and place inside the large tile */
+static int ui_ms_ox, ui_ms_oy;
+static int ui_sfm_fits(VideoState *is);
+static void ui_ms_big(VideoState *is, double ep, int64_t now);
 static SDL_Rect ui_ms_cov;                      /* where the cover was on the music screen */
-static const void *ui_ms_tab;
 static int64_t ui_vi_until;                     /* v99b: a speaker is still moving until then */
 static void ui_vol_anim(double cx, double cy, double k, double level, int a);
 static void ui_vol_line(int x, int cy, int len, double frac, int a);
@@ -8793,8 +8784,6 @@ static void ui_glass_frame(VideoState *is)
         ui_flow_draw(is);
     if (is)
         ui_draw(is);
-    if (is)
-        ui_ms_fade();
     ui_titlebar_draw(is);                       /* on the idle screen too */
     if (ui_scene_tex) {
         SDL_SetRenderTarget(renderer, NULL);
@@ -14118,7 +14107,13 @@ static int ui_sf_video(VideoState *is)         /* a video (not a cover) is what 
 
 static int ui_sf_active(VideoState *is)        /* the Stripfilm layout is what the view shows now */
 {
-    return ui_sf_mode && ui_tv_on(is) && ui_flow_video(is) && !ui_tv_q[0];
+    return ui_sf_mode && ui_tv_on(is) && (ui_flow_video(is) || ui_sfm_fits(is)) && !ui_tv_q[0];
+}
+
+static int ui_sfm_fits(VideoState *is)          /* v100f: a song in a window that has room for the music screen */
+{
+    return is && is->audio_st && (!is->video_st || (is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC)) &&
+           !ui_pip && q_count > 0 && q_pos >= 0 && q_pos < q_count && is->width >= 560 && is->height >= 360;
 }
 
 /* The strip moves by hand (a swipe, the arrow keys): the video that plays stays where it is */
@@ -14137,6 +14132,8 @@ static int ui_tv_on(VideoState *is)
         return 0;
     if (ui_tv_audio && (!ui_flow_on(is) || ui_flow_video(is)))
         ui_tv_audio = 0;
+    if (!ui_tv_audio)
+        ui_sfm_closing = NULL;
     return ui_flow_video(is) || ui_tv_audio;
 }
 
@@ -14146,7 +14143,7 @@ static int ui_tv_cap(VideoState *is)
         return 0;
     if (ui_flow_video(is))
         return ui_vflow && !ui_vflow_auto;      /* a pause that opened the view by itself leaves the keys alone */
-    return 1;
+    return !ui_sfm_closing;                     /* v100f */
 }
 
 static void ui_tv_dims(VideoState *is, int *R, int *L)
@@ -14322,6 +14319,14 @@ static void ui_tv_enter(VideoState *is)
         if (ui_vflow_p < 0.02)
             ui_lv_t = 0;                        /* v60: it opens straight into its layout */
     } else if (is->audio_st) {
+        int64_t now = av_gettime_relative();
+
+        if (!ui_sfm_closing || now - ui_lv_t > 350000) {    /* v100f: from the music screen; a closing view turns round where it is */
+            ui_lv = ui_lv_v = ui_lay_v = 0.0;
+            ui_lay = ui_sf_mode;
+        }
+        ui_lv_t = now;
+        ui_sfm_closing = NULL;
         ui_tv_audio = 1;
         ui_vflow_by_audio = 0;                  /* v98b: the person opened the tiles over a song: they stay for what follows */
     }
@@ -14345,7 +14350,12 @@ static void ui_tv_exit(VideoState *is)
         ui_vflow_auto = 0;
         ui_vflow_set(is, 0);                    /* the video grows back */
     }
-    ui_tv_audio = 0;
+    if (ui_tv_audio && ui_sfm && ui_sfm_fits(is) && av_gettime_relative() - ui_tv_seen < 350000) {
+        ui_sfm_closing = cur_tab;               /* v100f: the music screen grows back, then the view goes */
+        ui_vi_until = av_gettime_relative() + 120000;
+    } else {
+        ui_tv_audio = 0;
+    }
     ui_sf_mode = 0;                             /* v57 */
     is->force_refresh = 1;
 }
@@ -14392,20 +14402,7 @@ static void ui_sf_level(VideoState *is, int lvl)
    Returns 1 if it went to the strip. (The other way round stays: a hard swipe up from the full video goes straight to the tiles.) */
 static int ui_sf_step_back(VideoState *is)
 {
-    if (ui_ms_strip && !ui_flow_video(is) && ui_tv_cap(is)) {   /* v100b: songs: back to the strip they came from */
-        ui_tv_q[0] = 0;
-        ui_tv_searching = 0;
-        if (ui_ms_gdir && ui_ms_gtab == (const void *)cur_tab) {    /* v100c: the tiles stay until they have glided back */
-            ui_tv_search();
-            ui_ms_gdir = -1;
-            ui_tv_moving = 1;
-            is->force_refresh = 1;
-        } else {
-            ui_tv_exit(is);
-        }
-        return 1;
-    }
-    if (!ui_flow_video(is) || ui_sf_cur(is) != 2)
+    if (!(ui_flow_video(is) || ui_sfm_fits(is)) || ui_sf_cur(is) != 2)
         return 0;
     if (ui_tv_q[0] || ui_tv_searching) {        /* the search ends first: the strip shows the queue */
         ui_tv_q[0] = 0;
@@ -15455,6 +15452,8 @@ static void ui_tv_row_draw(VideoState *is, const UiTvRow *R, int hov_sec, int ho
             ui_tv_play_at = now;
             if (ui_sf_p <= 0.004)               /* v60: while the Stripfilm layout is up its large tile is the one that moves here: never two of them */
                 ui_flow_quad_round(ui_live_tex, &lr, al, md, 0.0, (int)(FFMIN(lr.w, lr.h) / 11.0 * ep));
+        } else if (play && ui_sfm && R->sec < 0 && (ui_sf_p > 0.004 || ep < 1.0)) {
+            ;                                   /* v100f: the artwork is on its way here: never two of it */
         } else if (ptex) {                      /* it plays under the mouse */
             ui_flow_quad_round(ptex, &tile, al, md, 0.0, FFMIN(tile.w, tile.h) / 11);
             ui_tv_moving = 1;
@@ -15676,12 +15675,12 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
     ui_sf_tw = tw;
     ui_sf_th = th;
     band_h = th + 24;
-    ui_sf_lift_px = fa > 0.02 ? 1 : 0;                  /* the bars are drawn inside the large tile (ui_sf_box) */
+    ui_sf_lift_px = !ui_sfm && fa > 0.02 ? 1 : 0;       /* the bars are drawn inside the large tile (ui_sf_box) */
     y0 = H < 460 ? 46 : 52;                             /* the title is above the large tile, so the tile is as high as it can be */
     y1 = H - band_h - 18;
     ah = FFMAX(y1 - y0, 40);
     aw = W * 0.76;
-    asp = (ui_live_ok && ui_live_rect.h > 0) ? (double)ui_live_rect.w / ui_live_rect.h : 16.0 / 9.0;
+    asp = ui_sfm ? (double)W / H : (ui_live_ok && ui_live_rect.h > 0) ? (double)ui_live_rect.w / ui_live_rect.h : 16.0 / 9.0;
     bwid = aw;
     bhgt = bwid / asp;
     if (bhgt > ah) {
@@ -15757,7 +15756,8 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
     /* the title of the video that plays, above its large tile */
     ui_tv_name(q_items[q_pos], name, sizeof(name));
     ui_fit_text(name, 18, bt.w);
-    ui_label_c(W / 2, bt.y - 20, name, 18, 255, 255, 255, (int)(255 * fa));
+    if (!ui_sfm)                                /* v100f: the music screen has its own title */
+        ui_label_c(W / 2, bt.y - 20, name, 18, 255, 255, 255, (int)(255 * fa));
 
     /* the band behind the strip: flat dark frosted glass, edge to edge, like the one behind the seek and volume bars */
     band.x = 0;
@@ -16193,6 +16193,8 @@ static void ui_tv_list_items(VideoState *is, int sec, int count, int ytop, const
             }
             if (ui_sf_p <= 0.004)
                 ui_flow_quad_round(ui_live_tex, &lr, al, md, 0.0, (int)(FFMIN(lr.w, lr.h) / 11.0 * ep));
+        } else if (play && ui_sfm && sec < 0 && (ui_sf_p > 0.004 || ep < 1.0)) {
+            ;                                                   /* v100f */
         } else if (ptex) {
             ui_flow_quad_round(ptex, &tile, al, md, 0.0, FFMIN(tile.w, tile.h) / 11);
             ui_tv_moving = 1;
@@ -16482,7 +16484,8 @@ static void ui_tv_draw(VideoState *is)
     SDL_Rect box;
     static int last_q = -2;
 
-    ui_flow_vmode = vm = ui_flow_video(is);
+    ui_sfm = ui_tv_audio && ui_sfm_fits(is);    /* v100f */
+    ui_flow_vmode = vm = ui_flow_video(is) || ui_sfm;
     ui_flow_n = 0;
     ui_flow_moving = 0;
     ui_tp_stop();
@@ -16495,17 +16498,18 @@ static void ui_tv_draw(VideoState *is)
     dt = ui_tv_t ? av_clipd((now - ui_tv_t) / 1000000.0, 0.0, 0.1) : 0.0;
     ui_tv_t = now;
     if (vm) {                                   /* v60: two smooth moves: how far the view is open, and its layout (0 = tiles of all, 1 = Stripfilm) */
-        double want = ui_vflow ? 1.0 : 0.0, lt = ui_vflow ? ((ui_sf_mode && !ui_tv_q[0]) ? 1.0 : 0.0) : ui_lay;   /* a view that closes keeps its layout */
+        int op = ui_sfm ? !ui_sfm_closing : ui_vflow;
+        double want = op ? 1.0 : 0.0, lt = op ? ((ui_sf_mode && !ui_tv_q[0]) ? 1.0 : 0.0) : ui_lay;   /* a view that closes keeps its layout */
         double dtv, wa = want > 0.5 ? 11.0 : 13.0, wl = 11.0, sub;
         int k;
 
-        if (now - ui_lv_t > 350000) {           /* the view has just opened: it starts in its own layout, from where the video is */
+        if (!ui_sfm && now - ui_lv_t > 350000) {    /* the view has just opened: it starts in its own layout, from where the video is */
             ui_lv = ui_vflow_p > 0.999 ? 1.0 : ui_vflow_p;
             ui_lv_v = 0.0;
             ui_lay = lt;
             ui_lay_v = 0.0;
         }
-        dtv = ui_lv_t ? av_clipd((now - ui_lv_t) / 1000000.0, 0.0, 0.1) : 0.0;
+        dtv = ui_lv_t ? av_clipd((now - ui_lv_t) / 1000000.0, 0.0, ui_sfm ? 0.05 : 0.1) : 0.0;
         ui_lv_t = now;
         sub = dtv / 4.0;
         for (k = 0; k < 4; k++) {               /* critically damped springs: they start gently, never overshoot, and a change of mind stays smooth */
@@ -16528,12 +16532,15 @@ static void ui_tv_draw(VideoState *is)
         } else {
             ui_tv_moving = 1;
         }
-        ui_vflow_p = ui_lv;
-        ui_vflow_ep = ui_lv;
+        if (!ui_sfm) {
+            ui_vflow_p = ui_lv;
+            ui_vflow_ep = ui_lv;
+        }
         ep = ui_lv;
         ui_sf_p = ui_lay;                       /* the Stripfilm layout */
         ui_tile_p = av_clipd(1.0 - ui_lay / 0.5, 0.0, 1.0);     /* the tiles of all (v96: gone by the middle of the move, before the strip is in) */
-        ui_vflow_t = now;
+        if (!ui_sfm)
+            ui_vflow_t = now;
     } else {
         ui_sf_p = 0.0;
         ui_tile_p = 1.0;
@@ -16868,8 +16875,14 @@ static void ui_tv_draw(VideoState *is)
         }
         ui_tv_moving = 1;
     }
-    if (!ui_tv_q[0] && vm && ui_sf_p > 0.004)
+    if (!ui_tv_q[0] && ui_sfm)
+        ui_ms_big(is, ep, now);                 /* v100f: the music screen, then only its artwork */
+    else if (!ui_tv_q[0] && vm && ui_sf_p > 0.004)
         ui_sf_draw_big(is, ep, now);            /* v60: the large tile, after the rows */
+    if (ui_sfm && ui_sfm_closing && ui_lv <= 0.0) {     /* back at the music screen */
+        ui_tv_audio = 0;
+        ui_sfm_closing = NULL;
+    }
     if (ui_tvc_open)
         ui_tvc_draw(is);
     if (ui_tvp_open)
@@ -17656,6 +17669,13 @@ static void ui_ms_draw(VideoState *is)
     tx = tc - tw / 2;
     bx = tc - 2 * gap - 14;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    if (ui_ms_layer == 2) {                     /* v100f: the lyrics alone */
+        ui_ly_draw(is, tc, tw, ty + px * 4, tall ? ly - (int)(36 * k) - 24 : by - 60,
+                   now - ui_ms_seek_t < 700000 && dur > 0 ? ui_ms_seek_f * dur :
+                   pos - (is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time / (double)AV_TIME_BASE : 0),
+                   av_clip(H / 36, 15, 30));
+        return;
+    }
 
     e = av_dict_get(is->ic->metadata, "title", NULL, 0);
     av_strlcpy(name, e ? e->value : av_basename(path), sizeof(name));
@@ -17671,6 +17691,7 @@ static void ui_ms_draw(VideoState *is)
     ui_label_c(tc, ty + px * 5 / 4, sub, px * 3 / 5, 255, 255, 255, 150);
     snprintf(sub, sizeof(sub), "Track %d of %d", q_pos + 1, q_count);    /* the lyrics go here in v100 */
     ui_label_c(tc, ty + px * 3, sub, px / 2, 255, 255, 255, 90);
+    if (!ui_ms_layer)
     ui_ly_draw(is, tc, tw, ty + px * 4, tall ? ly - (int)(36 * k) - 24 : by - 60,     /* v100 */
                now - ui_ms_seek_t < 700000 && dur > 0 ? ui_ms_seek_f * dur :
                pos - (is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time / (double)AV_TIME_BASE : 0),
@@ -17731,38 +17752,12 @@ static void ui_ms_draw(VideoState *is)
     for (i = 0; i < 3; i++)
         ui_ms_box(x + 8, by - 7 * k + i * 7 * k, (i < 2 ? 20 : 12) * k, 2, 255);
 
-    {                                           /* v99e: the cover, growing out of its tile after the queue closes */
-        static SDL_Rect from;
-        static int64_t t0;
+    {
         SDL_Rect r = { cx, cy, side, side };
-        int rad;
+        int rad = side / 18;
 
-        ui_ms_cov = r;                          /* v99f */
-        if (ui_ms_from == (const void *)cur_tab && !ui_ms_nocov) {
-            from = (SDL_Rect){ W / 2 - side / 6, H / 2 - side / 6, side / 3, side / 3 };    /* its tile is out of sight */
-            for (i = 0; i < ui_tv_slot_n; i++)
-                if (ui_tv_slot_i[i] == q_pos)
-                    from = ui_tv_slot_r[i];
-            t0 = now;
-        }
-        ui_ms_from = NULL;
-        if (t0 && now - t0 < 600000) {          /* v100e */
-            double u;
-            SDL_Rect all = { 0, 0, W, H };
-
-            u = ui_spring_u((now - t0) / 1e6, 13.0);    /* v100e: the video's way back */
-            SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(215 * (1 - u)));
-            SDL_RenderFillRect(renderer, &all);         /* the rest of the screen comes up out of the dark */
-            r.x = from.x + (r.x - from.x) * u;
-            r.y = from.y + (r.y - from.y) * u;
-            r.w = from.w + (r.w - from.w) * u;
-            r.h = from.h + (r.h - from.h) * u;
-            ui_vi_until = now + 120000;                 /* keep drawing, also while paused */
-        } else {
-            t0 = 0;
-        }
-        rad = FFMIN(r.w, r.h) / 18;
-        if (ui_ms_nocov) {
+        ui_ms_cov = r;
+        if (ui_ms_layer) {                      /* v100f: in the view the artwork is drawn on its own */
             ;
         } else if (cov && cw > 0 && ch > 0) {
             ui_flow_quad_round(cov, &r, 255, 255, 0.0, rad);
@@ -17776,341 +17771,200 @@ static void ui_ms_draw(VideoState *is)
     }
 }
 
-/* v100b: the music screen as the large tile, the songs of the queue below it */
-static double ui_ms_p, ui_ms_pv, ui_ms_f = 1.0, ui_ms_pos, ui_ms_tpos;     /* v100c: speed of the move; where the strip is headed */
-static int ui_ms_ox, ui_ms_oy, ui_ms_side, ui_ms_ty;
-static int64_t ui_ms_pt;
-
-/* v100e: the music screen as a picture of its own. cover = draw the cover into it; hx, hy = the pointer in its
-   own coordinates (-1 = none). What it holds is premultiplied, so it is blended and faded as such. */
-static SDL_Texture *ui_ms_snap(VideoState *is, int cover, int mx, int my)
+/* v100f: one layer of the music screen as a picture (premultiplied). mx, my = the pointer in its coordinates. */
+static SDL_Texture *ui_ms_snap(VideoState *is, int layer, int mx, int my)
 {
-    static SDL_Texture *tex;
-    static int tw, th;
+    static SDL_Texture *tex[2];
+    static int tw[2], th[2];
     SDL_Texture *prev = SDL_GetRenderTarget(renderer);
-    SDL_Rect vp, cov = ui_ms_cov;
-    const void *from = ui_ms_from;
-    int w, h, hx = ui_hov_x, hy = ui_hov_y, anim = ui_ms_anim;
+    SDL_Rect vp, clip;
+    int w, h, i = layer - 1, hx = ui_hov_x, hy = ui_hov_y, clipped = SDL_RenderIsClipEnabled(renderer);
     float sx, sy;
 
     SDL_RenderGetScale(renderer, &sx, &sy);
     SDL_RenderGetViewport(renderer, &vp);
+    SDL_RenderGetClipRect(renderer, &clip);
     w = (int)(is->width * sx + 0.5);
     h = (int)(is->height * sy + 0.5);
     if (w < 1 || h < 1)
         return NULL;
-    if (!tex || w != tw || h != th) {
-        if (tex)
-            SDL_DestroyTexture(tex);
-        tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, w, h);
-        tw = w;
-        th = h;
+    if (!tex[i] || w != tw[i] || h != th[i]) {
+        if (tex[i])
+            SDL_DestroyTexture(tex[i]);
+        tex[i] = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, w, h);
+        tw[i] = w;
+        th[i] = h;
     }
-    if (!tex || SDL_SetRenderTarget(renderer, tex))
+    if (!tex[i] || SDL_SetRenderTarget(renderer, tex[i]))
         return NULL;
-    if (SDL_SetTextureBlendMode(tex, SDL_ComposeCustomBlendMode(
+    if (SDL_SetTextureBlendMode(tex[i], SDL_ComposeCustomBlendMode(
             SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD,
             SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD)))
-        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);     /* a renderer without custom blending */
-    SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
+        SDL_SetTextureBlendMode(tex[i], SDL_BLENDMODE_BLEND);   /* a renderer without custom blending */
+    SDL_SetTextureScaleMode(tex[i], SDL_ScaleModeLinear);
     SDL_RenderSetScale(renderer, sx, sy);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
     SDL_RenderClear(renderer);
     ui_hov_x = mx;
     ui_hov_y = my;
-    ui_ms_from = NULL;
-    ui_ms_nocov = !cover;
+    ui_ms_layer = layer;
     ui_ms_draw(is);
-    ui_ms_nocov = 0;
+    ui_ms_layer = 0;
     SDL_SetRenderTarget(renderer, prev);
     SDL_RenderSetScale(renderer, sx, sy);
     SDL_RenderSetViewport(renderer, &vp);
+    SDL_RenderSetClipRect(renderer, clipped ? &clip : NULL);
     ui_hov_x = hx;
     ui_hov_y = hy;
-    ui_ms_from = from;
-    if (!cover) {                               /* the morph keeps the cover's place and the volume's state */
-        ui_ms_cov = cov;
-        ui_ms_anim = anim;
-    }
-    return tex;
+    return tex[i];
 }
 
-static void ui_ms_view(VideoState *is)
+static void ui_ms_view(VideoState *is)          /* the music screen on its own, full window */
 {
-    int W = is->width, H = is->height, i, al, hx = ui_hov_x, hy = ui_hov_y, avail, ty;
-    int64_t now = av_gettime_relative();
-    double dt = av_clipd((now - ui_ms_pt) / 1000000.0, 0.0, 0.05), pitch;
-    SDL_Rect big;
-    SDL_FRect fb;                               /* v100e */
-    SDL_Texture *snap;
+    ui_ms_f = 1.0;
+    ui_ms_ox = ui_ms_oy = 0;
+    ui_ms_draw(is);
+}
 
-    ui_ms_pt = now;
-    for (i = 0; i < 4; i++) {                   /* v100c: the spring the videos use: a soft start and a soft landing */
-        ui_ms_pv += (121.0 * (ui_ms_strip - ui_ms_p) - 22.0 * ui_ms_pv) * dt / 4.0;
-        ui_ms_p += ui_ms_pv * dt / 4.0;
+/* v100f: the lyrics fold behind the artwork. "from" is where they are on screen, c is the artwork now, u = 0 flat, 1 hidden.
+   A hinge slides to the artwork's edge and the page turns over it, so the artwork (drawn after) covers it. */
+static void ui_ms_fold(SDL_Texture *tex, const SDL_Rect *src, int W, int H, const SDL_FRect *from, const SDL_FRect *c,
+                       int tall, double u)
+{
+    enum { N = 14 };
+    SDL_Vertex v[2 * (N + 1)];
+    int idx[6 * N], i, j;
+    double th = M_PI * u, m = ui_sf_smooth(u / 0.5), al = 1.0 - ui_sf_smooth((u - 0.8) / 0.2);
+    double a0 = tall ? from->y : from->x, len = tall ? from->h : from->w;        /* along the fold */
+    double b0 = tall ? from->x : from->y, br = tall ? from->w : from->h;         /* across it */
+    double edge = tall ? c->y + c->h : c->x + c->w;
+    double cb0 = (tall ? c->x + c->w * 0.08 : c->y + c->h * 0.08), cbr = (tall ? c->w : c->h) * 0.84;
+    double hinge = a0 + (edge - 2 - a0) * m;
+
+    if (al <= 0.0 || src->w <= 0 || src->h <= 0)
+        return;
+    b0 += (cb0 - b0) * m;
+    br += (FFMIN(br, cbr) - br) * m;
+    len += (FFMIN(len, (tall ? c->h : c->w) * 0.9) - len) * m;
+    for (i = 0; i <= N; i++) {
+        double t = i / (double)N, along = hinge + len * t * cos(th);
+        double pinch = br * 0.12 * sin(th) * t, shade = al * (1.0 - 0.55 * sin(th) * t);
+
+        for (j = 0; j < 2; j++) {
+            SDL_Vertex *p = &v[2 * i + j];
+            double across = b0 + (j ? br - pinch : pinch);
+
+            p->position.x = (float)(tall ? across : along);
+            p->position.y = (float)(tall ? along : across);
+            p->tex_coord.x = (float)((src->x + src->w * (tall ? j : t)) / W);
+            p->tex_coord.y = (float)((src->y + src->h * (tall ? t : j)) / H);
+            p->color.r = p->color.g = p->color.b = (Uint8)(255 * shade);
+            p->color.a = (Uint8)(255 * al);
+        }
     }
-    ui_ms_p = av_clipd(ui_ms_p, 0.0, 1.0);
-    if (fabs(ui_ms_strip - ui_ms_p) < 0.003 && fabs(ui_ms_pv) < 0.05) {
-        ui_ms_p = ui_ms_strip;
-        ui_ms_pv = 0;
-    } else {
-        ui_vi_until = now + 120000;
+    for (i = 0; i < N; i++) {
+        int *q = &idx[6 * i], b = 2 * i;
+
+        q[0] = b; q[1] = b + 1; q[2] = b + 2; q[3] = b + 1; q[4] = b + 3; q[5] = b + 2;
     }
-    if (ui_ms_p <= 0) {
+    SDL_SetTextureAlphaMod(tex, 255);
+    SDL_SetTextureColorMod(tex, 255, 255, 255);
+    SDL_RenderGeometry(renderer, tex, v, 2 * (N + 1), idx, 6 * N);
+}
+
+/* v100f: the large tile of a song. ep = how far the view is open, ui_sf_p = its layout (1 = Stripfilm).
+   Everything is a function of those two, so turning round half way runs the same path backwards. */
+static void ui_ms_big(VideoState *is, double ep, int64_t now)
+{
+    int W = is->width, H = is->height, tall = W < H * 11 / 10, y0 = H < 460 ? 46 : 52;
+    int y1 = H - ((H < 460 ? 60 : 92) + 24) - 18, cw = 0, ch = 0, al, rad, have;
+    double ah = FFMAX(y1 - y0, 40), bw = W * 0.76, bh = bw * H / W;
+    double k = ep * av_clipd(1.0 - ui_sf_p, 0.0, 1.0);          /* how far the artwork has gone to its small tile */
+    double rest = 1.0 - ui_sf_smooth(k / 0.6), f;
+    int hx = ui_hov_x, hy = ui_hov_y, mx, my;
+    SDL_Rect bt, slot, box, lyr;
+    SDL_FRect pn, c, r, from;
+    SDL_Texture *tex, *cov;
+    const char *path = q_items[q_pos];
+
+    if (ep < 1.0 || (ui_sf_p > 0.004 && ui_sf_p < 0.996) || ui_sfm_closing)
+        ui_vi_until = now + 120000;             /* keep drawing, also while paused */
+    if (ep >= 1.0 && ui_sf_p <= 0.004) {        /* landed: the rows draw it from here */
         ui_ms_f = 1.0;
         ui_ms_ox = ui_ms_oy = 0;
-        ui_ms_pos = ui_ms_tpos = q_pos;
-        ui_ms_draw(is);
         return;
     }
-    ui_ms_f = 1.0 - 0.32 * ui_ms_p;
-    fb.x = (float)(W * (1 - ui_ms_f) / 2);      /* v100e: fractions of a pixel are kept for what is drawn */
-    fb.y = (float)(FFMAX(H * 5 / 100, 44) * ui_ms_p);
-    fb.w = (float)(W * ui_ms_f);
-    fb.h = (float)(H * ui_ms_f);
-    ui_ms_ox = (int)fb.x;
-    ui_ms_oy = (int)fb.y;
-    big = (SDL_Rect){ ui_ms_ox, ui_ms_oy, (int)fb.w, (int)fb.h };
+    if (bh > ah) {                              /* the same place as the large tile of a video (ui_sf_draw) */
+        bh = ah;
+        bw = bh * W / H;
+    }
+    bt = (SDL_Rect){ W / 2 - (int)bw / 2, y0 + (int)((ah - bh) / 2.0), (int)bw, (int)bh };
+    pn.x = (float)(bt.x * ep);
+    pn.y = (float)(bt.y * ep);
+    pn.w = (float)(W + (bt.w - W) * ep);
+    pn.h = (float)(H + (bt.h - H) * ep);
+    f = pn.w / W;
+    ui_ms_f = f;
+    ui_ms_ox = (int)pn.x;
+    ui_ms_oy = (int)pn.y;
+    mx = hx >= 0 ? (int)((hx - pn.x) / f) : -1;
+    my = hx >= 0 ? (int)((hy - pn.y) / f) : -1;
+
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(90 * ui_ms_p));
-    ui_rr_fill(&big, 18);
-
-    ui_ms_from = NULL;
-    snap = ui_ms_snap(is, 1, hx >= 0 ? (int)((hx - fb.x) / ui_ms_f) : -1, hx >= 0 ? (int)((hy - fb.y) / ui_ms_f) : -1);
-    if (snap) {
-        SDL_SetTextureAlphaMod(snap, 255);
-        SDL_SetTextureColorMod(snap, 255, 255, 255);
-        SDL_RenderCopyF(renderer, snap, NULL, &fb);
+    al = (int)(238 * ep * rest);                /* opaque in the strip: the neighbours are behind it */
+    if (al > 0) {
+        box = (SDL_Rect){ (int)pn.x, (int)pn.y, (int)pn.w, (int)pn.h };
+        ui_tv_glow(box.x + box.w / 2.0, box.y + box.h / 2.0, box.w * 0.62, box.h * 0.75, al * 90 / 238);
+        SDL_SetRenderDrawColor(renderer, 17, 14, 10, al);
+        ui_rr_fill(&box, (int)(18 * ep));
     }
-    ui_ms_cov = (SDL_Rect){ ui_ms_ox + (int)(ui_ms_cov.x * ui_ms_f), ui_ms_oy + (int)(ui_ms_cov.y * ui_ms_f),
-                            (int)(ui_ms_cov.w * ui_ms_f), (int)(ui_ms_cov.h * ui_ms_f) };
-
-    avail = H - big.y - big.h - 14;
-    ui_ms_side = av_clip(avail - 34, 40, 220);
-    pitch = ui_ms_side * 1.12;
-    ty = big.y + big.h + 14 + (int)((1 - ui_sf_stage(ui_ms_p)) * (avail + 20));
-    ui_ms_ty = ty;
-    {                                           /* v100c: the strip stays where it is left; only a new song moves it */
-        static int last_q = -1;
-
-        if (q_pos != last_q) {
-            last_q = q_pos;
-            ui_ms_tpos = q_pos;
-        }
-        ui_ms_tpos = av_clipd(ui_ms_tpos, 0, FFMAX(q_count - 1, 0));
-        ui_ms_pos += (ui_ms_tpos - ui_ms_pos) * (1.0 - exp(-dt * 16.0));
-        if (fabs(ui_ms_tpos - ui_ms_pos) < 0.003)
-            ui_ms_pos = ui_ms_tpos;
-        else
-            ui_vi_until = now + 120000;
+    tex = ui_ms_snap(is, 1, mx, my);            /* titles, bars and buttons: they fade */
+    al = (int)(255 * rest);
+    if (tex && al > 0) {
+        SDL_SetTextureAlphaMod(tex, al);
+        SDL_SetTextureColorMod(tex, al, al, al);
+        SDL_RenderCopyF(renderer, tex, NULL, &pn);
     }
-    al = (int)(255 * ui_sf_stage(ui_ms_p));
-    for (i = 0; i < q_count; i++) {
-        double x = W / 2.0 + (i - ui_ms_pos) * pitch;
-        SDL_Rect r = { (int)x - ui_ms_side / 2, ty, ui_ms_side, ui_ms_side };
-        char name[320];
-
-        if (r.x + r.w < 0 || r.x > W)
-            continue;
-        ui_tv_tile(q_items[i], &r, al, i == q_pos ? 255 : 150);
-        if (i == q_pos)
-            ui_tile_frame(&r, al);
-        ui_tv_name(q_items[i], name, sizeof(name));
-        ui_tv_song(name);
-        ui_fit_text(name, 13, ui_ms_side);
-        ui_label_c((int)x, ty + ui_ms_side + 16, name, 13, 255, 255, 255, (i == q_pos ? 240 : 150) * al / 255);
-    }
-}
-
-/* One swipe, one step: music screen > Stripfilm > all tiles. Returns 1 if the swipe is used up here. */
-static int ui_ms_swipe(VideoState *is, double ay)
-{
-    static double acc;
-    static int64_t last;
-    static int done;
-    int64_t now = av_gettime_relative();
-    int tiles = ui_ms_strip && !ui_flow_video(is) && ui_tv_cap(is);
-
-    if (now - last > 250000)
-        acc = done = 0;
-    if (done) {
-        last = now;
-        return 1;
-    }
-    if (!ui_ms_on && !(tiles && ay * UI_TV_UP_SIGN < 0))
-        return 0;
-    last = now;
-    acc += ay * UI_TV_UP_SIGN;
-    if (fabs(acc) < 1.0)
-        return 1;
-    done = 1;
-    if (tiles)
-        ui_sf_step_back(is);
-    else if (acc < 0)
-        ui_ms_strip = 0;
-    else if (!ui_ms_strip)
-        ui_ms_strip = 1;
-    else
-        ui_tv_enter(is);
-    ui_ms_pt = now;
-    return 1;
-}
-
-/* v100c: drawn over all tiles. g = 0 looks like the Stripfilm view, g = 1 is all tiles: the large tile shrinks into the playing
-   one, and the songs of the strip glide into their places. The same spring both ways. */
-static void ui_ms_morph(VideoState *is)
-{
-    int W = is->width, H = is->height, i, k, cw = 0, ch = 0, al;
-    int64_t now = av_gettime_relative();
-    double dt, g, want = ui_ms_gdir > 0 ? 1.0 : 0.0, pitch = ui_ms_side * 1.12, u, fade;
-    SDL_Rect big, all = { 0, 0, W, H }, slot = { 0, 0, 0, 0 }, r, d;
-    SDL_Texture *tex, *cov;
-    int have;
-
-    if (!ui_ms_gdir)
-        return;
-    if (!ui_ms_strip || ui_flow_video(is) || ui_ms_gtab != (const void *)cur_tab || q_pos < 0 || q_pos >= q_count) {
-        ui_ms_gdir = 0;
-        return;
-    }
-    dt = ui_ms_gt ? av_clipd((now - ui_ms_gt) / 1000000.0, 0.0, 0.05) : 0.0;
-    ui_ms_gt = now;
-    if (ui_ms_g == want && want > 0.5)
-        return;                                 /* settled on all tiles */
-    for (k = 0; k < 4; k++) {
-        ui_ms_gv += (121.0 * (want - ui_ms_g) - 22.0 * ui_ms_gv) * dt / 4.0;
-        ui_ms_g += ui_ms_gv * dt / 4.0;
-    }
-    ui_ms_g = av_clipd(ui_ms_g, 0.0, 1.0);
-    if (fabs(want - ui_ms_g) < 0.006 && fabs(ui_ms_gv) < 0.08) {
-        ui_ms_g = want;
-        ui_ms_gv = 0;
-    }
-    ui_tv_born = now - 3000000;                 /* the tiles are in place: no springing in under the glide */
-    g = ui_ms_g;
-    ui_tv_moving = 1;
-    ui_vi_until = now + 120000;
-    if (g >= 1.0)
-        return;
-
-    big = (SDL_Rect){ ui_ms_ox, ui_ms_oy, (int)(W * ui_ms_f), (int)(H * ui_ms_f) };
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(255 * (1 - g)));
-    SDL_RenderFillRect(renderer, &all);         /* all tiles come up out of the dark */
+    c = (SDL_FRect){ (float)(pn.x + ui_ms_cov.x * f), (float)(pn.y + ui_ms_cov.y * f),
+                     (float)(ui_ms_cov.w * f), (float)(ui_ms_cov.h * f) };
 
     have = ui_tv_slot_get(q_pos, &slot, now);
-    if (!have)
-        slot = (SDL_Rect){ W / 2 - ui_ms_side / 4, H / 2 - ui_ms_side / 4, ui_ms_side / 2, ui_ms_side / 2 };
+    if (!have)                                  /* its small tile is out of sight: it shrinks to the middle and fades */
+        slot = (SDL_Rect){ W / 2 - (int)c.w / 6, H / 2 - (int)c.h / 6, (int)c.w / 3, (int)c.h / 3 };
+    r.x = (float)(c.x + (slot.x - c.x) * k);
+    r.y = (float)(c.y + (slot.y - c.y) * k);
+    r.w = (float)(c.w + (slot.w - c.w) * k);
+    r.h = (float)(c.h + (slot.h - c.h) * k);
 
-    tex = ui_ms_snap(is, 0, -1, -1);            /* the large tile */
-    al = (int)(255 * (1 - ui_sf_smooth(g / 0.6)));
-    if (tex && al > 0) {
-        d.w = (int)(big.w * (1 - 0.6 * g));
-        d.h = (int)(big.h * (1 - 0.6 * g));
-        d.x = (int)(big.x + big.w / 2.0 + (slot.x + slot.w / 2.0 - big.x - big.w / 2.0) * g - d.w / 2.0);
-        d.y = (int)(big.y + big.h / 2.0 + (slot.y + slot.h / 2.0 - big.y - big.h / 2.0) * g - d.h / 2.0);
-        SDL_SetTextureAlphaMod(tex, al);
-        SDL_SetTextureColorMod(tex, al, al, al);    /* v100e: premultiplied */
-        SDL_RenderCopy(renderer, tex, NULL, &d);
+    ui_ly_area.h = 0;
+    tex = ui_ms_snap(is, 2, mx, my);            /* the lyrics, under the artwork */
+    if (tex && ui_ly_area.h > 0) {
+        lyr = ui_ly_area;
+        from = (SDL_FRect){ (float)(pn.x + lyr.x * f), (float)(pn.y + lyr.y * f), (float)(lyr.w * f), (float)(lyr.h * f) };
+        ui_ms_fold(tex, &lyr, W, H, &from, &r, tall, ui_sf_smooth(k / 0.8));
     }
 
-    fade = ui_sf_smooth((g - 0.65) / 0.35);     /* a flying picture melts into its tile as it lands */
-    for (i = 0; i < q_count; i++) {             /* the strip */
-        double x = W / 2.0 + (i - ui_ms_pos) * pitch;
-        SDL_Rect to;
-        char name[320];
-
-        r = (SDL_Rect){ (int)x - ui_ms_side / 2, ui_ms_ty, ui_ms_side, ui_ms_side };
-        if (r.x + r.w < 0 || r.x > W)
-            continue;
-        al = (int)(255 * av_clipd(1 - 3 * g, 0.0, 1.0));
-        ui_tv_name(q_items[i], name, sizeof(name));
-        ui_tv_song(name);
-        ui_fit_text(name, 13, ui_ms_side);
-        if (al > 0)
-            ui_label_c((int)x, ui_ms_ty + ui_ms_side + 16, name, 13, 255, 255, 255, (i == q_pos ? 240 : 150) * al / 255);
-        if (i == q_pos) {                       /* its place is taken by the cover of the large tile */
-            if (al > 0) {
-                ui_tv_tile(q_items[i], &r, al, 255);
-                ui_tile_frame(&r, al);
-            }
-            continue;
-        }
-        if (ui_tv_slot_get(i, &to, now)) {
-            r.x += (int)((to.x - r.x) * g);
-            r.y += (int)((to.y - r.y) * g);
-            r.w += (int)((to.w - r.w) * g);
-            r.h += (int)((to.h - r.h) * g);
-            al = (int)(255 * (1 - fade));
-        } else {
-            al = (int)(255 * av_clipd(1 - 1.6 * g, 0.0, 1.0));
-        }
-        if (al > 0)
-            ui_tv_tile(q_items[i], &r, al, (int)(150 + 105 * g));
-    }
-
-    r = ui_ms_cov;                              /* the cover moves into its small tile */
-    u = g;
-    r.x += (int)((slot.x - r.x) * u);
-    r.y += (int)((slot.y - r.y) * u);
-    r.w += (int)((slot.w - r.w) * u);
-    r.h += (int)((slot.h - r.h) * u);
-    al = (int)(255 * (1 - (have ? fade : u)));
-    cov = ui_cov_get(q_items[q_pos], &cw, &ch);
-    if (al > 0 && cov && cw > 0 && ch > 0) {
-        ui_flow_quad_round(cov, &r, al, 255, 0.0, FFMIN(r.w, r.h) / 14);
-    } else if (al > 0) {
-        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 28 * al / 255);
-        ui_rr_fill(&r, FFMIN(r.w, r.h) / 14);
-    }
-
-    if (g <= 0.0 && want < 0.5) {               /* back at the strip: now the tiles go */
-        ui_ms_gdir = 0;
-        ui_tv_exit(is);
-    }
-}
-
-static void ui_ms_fade(void)                    /* v99f: over the tiles: the cover on its way into the playing one */
-{
-    int w, h, i, cw = 0, ch = 0, al, rad;
-    double t, u;
-    SDL_Rect r = ui_ms_cov, to, all;
-    SDL_Texture *cov;
-    int64_t now = av_gettime_relative();
-
-    if (!ui_ms_go)
-        return;
-    t = (now - ui_ms_go) / 600000.0;            /* v100e */
-    if (t >= 1 || ui_ms_on || q_pos < 0 || q_pos >= q_count) {
-        ui_ms_go = 0;
-        return;
-    }
-    SDL_GetRendererOutputSize(renderer, &w, &h);
-    to = (SDL_Rect){ w / 2 - r.w / 6, h / 2 - r.h / 6, r.w / 3, r.h / 3 };     /* its tile is out of sight */
-    for (i = 0; i < ui_tv_slot_n; i++)
-        if (ui_tv_slot_i[i] == q_pos)
-            to = ui_tv_slot_r[i];
-    u = ui_spring_u(t * 0.6, 11.0);             /* v100e: the video's way in */
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    all = (SDL_Rect){ 0, 0, w, h };
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(215 * (1 - u)));
-    SDL_RenderFillRect(renderer, &all);         /* the queue comes up out of the dark */
-    r.x += (to.x - r.x) * u;
-    r.y += (to.y - r.y) * u;
-    r.w += (to.w - r.w) * u;
-    r.h += (to.h - r.h) * u;
-    al = t < 0.7 ? 255 : (int)(255 * (1 - t) / 0.3);   /* it melts into the tile as it lands */
-    rad = FFMIN(r.w, r.h) / 14;
-    cov = ui_cov_get(q_items[q_pos], &cw, &ch);
+    al = have ? 255 : (int)(255 * (1.0 - k));
+    box = (SDL_Rect){ (int)(r.x + 0.5f), (int)(r.y + 0.5f), (int)(r.w + 0.5f), (int)(r.h + 0.5f) };
+    rad = FFMIN(box.w, box.h) / 18;
+    cov = ui_cov_get(path, &cw, &ch);
     if (cov && cw > 0 && ch > 0) {
-        ui_flow_quad_round(cov, &r, al, 255, 0.0, rad);
-    } else {
+        ui_flow_quad_round(cov, &box, al, 255, 0.0, rad);
+    } else {                                    /* no artwork: a solid card, so nothing shows through it */
+        SDL_Rect dot = { box.x + box.w * 3 / 8, box.y + box.h * 3 / 8, box.w / 4, box.h / 4 };
+
+        SDL_SetRenderDrawColor(renderer, 40, 36, 31, (int)(al * ui_sf_smooth(ep / 0.3)));
+        ui_rr_fill(&box, rad);
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 28 * al / 255);
-        ui_rr_fill(&r, rad);
+        ui_rr_fill(&box, rad);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45 * al / 255);
+        ui_rr_fill(&dot, dot.w / 2);
     }
-    ui_vi_until = now + 120000;                 /* keep drawing, also while paused */
+    al = (int)(255 * ui_sf_smooth((k - 0.55) / 0.45));  /* it turns into its small tile as it lands */
+    if (have && al > 0)
+        ui_tv_tile(path, &box, al, 255);
 }
 
 static void ui_ms_set(VideoState *is, int x)
@@ -18160,7 +18014,10 @@ static int ui_ms_mouse1(VideoState *is, SDL_Event *ev)
     } else if (i == 3) {
         is->muted = !is->muted;
     } else if (i == 4) {                             /* the queue: the same as Tab */
-        ui_tv_enter(is);
+        if (ui_sf_active(is))
+            ui_sf_level(is, 2);                      /* v100f: on from the strip */
+        else
+            ui_tv_enter(is);
     } else {
         ui_user_skip = 1;
         q_step = i ? 1 : -1;
@@ -18169,38 +18026,34 @@ static int ui_ms_mouse1(VideoState *is, SDL_Event *ev)
     return 1;
 }
 
-static int ui_ms_mouse(VideoState *is, SDL_Event *ev)       /* v100b: through the shrunken screen, and the strip */
+static int ui_ms_mouse(VideoState *is, SDL_Event *ev)       /* v100f: also inside the large tile */
 {
     SDL_Event e = *ev;
-    int left = ev->type == SDL_MOUSEBUTTONDOWN && ev->button.button == SDL_BUTTON_LEFT &&
-               !(ui_menu_open || ui_prefs_open || ui_q_open || ui_info_open || ui_ctx_open);
-    int x = ev->button.x, y = ev->button.y, i;
+    int x = 0, y = 0, inside;
 
-    if (!ui_ms_strip && ui_ms_f >= 1.0)
+    if (!ui_tv_on(is))
         return ui_ms_mouse1(is, ev);
-    if (left && y >= ui_ms_ty && y < ui_ms_ty + ui_ms_side + 28) {
-        for (i = 0; i < q_count; i++)
-            if (fabs(x - (is->width / 2.0 + (i - ui_ms_pos) * ui_ms_side * 1.12)) <= ui_ms_side / 2.0) {
-                if (i == q_pos)
-                    ui_ms_strip = 0;
-                else
-                    ui_tv_play(is, q_items[i]);
-                break;
-            }
-        is->force_refresh = 1;
-        return 1;
-    }
+    if (!ui_sf_active(is) || ui_sf_p < 0.98)
+        return 0;                               /* the tiles take the mouse */
     if (e.type == SDL_MOUSEMOTION) {
-        e.motion.x = (int)((e.motion.x - ui_ms_ox) / ui_ms_f);
-        e.motion.y = (int)((e.motion.y - ui_ms_oy) / ui_ms_f);
+        x = e.motion.x;
+        y = e.motion.y;
+        e.motion.x = (int)((x - ui_ms_ox) / ui_ms_f);
+        e.motion.y = (int)((y - ui_ms_oy) / ui_ms_f);
     } else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
+        x = e.button.x;
+        y = e.button.y;
         e.button.x = (int)((x - ui_ms_ox) / ui_ms_f);
         e.button.y = (int)((y - ui_ms_oy) / ui_ms_f);
     }
+    inside = x >= ui_ms_ox && x < ui_ms_ox + is->width * ui_ms_f && y >= ui_ms_oy && y < ui_ms_oy + is->height * ui_ms_f;
+    if (!inside && !ui_ms_drag)
+        return 0;
     if (ui_ms_mouse1(is, &e))
         return 1;
-    if (left && y >= ui_ms_oy && y < ui_ms_oy + is->height * ui_ms_f) {
-        ui_ms_strip = 0;                        /* a click on the large tile: back to the full screen */
+    if (ev->type == SDL_MOUSEBUTTONDOWN && ev->button.button == SDL_BUTTON_LEFT &&
+        !(ui_menu_open || ui_prefs_open || ui_q_open || ui_info_open || ui_ctx_open || ui_tvc_open || ui_tvp_open)) {
+        ui_tv_exit(is);                         /* a click on the large tile: back to the full screen */
         return 1;
     }
     return 0;
@@ -18240,8 +18093,6 @@ static void ui_flow_draw(VideoState *is)
     int al, md, have, b0, b1, q, mid, chh, nal;
     float wv[UI_WAVE_N];
 
-    int was_ms = ui_ms_on && ui_ms_tab == (const void *)cur_tab;       /* v99f: the last drawing was the music screen */
-
     ui_ms_on = 0;
     if (ui_vflow_by_audio && !ui_tv_audio && is->video_st && !(is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
         ui_vflow = 0;                           /* v98b: a video follows songs: the queue view was only there for the song, the video plays in the full window */
@@ -18262,25 +18113,19 @@ static void ui_flow_draw(VideoState *is)
         ui_sf_lift_px = 0;
         return;
     }
+    if (ui_sf_mode && ui_vflow && !ui_vflow_by_audio && !ui_tv_audio && ui_sfm_fits(is)) {
+        ui_tv_audio = 1;                        /* v100f: a song starts while the Stripfilm view is up: the view stays */
+        ui_lv = ui_lay = 1.0;
+        ui_lv_v = ui_lay_v = 0.0;
+        ui_lv_t = now;
+        ui_sfm_closing = NULL;
+    }
     if (ui_tv_on(is)) {                         /* v37: the tiled view draws instead */
-        ui_ms_from = ui_flow_video(is) ? NULL : (const void *)cur_tab;     /* v99e */
-        if (was_ms && !ui_flow_video(is)) {
-            if (ui_ms_strip) {                  /* v100c: from the strip: the glide */
-                ui_ms_go = 0;
-                ui_ms_g = ui_ms_gv = 0;
-                ui_ms_gdir = 1;
-                ui_ms_gtab = cur_tab;
-                ui_ms_gt = 0;
-            } else {
-                ui_ms_gdir = 0;
-                ui_ms_go = av_gettime_relative();   /* v99f: by the button, Tab or a swipe */
-            }
-        }
         ui_tv_draw(is);
-        if (!ui_flow_video(is))
-            ui_ms_morph(is);
+        ui_ms_on = ui_sfm && (ui_sf_p > 0.5 || ui_lv < 0.5);   /* v100f: the music screen has the controls */
         return;
     }
+    ui_sfm = 0;
     ui_sf_lift_px = 0;
     ui_flow_vmode = ui_flow_video(is);          /* over a video: tiles in their own shape, no disc */
     if (!ui_flow_vmode) {                       /* an audio item shows the queue view (v98b: only for the song: a video that follows plays in the full window) */
@@ -18292,9 +18137,6 @@ static void ui_flow_draw(VideoState *is)
     }
     if (!ui_flow_vmode && !ui_pip && !ui_tp_on && W >= 560 && H >= 360) {    /* v99 */
         ui_ms_on = 1;
-        if (ui_ms_tab != (const void *)cur_tab)
-            ui_ms_strip = ui_ms_p = ui_ms_pv = 0;
-        ui_ms_tab = cur_tab;
         ui_flow_n = 0;
         ui_flow_moving = 0;
         ui_ms_view(is);
@@ -19206,7 +19048,6 @@ static void video_display(VideoState *is)
         }
     }
     ui_draw(is);
-    ui_ms_fade();                               /* v99d: the normal drawing needs it too */
     ui_titlebar_draw(is);
     ui_menu_stream = is;
     ui_menu_draw();
@@ -28898,6 +28739,8 @@ static void ui_tab_view_reset(void)
 {
     ui_vflow = 0;
     ui_vflow_by_audio = 0;                      /* v98b */
+    ui_sfm_closing = NULL;                      /* v100f */
+    ui_sfm = 0;
     ui_vflow_auto = 0;
     ui_vflow_p = 0.0;
     ui_vflow_ep = 0.0;
@@ -30748,17 +30591,14 @@ static void ui_wheel_action(VideoState *is, SDL_Event *ev)
         ay = -ay;
     }
     if ((ay == 0.0 || !ui_wheel_zone(is)) && FFABS(ax) > FFABS(ay)) {   /* a sideways swipe: along the tiles of the view, or through the queue (v63: on the seek and volume bars an up or down swipe is never taken for a sideways one) */
-        if (!ui_tv_on(is) && ui_ms_on && ui_ms_strip) {     /* v100b: along the strip */
-            ui_ms_tpos = av_clipd(ui_ms_tpos + ax * 0.6, 0, FFMAX(q_count - 1, 0));   /* v100c: it glides there */
-            ui_vi_until = av_gettime_relative() + 120000;
-        } else if (ui_tv_on(is))                /* v39: also the view a pause opened */
+        if (ui_tv_on(is))                /* v39: also the view a pause opened */
             ui_tv_swipe_x(is, ax);
         else
             ui_flow_swipe(is, ev, 0);
         is->force_refresh = 1;
         return;
     }
-    if (!ui_tv_on(is) && ui_ms_wheel(is, ay))
+    if ((!ui_tv_on(is) || ui_sf_active(is)) && ui_ms_wheel(is, ay))
         return;
     if (ay == 0.0)
         return;
@@ -30780,7 +30620,7 @@ static void ui_wheel_action(VideoState *is, SDL_Event *ev)
     if ((ui_tv_q[0] || ui_tv_searching) && ui_tv_on(is) && !zone) {     /* v64: while searching, up and down scroll the page of sections (v65: also when the search was started by a tap) */
         if (ay * UI_TV_UP_SIGN < 0.0 && ui_tv_vt <= 1.0) {      /* v98b: a swipe down with the page of results at its top leaves the view, like overscroll: the search is parked, not closed */
             ui_tv_park();
-            if (ui_sf_video(is))
+            if (ui_sf_video(is) || ui_sfm_fits(is))
                 ui_sf_swipe(is, ay);
             else
                 ui_tv_swipe_y(is, ay);
@@ -30796,11 +30636,7 @@ static void ui_wheel_action(VideoState *is, SDL_Event *ev)
     }
     act = zone == 1 ? 0 : zone == 2 ? 1 : cfg_wheel;            /* 0 = seek, 1 = volume, 2 = navigation */
     if (!zone && (act == 2 || ui_tv_on(is))) {                  /* v78: over a seek or volume bar the wheel still seeks or changes volume, even in a view */
-        if (ui_ms_swipe(is, ay)) {              /* v100b: songs have the same steps */
-            is->force_refresh = 1;
-            return;
-        }
-        if (ui_sf_video(is)) {                  /* v57: over a video the swipes go closed > Stripfilm > all tiles */
+        if (ui_sf_video(is) || ui_sfm_fits(is)) {   /* v100f: songs too. v57: over a video the swipes go closed > Stripfilm > all tiles */
             ui_sf_swipe(is, ay);
             is->force_refresh = 1;
             return;
@@ -30868,9 +30704,6 @@ static void event_loop(VideoState *cur_stream)
                     ui_q_open = 0;
                     ui_info_open = 0;
                     ui_ctx_open = 0;
-                    cur_stream->force_refresh = 1;
-                } else if (ui_ms_on && ui_ms_strip) {
-                    ui_ms_strip = 0;                    /* v100b */
                     cur_stream->force_refresh = 1;
                 } else if (is_full_screen) {
                     ui_fs_cycle(cur_stream);            /* like a double tap: the conventional window that fills the screen */
