@@ -1,5 +1,11 @@
 # Changelog
 
+## v101
+
+- Equaliser: ten bands (31 Hz to 16 kHz, one octave wide, +/-12 dB) at the start of the audio filter graph, behind a preamp that lowers the level by the highest point of the combined curve, to guard against clipping. Playback > Equaliser opens the card: On / Off switch, presets (Flat, Bass boost, Vocal, Treble, Loudness, Custom) and the ten bars. Choosing a preset or moving a band switches it on.
+- The bars snap to whole dB with a detent at 0 (Shift: 0.1 dB); Ctrl moves the neighbours as a bell; a double click puts one band back to 0; the wheel steps 1 dB. The last custom curve is kept.
+- A gain that changes while a song plays goes to the running filters as a command (no rebuild, no click); only the On / Off switch rebuilds the graph once. Settings: eq_on, eq_preset, eq_gains, eq_custom.
+
 ## v100n
 
 One direction for every slider: a two finger swipe up (or the wheel turned the same way) always makes the value bigger, a swipe
