@@ -11234,22 +11234,54 @@ static void ui_pb_add(UiPbRow *r, int *n, int type, int idx, int h)
     (*n)++;
 }
 
+/* v101g: pills as wide as their names, 4 px apart. A full row shares out what is left, so both edges line up.
+   w = the width of the card. Returns the number of rows; the arrays are indexed by the place in ui_eq_order. */
+static int ui_eq_flow(int w, int *row, int *x, int *pw)
+{
+    int inner = FFMAX(w - 40, 60), i, j, first = 0, used = 0, nrow = 0;
+
+    for (i = 0; i <= UI_EQ_P; i++) {
+        int need = i < UI_EQ_P ? FFMIN(ui_text_width(ui_eq_preset_name[ui_eq_order[i]], 16) + 22, inner) : 0;
+
+        if (i == UI_EQ_P || (i > first && used + 4 + need > inner)) {
+            int n = i - first, extra = i < UI_EQ_P ? inner - used : 0, at = 0;    /* the last row stays as it is */
+
+            for (j = first; j < i; j++) {
+                pw[j] += extra / n + (j - first < extra % n);
+                x[j] = at;
+                at += pw[j] + 4;
+            }
+            nrow++;
+            first = i;
+            used = 0;
+        }
+        if (i < UI_EQ_P) {
+            used += (i > first ? 4 : 0) + need;
+            pw[i] = need;
+            row[i] = nrow;
+        }
+    }
+    return nrow;
+}
+
 static int ui_pb_rows(UiPbRow *r)
 {
     VideoState *is = cur_tab->is;
     int n = 0, i;
 
     if (ui_info_mode == 3) {                    /* v101: the equaliser: the switch, the presets, the ten bands */
-        int wh;
+        int ww, wh;
 
-        SDL_GetWindowSize(cur_tab->window, NULL, &wh);
+        SDL_GetWindowSize(cur_tab->window, &ww, &wh);
         ui_pb_add(r, &n, UI_PB_EQHEAD, 0, UI_PB_ROW);
         {
+            int rows[UI_EQ_P], xs[UI_EQ_P], ws[UI_EQ_P];
+            int nrow = FFMIN(ui_eq_flow(FFMIN(450, ww - 16), rows, xs, ws), UI_PB_MAXR - 3);
             int ph = wh < 620 ? 26 : 32;
 
-            for (i = 0; i < UI_EQ_P / 3; i++)
+            for (i = 0; i < nrow; i++)
                 ui_pb_add(r, &n, UI_PB_EQPRE, i, ph);
-            ui_pb_add(r, &n, UI_PB_EQBANDS, 0, av_clip(wh - 16 - 2 * UI_I_PAD - 2 * UI_PB_ROW - UI_EQ_P / 3 * ph, 110, 230));
+            ui_pb_add(r, &n, UI_PB_EQBANDS, 0, av_clip(wh - 16 - 2 * UI_I_PAD - 2 * UI_PB_ROW - nrow * ph, 110, 230));
         }
         ui_pb_add(r, &n, UI_PB_EQBACK, 0, UI_PB_ROW);
         return n;
@@ -11938,33 +11970,41 @@ static void ui_eq_head(const SDL_Rect *r, int hot)      /* the name and the On /
     ui_pill(&kn);
 }
 
-static void ui_eq_pre(const SDL_Rect *r, int row, int mx, int my)   /* v101f: three pills in a row, the one that is on is filled */
+static void ui_eq_pre(const SDL_Rect *r, int row, int mx, int my)   /* v101g: one row of pills, the one that is on is filled */
 {
-    int cw = (r->w - 40) / 3, i, cy = r->y + r->h / 2;
+    int rows[UI_EQ_P], xs[UI_EQ_P], ws[UI_EQ_P], i, cy = r->y + r->h / 2;
 
-    for (i = 0; i < 3; i++) {
-        int k = ui_eq_order[row * 3 + i], x = r->x + 20 + i * cw;
+    ui_eq_flow(r->w, rows, xs, ws);
+    for (i = 0; i < UI_EQ_P; i++) {
+        int k = ui_eq_order[i];
+        SDL_Rect pill = { r->x + 20 + xs[i], r->y + 2, ws[i], r->h - 4 };
         char name[32];
-        int hot = mx >= x && mx < x + cw && my >= r->y && my < r->y + r->h;
-        int on = cfg_eq_preset == k;
-        SDL_Rect pill = { x + 2, r->y + 2, cw - 4, r->h - 4 };     /* 4 px between neighbours, both ways */
+        int hot, on = cfg_eq_preset == k;
 
+        if (rows[i] != row)
+            continue;
+        hot = mx >= pill.x && mx < pill.x + pill.w && my >= r->y && my < r->y + r->h;
         if (on)
             SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, hot ? 150 : 120);
         else
             SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 48 : 22);
         ui_pill(&pill);                             /* follows the roundness setting */
         snprintf(name, sizeof(name), "%s", ui_eq_preset_name[k]);
-        ui_fit_text(name, 16, pill.w - 12);
+        ui_fit_text(name, 16, pill.w - 10);
         ui_label(pill.x + (pill.w - ui_text_width(name, 16)) / 2, cy, name, 16, 240, 240, 240, hot || on ? 255 : 210);
     }
 }
 
 static void ui_eq_pre_click(const SDL_Rect *r, int row, int x)
 {
-    int cw = FFMAX((r->w - 40) / 3, 1);
+    int rows[UI_EQ_P], xs[UI_EQ_P], ws[UI_EQ_P], i;
 
-    ui_eq_set_preset(ui_eq_order[row * 3 + av_clip((x - r->x - 20) / cw, 0, 2)]);
+    ui_eq_flow(r->w, rows, xs, ws);
+    for (i = 0; i < UI_EQ_P; i++)
+        if (rows[i] == row && x >= r->x + 20 + xs[i] && x < r->x + 20 + xs[i] + ws[i]) {
+            ui_eq_set_preset(ui_eq_order[i]);
+            return;
+        }
 }
 
 static void ui_eq_bands(const SDL_Rect *r, int mx, int my)  /* the ten bars, the dB above and the Hz below */

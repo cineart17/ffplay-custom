@@ -1,5 +1,8 @@
 # Changelog
 
+## v101g
+- Equaliser pills are sized to their names and packed closely in rows.
+
 ## v101f
 - Each equaliser preset sits on its own pill, which follows the roundness setting.
 - Dance replaces the Afrobeats preset.
