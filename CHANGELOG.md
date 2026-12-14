@@ -1,5 +1,9 @@
 # Changelog
 
+## v101e
+- Equaliser presets added: Pop, Rock, Electronic, Hip-hop, R&B, Afrobeats, Jazz, Classical, Acoustic.
+- Loudness is now a quiet-listening curve, no longer close to Rock.
+
 ## v101d
 - Titles, menus, tabs and the PiP window borrow a system font for characters the chosen font lacks.
 - Long Chinese and Japanese subtitle lines wrap instead of running off the picture.

@@ -1859,8 +1859,8 @@ static const Setting settings_table[] = {
       "v100d: 1 = a song shows its lyrics (from a .lrc or .txt file beside it, or from its own tags) when it has them, 0 = never" },
     { "eq_on", ST_BOOL, &cfg_eq_on, 0, 0, 1, 0,
       "v101: 1 = the equaliser is on (Playback panel, Equaliser row)" },
-    { "eq_preset", ST_INT, &cfg_eq_preset, 0, 0, 5, 0,
-      "v101: the equaliser preset: 0 = Flat, 1 = Bass boost, 2 = Vocal, 3 = Treble, 4 = Loudness, 5 = Custom" },
+    { "eq_preset", ST_INT, &cfg_eq_preset, 0, 0, 14, 0,
+      "v101: the equaliser preset: 0 Flat, 1 Bass boost, 2 Vocal, 3 Treble, 4 Loudness, 5 Custom, 6 Pop, 7 Rock, 8 Electronic, 9 Hip-hop, 10 R&B, 11 Afrobeats, 12 Jazz, 13 Classical, 14 Acoustic" },
     { "eq_gains", ST_STR, cfg_eq_gains, 0, 0, 0, sizeof(cfg_eq_gains),
       "v101: the ten equaliser gains now (31 Hz to 16 kHz), in tenths of a dB (-120 to 120)" },
     { "eq_custom", ST_STR, cfg_eq_custom, 0, 0, 0, sizeof(cfg_eq_custom),
@@ -10995,14 +10995,29 @@ static void ui_st_draw(VideoState *is, Frame *sp, double pts, const SDL_Rect *pi
 #define UI_EQ_MAX 120                   /* 12 dB, in tenths */
 static const int ui_eq_hz[UI_EQ_N] = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
 static const char *const ui_eq_hz_name[UI_EQ_N] = { "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k" };
-static const char *const ui_eq_preset_name[6] = { "Flat", "Bass boost", "Vocal", "Treble", "Loudness", "Custom" };
-static const int ui_eq_preset_gain[5][UI_EQ_N] = {
+#define UI_EQ_P      15                 /* v101e: the presets, Custom among them */
+#define UI_EQ_CUSTOM 5
+static const char *const ui_eq_preset_name[UI_EQ_P] = { "Flat", "Bass boost", "Vocal", "Treble", "Loudness", "Custom",
+    "Pop", "Rock", "Electronic", "Hip-hop", "R&B", "Afrobeats", "Jazz", "Classical", "Acoustic" };
+static const int ui_eq_preset_gain[UI_EQ_P][UI_EQ_N] = {
     {   0,   0,   0,   0,   0,   0,   0,   0,   0,   0 },      /* Flat */
     {  50,  50,  40,  20,  10,   0,   0,   0,   0,   0 },      /* Bass boost */
     { -20, -20, -10,   0,  20,  30,  30,  20,   0, -10 },      /* Vocal */
     { -10, -10,   0,   0,   0,  10,  20,  40,  50,  50 },      /* Treble */
-    {  50,  40,  20,   0, -10, -10,   0,  20,  40,  40 },      /* Loudness */
+    {  60,  45,  20,   0,   0,   0,   0,  10,  20,  30 },      /* Loudness: for quiet listening, no dip in the middle */
+    {   0,   0,   0,   0,   0,   0,   0,   0,   0,   0 },      /* Custom: its curve is kept apart */
+    { -10,   0,  10,  30,  40,  40,  20,   0, -10, -10 },      /* Pop */
+    {  40,  30,  10, -10, -20,  -5,  20,  35,  35,  30 },      /* Rock */
+    {  50,  45,  15,   0, -20,   0,  10,  20,  40,  45 },      /* Electronic */
+    {  55,  50,  25,  25,  -5, -10,  10,  -5,  15,  25 },      /* Hip-hop */
+    {  30,  55,  45,  10, -20, -10,  20,  25,  25,  30 },      /* R&B */
+    {  35,  45,  25,   0, -10,   5,  15,  10,  20,  25 },      /* Afrobeats */
+    {  30,  20,  10,  20, -15, -15,   0,  15,  25,  30 },      /* Jazz */
+    {  30,  25,  20,  15, -10, -10,   0,  20,  25,  30 },      /* Classical */
+    {  30,  30,  20,  10,  20,  15,  25,  30,  25,  15 },      /* Acoustic */
 };
+/* the order on the card, Custom last */
+static const int ui_eq_order[UI_EQ_P] = { 0, 1, 3, 2, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, UI_EQ_CUSTOM };
 static int ui_eq_g[UI_EQ_N];            /* the gains now */
 static int ui_eq_cu[UI_EQ_N];           /* the last custom curve */
 static int ui_eq_ready = 0;
@@ -11033,7 +11048,10 @@ static void ui_eq_init(void)            /* the saved text becomes numbers (once)
         ui_eq_g[i] = ui_eq_cu[i] = 0;
     ui_eq_parse(cfg_eq_gains, ui_eq_g);
     ui_eq_parse(cfg_eq_custom, ui_eq_cu);
-    cfg_eq_preset = av_clip(cfg_eq_preset, 0, 5);
+    cfg_eq_preset = av_clip(cfg_eq_preset, 0, UI_EQ_P - 1);
+    if (cfg_eq_preset != UI_EQ_CUSTOM)          /* v101e: a preset has the curve it has now, not the one saved before */
+        for (i = 0; i < UI_EQ_N; i++)
+            ui_eq_g[i] = ui_eq_preset_gain[cfg_eq_preset][i];
     ui_eq_ready = 1;
 }
 
@@ -11057,9 +11075,9 @@ static void ui_eq_set_preset(int k)     /* a preset: its curve is the curve now 
     int i;
 
     ui_eq_init();
-    k = av_clip(k, 0, 5);
+    k = av_clip(k, 0, UI_EQ_P - 1);
     for (i = 0; i < UI_EQ_N; i++)
-        ui_eq_g[i] = k == 5 ? ui_eq_cu[i] : ui_eq_preset_gain[k][i];
+        ui_eq_g[i] = k == UI_EQ_CUSTOM ? ui_eq_cu[i] : ui_eq_preset_gain[k][i];
     cfg_eq_preset = k;
     cfg_eq_on = 1;                      /* choosing a preset switches the equaliser on */
     ui_eq_rev++;
@@ -11072,7 +11090,7 @@ static void ui_eq_edit(void)            /* a band was moved by hand: the curve i
 
     for (i = 0; i < UI_EQ_N; i++)
         ui_eq_cu[i] = ui_eq_g[i];
-    cfg_eq_preset = 5;
+    cfg_eq_preset = UI_EQ_CUSTOM;
     cfg_eq_on = 1;                      /* so does moving a band */
     ui_eq_rev++;
 }
@@ -11226,9 +11244,13 @@ static int ui_pb_rows(UiPbRow *r)
 
         SDL_GetWindowSize(cur_tab->window, NULL, &wh);
         ui_pb_add(r, &n, UI_PB_EQHEAD, 0, UI_PB_ROW);
-        ui_pb_add(r, &n, UI_PB_EQPRE, 0, 36);
-        ui_pb_add(r, &n, UI_PB_EQPRE, 1, 36);
-        ui_pb_add(r, &n, UI_PB_EQBANDS, 0, av_clip(wh - 16 - 2 * UI_I_PAD - 2 * UI_PB_ROW - 72, 110, 230));     /* shorter in a short window */
+        {
+            int ph = wh < 620 ? 26 : 32;
+
+            for (i = 0; i < UI_EQ_P / 3; i++)
+                ui_pb_add(r, &n, UI_PB_EQPRE, i, ph);
+            ui_pb_add(r, &n, UI_PB_EQBANDS, 0, av_clip(wh - 16 - 2 * UI_I_PAD - 2 * UI_PB_ROW - UI_EQ_P / 3 * ph, 110, 230));
+        }
         ui_pb_add(r, &n, UI_PB_EQBACK, 0, UI_PB_ROW);
         return n;
     }
@@ -11886,7 +11908,7 @@ static void ui_eq_wheel(const SDL_Rect *r, int mx, int y)       /* the wheel on 
 static void ui_eq_row(const SDL_Rect *r, int hot)       /* the row of the Playback panel that opens the card */
 {
     int cy = r->y + r->h / 2;
-    const char *v = cfg_eq_on ? ui_eq_preset_name[av_clip(cfg_eq_preset, 0, 5)] : "Off";
+    const char *v = cfg_eq_on ? ui_eq_preset_name[av_clip(cfg_eq_preset, 0, UI_EQ_P - 1)] : "Off";
 
     ui_label(r->x + 20, cy, "Equaliser", 18, 240, 240, 240, hot ? 255 : 220);
     ui_label(r->x + r->w - 44 - ui_text_width(v, 16), cy, v, 16, 200, 200, 200, 230);
@@ -11921,7 +11943,8 @@ static void ui_eq_pre(const SDL_Rect *r, int row, int mx, int my)   /* three pre
     int cw = (r->w - 40) / 3, i, cy = r->y + r->h / 2;
 
     for (i = 0; i < 3; i++) {
-        int k = row * 3 + i, x = r->x + 20 + i * cw;
+        int k = ui_eq_order[row * 3 + i], x = r->x + 20 + i * cw;
+        char name[32];
         int hot = mx >= x && mx < x + cw && my >= r->y && my < r->y + r->h;
         SDL_Rect dot = { x, cy - 3, 6, 6 };
 
@@ -11929,7 +11952,9 @@ static void ui_eq_pre(const SDL_Rect *r, int row, int mx, int my)   /* three pre
             SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 255);
             ui_pill(&dot);
         }
-        ui_label(x + 14, cy, ui_eq_preset_name[k], 17, 240, 240, 240, hot || cfg_eq_preset == k ? 255 : 200);
+        snprintf(name, sizeof(name), "%s", ui_eq_preset_name[k]);
+        ui_fit_text(name, 17, cw - 18);
+        ui_label(x + 14, cy, name, 17, 240, 240, 240, hot || cfg_eq_preset == k ? 255 : 200);
     }
 }
 
@@ -11937,7 +11962,7 @@ static void ui_eq_pre_click(const SDL_Rect *r, int row, int x)
 {
     int cw = FFMAX((r->w - 40) / 3, 1);
 
-    ui_eq_set_preset(row * 3 + av_clip((x - r->x - 20) / cw, 0, 2));
+    ui_eq_set_preset(ui_eq_order[row * 3 + av_clip((x - r->x - 20) / cw, 0, 2)]);
 }
 
 static void ui_eq_bands(const SDL_Rect *r, int mx, int my)  /* the ten bars, the dB above and the Hz below */
