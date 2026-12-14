@@ -10571,20 +10571,50 @@ static void ui_st_line(TTF_Font *font, const char *s)
     SDL_FreeSurface(sf);
 }
 
-/* Break the text into lines that fit maxw (at the spaces), one texture per line */
-static void ui_st_layout(const char *text, int px, int maxw)
+/* v101a: the subtitle words have a font of their own. The shared list (ui_font) keeps every size it opens and has room for 32:
+   moving the size slider, or the window, through many sizes filled it, and the words were gone until a size that was already open
+   came back. One font is kept here; a new size is opened first and the old one closed after it, and a size that will not open
+   leaves the one before in place. */
+static TTF_Font *ui_stf = NULL;
+static int ui_stf_px = 0;
+
+static TTF_Font *ui_st_font(int px)
 {
-    TTF_Font *font = ui_font(px);
+    TTF_Font *f;
+
+    if (ui_stf && ui_stf_px == px)
+        return ui_stf;
+    if (ui_ttf_state == 0)
+        ui_ttf_init();
+    if (ui_ttf_state < 0)
+        return ui_stf;
+    f = TTF_OpenFont(ui_font_path, px);
+    if (!f)
+        return ui_stf;
+    TTF_SetFontHinting(f, TTF_HINTING_LIGHT);   /* the same look as the rest of the text (v63) */
+    TTF_SetFontKerning(f, 1);
+    if (ui_stf)
+        TTF_CloseFont(ui_stf);
+    ui_stf = f;
+    ui_stf_px = px;
+    return f;
+}
+
+/* Break the text into lines that fit maxw (at the spaces), one texture per line. Returns 0 if there was no font: the lines that
+   are on then stay as they were (v101a). */
+static int ui_st_layout(const char *text, int px, int maxw)
+{
+    TTF_Font *font = ui_st_font(px);
     char par[1024], line[1024], trial[1100];
     const char *p = text, *w;
     int i, tw, th;
 
+    if (!font)
+        return 0;
     for (i = 0; i < ui_stc_n; i++)
         if (ui_stc[i].tex)
             SDL_DestroyTexture(ui_stc[i].tex);
     ui_stc_n = 0;
-    if (!font)
-        return;
     while (*p && ui_stc_n < UI_ST_LINES) {
         size_t n = strcspn(p, "\n");
 
@@ -10610,6 +10640,7 @@ static void ui_st_layout(const char *text, int px, int maxw)
         }
         ui_st_line(font, line);
     }
+    return 1;
 }
 
 static void ui_st_paint(VideoState *is, const SDL_Rect *pic, const char *text)
@@ -10617,7 +10648,7 @@ static void ui_st_paint(VideoState *is, const SDL_Rect *pic, const char *text)
     const double medium = 0.046;                /* v100m: the medium size, a share of the picture height. The slider scales it (50 to 200 percent) */
     static double bt = 0.0;
     char key[1200];
-    int px = av_clip((int)(pic->h * medium * av_clip(cfg_sub_pct, 50, 200) / 100.0), 14, 96);
+    int px = av_clip((int)(pic->h * medium * av_clip(cfg_sub_pct, 50, 200) / 100.0 + 0.5), 10, FFMAX(pic->h / 4, 24));    /* v101a: rounded; the old 14 to 96 made the ends of the slider flat */
     int maxw = pic->w * 9 / 10, i, lh, pad = px / 3, y;
     double want = pic->y + pic->h - pic->h * 0.05;
 
@@ -10634,8 +10665,8 @@ static void ui_st_paint(VideoState *is, const SDL_Rect *pic, const char *text)
         bt = want;
     snprintf(key, sizeof(key), "%d|%d|%s", px, maxw, text);
     if (strcmp(key, ui_stc_key)) {
-        snprintf(ui_stc_key, sizeof(ui_stc_key), "%s", key);
-        ui_st_layout(text, px, maxw);
+        if (ui_st_layout(text, px, maxw))       /* v101a: no font now: the key stays old, so it tries again */
+            snprintf(ui_stc_key, sizeof(ui_stc_key), "%s", key);
     }
     if (!ui_stc_n)
         return;

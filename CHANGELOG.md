@@ -1,5 +1,10 @@
 # Changelog
 
+## v101a
+
+- Subtitle size now follows the slider over its whole range (50 to 200 percent): the size is rounded instead of cut to 14 to 96 px, so the ends of the slider no longer do nothing on a small or a very tall picture.
+- Subtitle words no longer vanish while the size slider or the window moves through many sizes: the subtitle text keeps one font of its own (the shared font list held 32 sizes and never let one go), and if a size cannot be made the words stay as they were.
+
 ## v101
 
 - Equaliser: ten bands (31 Hz to 16 kHz, one octave wide, +/-12 dB) at the start of the audio filter graph, behind a preamp that lowers the level by the highest point of the combined curve, to guard against clipping. Playback > Equaliser opens the card: On / Off switch, presets (Flat, Bass boost, Vocal, Treble, Loudness, Custom) and the ten bars. Choosing a preset or moving a band switches it on.
