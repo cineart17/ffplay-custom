@@ -1,5 +1,11 @@
 # Changelog
 
+## v101b
+- One Subtitles menu: the separate right-click entry is gone, everything is under Playback.
+- Playback > Subtitles opens the list (Off, tracks inside the video, files), with Back.
+- Load subtitle file now shows for every video, also one with no subtitles yet.
+- Songs: show lyrics and Load lyrics file are in Playback.
+
 ## v101a
 
 - Subtitle size now follows the slider over its whole range (50 to 200 percent): the size is rounded instead of cut to 14 to 96 px, so the ends of the slider no longer do nothing on a small or a very tall picture.

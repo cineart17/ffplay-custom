@@ -4427,17 +4427,16 @@ static void ui_pick_start_zenity(int item)
 static int ui_menu_rowh = 44;           /* height of one menu row: smaller when the window is short */
 #define UI_MENU_ROW ui_menu_rowh
 
-#define UI_MENU_ITEMS 6         /* rows in the menu (v91: Playback is the fifth id; it is shown after Media Info) */
+#define UI_MENU_ITEMS 5         /* rows in the menu (v91: Playback is the fifth id; it is shown after Media Info) */
 #define UI_MENU_ICW 32          /* room for the icon before the name of a row */
 #define UI_ROW_OPEN  0          /* v52: Open Media: files and folders are chosen in the picker */
 #define UI_ROW_QUEUE 1
 #define UI_ROW_INFO  2
 #define UI_ROW_QUIT  3          /* v87: reads Close tab while several tabs are open */
-#define UI_ROW_SUBS  5
-#define UI_SIDE_ROW (ui_info_mode == 2 ? UI_ROW_SUBS : UI_ROW_PLAY)
+#define UI_SIDE_ROW  UI_ROW_PLAY   /* v101b: Subtitles is a card of Playback, like the equaliser */
 #define UI_ROW_PLAY  4          /* v91, v92: Playback: crossfade, sleep timer, repeat, shuffle, volume, tracks, and the options of the tab */
 
-static const char *ui_menu_label[UI_MENU_ITEMS] = { "Open Media", "Queue", "Media Info", "Quit", "Playback", "Subtitles" };
+static const char *ui_menu_label[UI_MENU_ITEMS] = { "Open Media", "Queue", "Media Info", "Quit", "Playback" };
 static int ui_idle = 0;         /* 1 while the idle screen is showing */
 static int ui_menu_open = 0;    /* 1 while the right-click menu is showing */
 static int ui_menu_x, ui_menu_y;    /* where the right-click menu was opened */
@@ -9109,8 +9108,6 @@ static void ui_menu_build(void)
         ui_menu_id[n++] = UI_ROW_INFO;
     else if (ui_info_mode != 1 && ui_info_mode != 3)
         ui_info_open = 0;
-    if (cur_tab->is)
-        ui_menu_id[n++] = UI_ROW_SUBS;          /* v100g: like Media Info, only while something plays */
     ui_menu_id[n++] = UI_ROW_PLAY;              /* v92: Playback is in both layouts, and on the idle screen */
     ui_menu_id[n++] = UI_ROW_QUIT;
     ui_menu_n = n;
@@ -10464,32 +10461,6 @@ static UiSt *ui_st_ready(VideoState *is)
 }
 
 /* The Subtitles row: the streams inside the video, then the files beside it, then off */
-static void ui_st_cycle(VideoState *is)
-{
-    UiSt *s = ui_st_ready(is);
-    int old = is->subtitle_stream, inside = 0, i;
-
-    if (!s)
-        return;
-    if (s->sel >= 0) {                          /* a file is on: the next file, or off */
-        if (s->sel + 1 < s->nfile) {
-            ui_st_open(is, s->sel + 1);
-        } else {
-            s->sel = -1;
-            ui_st_free_cues(s);
-            is->force_refresh = 1;
-        }
-        return;
-    }
-    for (i = 0; i < (int)is->ic->nb_streams; i++)
-        if (is->ic->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE)
-            inside++;
-    stream_cycle_channel(is, AVMEDIA_TYPE_SUBTITLE);
-    if (is->subtitle_stream < 0 && s->nfile > 0 && (old >= 0 || !inside))
-        ui_st_open(is, 0);                      /* after the last stream inside (or when there is none): the first file */
-}
-
-/* A subtitle file dropped on a playing video: it is kept in the list and shown */
 static void ui_st_drop(VideoState *is, const char *file)
 {
     UiSt *s = ui_st_ready(is);
@@ -10978,29 +10949,17 @@ static int ui_pb_rows(UiPbRow *r)
         ui_pb_add(r, &n, UI_PB_EQBACK, 0, UI_PB_ROW);
         return n;
     }
-    if (ui_info_mode == 2) {                    /* v100g: the Subtitles panel: Off, the tracks inside, the files */
-        if (!is || !ui_st_real_video(is)) {
-            if (!is) {
-                ui_pb_add(r, &n, UI_PB_STPICK, -2, UI_PB_ROW);
-            } else {
-                if (ui_ly_n > 0)
-                    ui_pb_add(r, &n, UI_PB_LYON, 0, UI_PB_ROW);
-                ui_pb_add(r, &n, UI_PB_STLOAD, 0, UI_PB_ROW);
-            }
-            return n;
+    if (ui_info_mode == 2) {                    /* v101b: the Subtitles card of Playback: Off, the tracks inside, the files */
+        if (is && ui_st_real_video(is)) {
+            ui_st_ready(is);
+            ui_pb_add(r, &n, UI_PB_STPICK, -1, UI_PB_ROW);
+            for (i = 0; i < (int)is->ic->nb_streams && n < UI_PB_MAXR - 2; i++)
+                if (is->ic->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE)
+                    ui_pb_add(r, &n, UI_PB_STPICK, i, UI_PB_ROW);
+            for (i = 0; i < ui_st_nfile(is) && n < UI_PB_MAXR - 1; i++)
+                ui_pb_add(r, &n, UI_PB_STPICK, 1000 + i, UI_PB_ROW);
         }
-        ui_st_ready(is);
-        ui_pb_add(r, &n, UI_PB_STPICK, -1, UI_PB_ROW);
-        for (i = 0; i < (int)is->ic->nb_streams && n < UI_PB_MAXR - 4; i++)
-            if (is->ic->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE)
-                ui_pb_add(r, &n, UI_PB_STPICK, i, UI_PB_ROW);
-        for (i = 0; i < ui_st_nfile(is) && n < UI_PB_MAXR - 3; i++)
-            ui_pb_add(r, &n, UI_PB_STPICK, 1000 + i, UI_PB_ROW);
-        ui_pb_add(r, &n, UI_PB_STLOAD, 0, UI_PB_ROW);
-        if (ui_st_is_text(is)) {
-            ui_pb_add(r, &n, UI_PB_STSIZE, 3, UI_PB_ROW);
-            ui_pb_add(r, &n, UI_PB_STDLY, 0, UI_PB_ROW);
-        }
+        ui_pb_add(r, &n, UI_PB_EQBACK, 0, UI_PB_ROW);
         return n;
     }
     ui_pb_add(r, &n, UI_PB_SPEED, 2, UI_PB_ROW);            /* v93 */
@@ -11012,17 +10971,19 @@ static int ui_pb_rows(UiPbRow *r)
         ui_pb_add(r, &n, UI_PB_AUDIO, 0, UI_PB_ROW);
     if (ui_pb_count(is, AVMEDIA_TYPE_VIDEO) >= 2)
         ui_pb_add(r, &n, UI_PB_VIDEO, 0, UI_PB_ROW);
-    if (ui_pb_count(is, AVMEDIA_TYPE_SUBTITLE) >= 1 || ui_st_nfile(is) > 0) {   /* subtitles can also be switched off (v100d: or a file beside the video) */
+    if (is && ui_st_real_video(is)) {                           /* v101b: every video, so a file can always be loaded */
+        ui_st_ready(is);
         ui_pb_add(r, &n, UI_PB_SUB, 0, UI_PB_ROW);
         ui_pb_add(r, &n, UI_PB_STLOAD, 0, UI_PB_ROW);
         if (ui_st_is_text(is)) {                                /* v100d: size and delay only mean something for text */
             ui_pb_add(r, &n, UI_PB_STSIZE, 3, UI_PB_ROW);
             ui_pb_add(r, &n, UI_PB_STDLY, 0, UI_PB_ROW);
         }
-    }
-    if (ui_ms_on && ui_ly_n > 0) {                              /* v100d: the song on the music screen has lyrics */
-        ui_pb_add(r, &n, UI_PB_LYON, 0, UI_PB_ROW);
-        if (ui_ly_timed && cfg_show_lyrics)
+    } else if (is) {                                            /* v101b: a song: its lyrics */
+        if (ui_ly_n > 0)
+            ui_pb_add(r, &n, UI_PB_LYON, 0, UI_PB_ROW);
+        ui_pb_add(r, &n, UI_PB_STLOAD, 0, UI_PB_ROW);
+        if (ui_ms_on && ui_ly_n > 0 && ui_ly_timed && cfg_show_lyrics)
             ui_pb_add(r, &n, UI_PB_LYDLY, 0, UI_PB_ROW);
     }
     if (cfg_tabs) {                                         /* the options of the tab: the tabs layout only */
@@ -11349,8 +11310,10 @@ static void ui_pb_track(const SDL_Rect *r, int type, int hot)
     if (!cur_tab->is)
         return;
     ui_pb_track_text(cur_tab->is, ui_pb_avtype(type), val, sizeof(val));
-    ui_fit_text(val, 16, r->w - 40 - ui_text_width("Video track", 18) - 16);
-    ui_label(r->x + r->w - 20 - ui_text_width(val, 16), cy, val, 16, 200, 200, 200, 230);
+    ui_fit_text(val, 16, r->w - 40 - ui_text_width("Video track", 18) - 34);
+    ui_label(r->x + r->w - 20 - ui_text_width(val, 16) - (type == UI_PB_SUB ? 18 : 0), cy, val, 16, 200, 200, 200, 230);
+    if (type == UI_PB_SUB)
+        ui_label(r->x + r->w - 24, cy, "\xe2\x80\xba", 18, 200, 200, 200, 230);
 }
 
 /* An option of the tab: its name and a switch */
@@ -11875,8 +11838,8 @@ static void ui_pb_click(VideoState *is, const SDL_Rect *p, int x, int y)
         case UI_PB_AUDIO:
         case UI_PB_VIDEO:
         case UI_PB_SUB:
-            if (is && rows[i].type == UI_PB_SUB)
-                ui_st_cycle(is);                /* v100d: the streams inside the video, then the files beside it, then off */
+            if (rows[i].type == UI_PB_SUB)
+                ui_info_mode = 2;               /* v101b: the card with the whole list */
             else if (is)
                 stream_cycle_channel(is, ui_pb_avtype(rows[i].type));       /* the next stream (after the last subtitles: off) */
             break;
@@ -12146,17 +12109,17 @@ static void ui_menu_draw(void)
         cy = row.y + row.h / 2;
         lit = id == ui_menu_hover ||
               (id == UI_ROW_QUEUE && ui_q_open) || (id == UI_ROW_INFO && ui_info_open && !ui_info_mode) ||
-              (id == UI_ROW_PLAY && ui_info_open && (ui_info_mode == 1 || ui_info_mode == 3)) || (id == UI_ROW_SUBS && ui_info_open && ui_info_mode == 2);
+              (id == UI_ROW_PLAY && ui_info_open && (ui_info_mode >= 1));
         k = ui_idle ? 1.0 : av_clipd((av_gettime_relative() - ui_menu_anim_t0 - i * 40000) / 180000.0, 0.0, 1.0);
         k = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k);        /* ease out: quick, then settling */
         {
-            static const int icons[UI_MENU_ITEMS] = { UI_IC_OPEN, UI_IC_QUEUE, UI_IC_INFO, UI_IC_POWER, UI_IC_PLAY, UI_IC_FILE };
+            static const int icons[UI_MENU_ITEMS] = { UI_IC_OPEN, UI_IC_QUEUE, UI_IC_INFO, UI_IC_POWER, UI_IC_PLAY };
 
             ui_icon(icons[id], row.x + 28 + (int)((1.0 - k) * 10), cy, 20, 240, 240, 240, (int)((lit ? 255 : 190) * k));
         }
         ui_label(row.x + 28 + UI_MENU_ICW + (int)((1.0 - k) * 10), cy, ui_menu_text(id), 22, 240, 240, 240,
                  (int)((lit ? 255 : 205) * k));
-        if (id == UI_ROW_QUEUE || id == UI_ROW_INFO || id == UI_ROW_PLAY || id == UI_ROW_SUBS)
+        if (id == UI_ROW_QUEUE || id == UI_ROW_INFO || id == UI_ROW_PLAY)
             ui_chevron(row.x + r.w - 22, cy, (int)((lit ? 255 : 170) * k));
         if (lit) {                  /* a small dot marks the row under the mouse */
             dot.x = row.x + 11;
@@ -12206,12 +12169,6 @@ static void ui_menu_action(VideoState *is, int item)
         ui_info_open = 1;
         ui_q_open = 0;
                 return;
-    }
-    if (item == UI_ROW_SUBS) {
-        ui_info_mode = 2;
-        ui_info_open = 1;
-        ui_q_open = 0;
-        return;
     }
     if (item == UI_ROW_PLAY) {        /* v91: Playback: the same side panel, with the options of this tab */
         ui_info_mode = 1;
@@ -12412,7 +12369,7 @@ static int ui_menu_mouse(VideoState *is, SDL_Event *ev)
             is->force_refresh = 1;
         return 1;
     }
-    if (ui_info_open && ui_info_mode == 3) {    /* v101: the menu does not switch panels on hover while the card is open */
+    if (ui_info_open && ui_info_mode >= 2) {    /* v101, v101b: the menu does not switch panels on hover while a card is open */
         ip = ui_info_rect(ww, wh, 1);
         if (x >= ip.x && x < ip.x + ip.w && y >= ip.y && y < ip.y + ip.h) {
             if (ev->type == SDL_MOUSEBUTTONDOWN && ev->button.button == SDL_BUTTON_LEFT) {
@@ -12454,10 +12411,6 @@ static int ui_menu_mouse(VideoState *is, SDL_Event *ev)
                     } else if (row == UI_ROW_INFO && !ui_room_cramped()) {
             ui_info_mode = 0;
             ui_info_open = 1;       /* hovering "Media Info" opens the information panel */
-            ui_q_open = 0;
-        } else if (row == UI_ROW_SUBS && !ui_room_cramped()) {
-            ui_info_mode = 2;
-            ui_info_open = 1;
             ui_q_open = 0;
         } else if (row == UI_ROW_PLAY && !ui_room_cramped()) {
             ui_info_mode = 1;       /* v91: hovering "Playback" opens its panel */
