@@ -1,5 +1,9 @@
 # Changelog
 
+## v101c
+- Characters the chosen font lacks (music notes and more) are drawn from another system font, in subtitles and lyrics.
+- Subtitle codes such as &amp; and &#39; are decoded; invisible direction marks are dropped.
+
 ## v101b
 - One Subtitles menu: the separate right-click entry is gone, everything is under Playback.
 - Playback > Subtitles opens the list (Off, tracks inside the video, files), with Back.
