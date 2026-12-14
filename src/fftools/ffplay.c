@@ -1860,7 +1860,7 @@ static const Setting settings_table[] = {
     { "eq_on", ST_BOOL, &cfg_eq_on, 0, 0, 1, 0,
       "v101: 1 = the equaliser is on (Playback panel, Equaliser row)" },
     { "eq_preset", ST_INT, &cfg_eq_preset, 0, 0, 14, 0,
-      "v101: the equaliser preset: 0 Flat, 1 Bass boost, 2 Vocal, 3 Treble, 4 Loudness, 5 Custom, 6 Pop, 7 Rock, 8 Electronic, 9 Hip-hop, 10 R&B, 11 Afrobeats, 12 Jazz, 13 Classical, 14 Acoustic" },
+      "v101: the equaliser preset: 0 Flat, 1 Bass boost, 2 Vocal, 3 Treble, 4 Loudness, 5 Custom, 6 Pop, 7 Rock, 8 Electronic, 9 Hip-hop, 10 R&B, 11 Dance, 12 Jazz, 13 Classical, 14 Acoustic" },
     { "eq_gains", ST_STR, cfg_eq_gains, 0, 0, 0, sizeof(cfg_eq_gains),
       "v101: the ten equaliser gains now (31 Hz to 16 kHz), in tenths of a dB (-120 to 120)" },
     { "eq_custom", ST_STR, cfg_eq_custom, 0, 0, 0, sizeof(cfg_eq_custom),
@@ -10998,7 +10998,7 @@ static const char *const ui_eq_hz_name[UI_EQ_N] = { "31", "62", "125", "250", "5
 #define UI_EQ_P      15                 /* v101e: the presets, Custom among them */
 #define UI_EQ_CUSTOM 5
 static const char *const ui_eq_preset_name[UI_EQ_P] = { "Flat", "Bass boost", "Vocal", "Treble", "Loudness", "Custom",
-    "Pop", "Rock", "Electronic", "Hip-hop", "R&B", "Afrobeats", "Jazz", "Classical", "Acoustic" };
+    "Pop", "Rock", "Electronic", "Hip-hop", "R&B", "Dance", "Jazz", "Classical", "Acoustic" };
 static const int ui_eq_preset_gain[UI_EQ_P][UI_EQ_N] = {
     {   0,   0,   0,   0,   0,   0,   0,   0,   0,   0 },      /* Flat */
     {  50,  50,  40,  20,  10,   0,   0,   0,   0,   0 },      /* Bass boost */
@@ -11011,7 +11011,7 @@ static const int ui_eq_preset_gain[UI_EQ_P][UI_EQ_N] = {
     {  50,  45,  15,   0, -20,   0,  10,  20,  40,  45 },      /* Electronic */
     {  55,  50,  25,  25,  -5, -10,  10,  -5,  15,  25 },      /* Hip-hop */
     {  30,  55,  45,  10, -20, -10,  20,  25,  25,  30 },      /* R&B */
-    {  35,  45,  25,   0, -10,   5,  15,  10,  20,  25 },      /* Afrobeats */
+    {  35,  60,  45,   0,  15,  30,  45,  40,  30,   0 },      /* Dance */
     {  30,  20,  10,  20, -15, -15,   0,  15,  25,  30 },      /* Jazz */
     {  30,  25,  20,  15, -10, -10,   0,  20,  25,  30 },      /* Classical */
     {  30,  30,  20,  10,  20,  15,  25,  30,  25,  15 },      /* Acoustic */
@@ -11938,7 +11938,7 @@ static void ui_eq_head(const SDL_Rect *r, int hot)      /* the name and the On /
     ui_pill(&kn);
 }
 
-static void ui_eq_pre(const SDL_Rect *r, int row, int mx, int my)   /* three presets in a row: a dot marks the one that is on */
+static void ui_eq_pre(const SDL_Rect *r, int row, int mx, int my)   /* v101f: three pills in a row, the one that is on is filled */
 {
     int cw = (r->w - 40) / 3, i, cy = r->y + r->h / 2;
 
@@ -11946,15 +11946,17 @@ static void ui_eq_pre(const SDL_Rect *r, int row, int mx, int my)   /* three pre
         int k = ui_eq_order[row * 3 + i], x = r->x + 20 + i * cw;
         char name[32];
         int hot = mx >= x && mx < x + cw && my >= r->y && my < r->y + r->h;
-        SDL_Rect dot = { x, cy - 3, 6, 6 };
+        int on = cfg_eq_preset == k;
+        SDL_Rect pill = { x + 2, r->y + 2, cw - 4, r->h - 4 };     /* 4 px between neighbours, both ways */
 
-        if (cfg_eq_preset == k) {
-            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 255);
-            ui_pill(&dot);
-        }
+        if (on)
+            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, hot ? 150 : 120);
+        else
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 48 : 22);
+        ui_pill(&pill);                             /* follows the roundness setting */
         snprintf(name, sizeof(name), "%s", ui_eq_preset_name[k]);
-        ui_fit_text(name, 17, cw - 18);
-        ui_label(x + 14, cy, name, 17, 240, 240, 240, hot || cfg_eq_preset == k ? 255 : 200);
+        ui_fit_text(name, 16, pill.w - 12);
+        ui_label(pill.x + (pill.w - ui_text_width(name, 16)) / 2, cy, name, 16, 240, 240, 240, hot || on ? 255 : 210);
     }
 }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## v101f
+- Each equaliser preset sits on its own pill, which follows the roundness setting.
+- Dance replaces the Afrobeats preset.
+
 ## v101e
 - Equaliser presets added: Pop, Rock, Electronic, Hip-hop, R&B, Afrobeats, Jazz, Classical, Acoustic.
 - Loudness is now a quiet-listening curve, no longer close to Rock.
