@@ -1,5 +1,9 @@
 # Changelog
 
+## v101d
+- Titles, menus, tabs and the PiP window borrow a system font for characters the chosen font lacks.
+- Long Chinese and Japanese subtitle lines wrap instead of running off the picture.
+
 ## v101c
 - Characters the chosen font lacks (music notes and more) are drawn from another system font, in subtitles and lyrics.
 - Subtitle codes such as &amp; and &#39; are decoded; invisible direction marks are dropped.

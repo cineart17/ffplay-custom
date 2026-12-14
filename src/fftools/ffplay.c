@@ -4577,11 +4577,191 @@ static TTF_Font *ui_font(int px)
     return ui_fonts[i].font;
 }
 
+/* ---- v101c: a character the chosen font lacks is drawn with a system font that has it ---- */
+#define UI_FB_PATHS 8
+#define UI_FB_OPEN  16
+#define UI_FB_SEEN  512
+static char ui_fb_path[UI_FB_PATHS][512];
+static int ui_fb_npath;
+static struct { int path, px; unsigned used; TTF_Font *font; } ui_fb_open[UI_FB_OPEN];
+static struct { Uint32 cp; int path; } ui_fb_seen[UI_FB_SEEN];     /* path + 1; -1 = no font has it */
+static unsigned ui_fb_clock;
+
+static int ui_fb_has(TTF_Font *f, Uint32 cp)
+{
+#if SDL_TTF_VERSION_ATLEAST(2, 0, 18)
+    return TTF_GlyphIsProvided32(f, cp) != 0;
+#else
+    return cp < 0x10000 && TTF_GlyphIsProvided(f, cp) != 0;
+#endif
+}
+
+static TTF_Font *ui_fb_load(int path, int px)
+{
+    int i, old = 0;
+
+    for (i = 0; i < UI_FB_OPEN; i++) {
+        if (ui_fb_open[i].font && ui_fb_open[i].path == path && ui_fb_open[i].px == px) {
+            ui_fb_open[i].used = ++ui_fb_clock;
+            return ui_fb_open[i].font;
+        }
+        if (ui_fb_open[i].used < ui_fb_open[old].used)
+            old = i;
+    }
+    if (ui_fb_open[old].font)
+        TTF_CloseFont(ui_fb_open[old].font);
+    ui_fb_open[old].font = TTF_OpenFont(ui_fb_path[path], px);
+    ui_fb_open[old].path = path;
+    ui_fb_open[old].px = px;
+    ui_fb_open[old].used = ++ui_fb_clock;
+    if (ui_fb_open[old].font)
+        TTF_SetFontHinting(ui_fb_open[old].font, TTF_HINTING_LIGHT);
+    return ui_fb_open[old].font;
+}
+
+/* Ask fontconfig. Returns the place in ui_fb_path, or -1. */
+static int ui_fb_find(Uint32 cp, int px)
+{
+    char cmd[320], line[512];
+    FILE *p;
+    int found = -1;
+
+    if (ui_fb_npath >= UI_FB_PATHS)
+        return -1;
+    snprintf(cmd, sizeof(cmd), "{ fc-match -f '%%{file}\\n' 'sans-serif:charset=%x:color=false'; "
+             "fc-list -f '%%{file}\\n' ':charset=%x:color=false'; } 2>/dev/null", (unsigned)cp, (unsigned)cp);
+    p = popen(cmd, "r");
+    if (!p)
+        return -1;
+    while (found < 0 && fgets(line, sizeof(line), p)) {
+        TTF_Font *f;
+
+        line[strcspn(line, "\n")] = 0;
+        snprintf(ui_fb_path[ui_fb_npath], sizeof(ui_fb_path[0]), "%s", line);
+        f = TTF_OpenFont(line, px);
+        if (f) {
+            if (ui_fb_has(f, cp))
+                found = ui_fb_npath++;
+            TTF_CloseFont(f);
+        }
+    }
+    pclose(p);
+    return found;
+}
+
+static TTF_Font *ui_fb_for(TTF_Font *main_font, int px, Uint32 cp)
+{
+    unsigned h = cp % UI_FB_SEEN;
+    TTF_Font *f;
+    int i, path = -1;
+
+    if (cp < 32 || ui_fb_has(main_font, cp))     /* v101d: tabs and the like are not looked up */
+        return main_font;
+    if (ui_fb_seen[h].cp == cp && ui_fb_seen[h].path) {
+        path = ui_fb_seen[h].path - 1;
+    } else {
+        for (i = 0; i < ui_fb_npath && path < 0; i++)     /* the fonts found before, first */
+            if ((f = ui_fb_load(i, px)) && ui_fb_has(f, cp))
+                path = i;
+        if (path < 0)
+            path = ui_fb_find(cp, px);
+        ui_fb_seen[h].cp = cp;
+        ui_fb_seen[h].path = path < 0 ? -1 : path + 1;
+    }
+    f = path < 0 ? NULL : ui_fb_load(path, px);
+    return f ? f : main_font;
+}
+
+static Uint32 ui_fb_next(const char **s)
+{
+    const unsigned char *p = (const unsigned char *)*s;
+    int n = p[0] >= 0xf0 ? 3 : p[0] >= 0xe0 ? 2 : p[0] >= 0xc0 ? 1 : 0;
+    Uint32 cp = n ? p[0] & (0x3f >> n) : p[0];
+
+    for (p++; n && (*p & 0xc0) == 0x80; n--, p++)
+        cp = cp << 6 | (*p & 0x3f);
+    *s = (const char *)p;
+    return cp;
+}
+
+/* The next stretch of s that one font draws. Spaces and combining marks stay with the stretch. */
+static TTF_Font *ui_fb_run(TTF_Font *main_font, int px, const char **s, char *run, size_t size)
+{
+    const char *start = *s, *p = *s, *q;
+    TTF_Font *font = NULL, *f;
+    size_t n;
+
+    while (*p) {
+        Uint32 cp;
+
+        q = p;
+        cp = ui_fb_next(&q);
+        if (!(font && (cp == ' ' || cp == 0x200c || cp == 0x200d || (cp >= 0x300 && cp < 0x370)))) {
+            f = ui_fb_for(main_font, px, cp);
+            if (font && f != font)
+                break;
+            font = f;
+        }
+        if ((size_t)(q - start) >= size)
+            break;
+        p = q;
+    }
+    n = p - start;
+    memcpy(run, start, n);
+    run[n] = 0;
+    *s = p;
+    return font ? font : main_font;
+}
+
+static int ui_fb_width(TTF_Font *main_font, int px, const char *s)
+{
+    char run[1100];
+    int total = 0, w, h;
+
+    while (*s) {
+        TTF_Font *f = ui_fb_run(main_font, px, &s, run, sizeof(run));
+
+        if (!TTF_SizeUTF8(f, run, &w, &h))
+            total += w;
+    }
+    return total;
+}
+
+/* One line as one surface, as high as the main font's lines, all stretches on the same baseline */
+static SDL_Surface *ui_fb_render(TTF_Font *main_font, int px, const char *s)
+{
+    SDL_Color white = { 255, 255, 255, 255 };
+    SDL_Surface *out, *sf;
+    char run[1100];
+    const char *p = s;
+    int x = 0, total;
+    TTF_Font *f = ui_fb_run(main_font, px, &p, run, sizeof(run));
+
+    if (!*p && f == main_font)
+        return TTF_RenderUTF8_Blended(main_font, s, white);
+    total = ui_fb_width(main_font, px, s);
+    out = total > 0 ? SDL_CreateRGBSurfaceWithFormat(0, total, TTF_FontHeight(main_font), 32, SDL_PIXELFORMAT_ARGB8888) : NULL;
+    if (!out)
+        return NULL;
+    for (p = s; *p; ) {
+        f = ui_fb_run(main_font, px, &p, run, sizeof(run));
+        sf = TTF_RenderUTF8_Blended(f, run, white);
+        if (sf) {
+            SDL_Rect dst = { x, TTF_FontAscent(main_font) - TTF_FontAscent(f), sf->w, sf->h };
+
+            x += sf->w;
+            SDL_SetSurfaceBlendMode(sf, SDL_BLENDMODE_NONE);
+            SDL_BlitSurface(sf, NULL, out, &dst);
+            SDL_FreeSurface(sf);
+        }
+    }
+    return out;
+}
+
 /* A texture with the text drawn in white (kept in a small cache). NULL if there is no font. */
 static SDL_Texture *ui_text_tex(const char *s, int px, int *w, int *h)
 {
     TTF_Font *font = ui_font(px);
-    SDL_Color white = { 255, 255, 255, 255 };
     SDL_Surface *surf;
     int i;
 
@@ -4593,7 +4773,7 @@ static SDL_Texture *ui_text_tex(const char *s, int px, int *w, int *h)
             *h = ui_tc[i].h;
             return ui_tc[i].tex;
         }
-    surf = TTF_RenderUTF8_Blended(font, s, white);
+    surf = ui_fb_render(font, px, s);           /* v101d */
     if (!surf)
         return NULL;
     i = ui_tc_next;
@@ -4612,11 +4792,10 @@ static SDL_Texture *ui_text_tex(const char *s, int px, int *w, int *h)
 /* Width of a text in pixels */
 static int ui_text_width(const char *s, int px)
 {
-    int w = 0, h = 0;
     TTF_Font *font = ui_font(px);
 
-    if (font && TTF_SizeUTF8(font, s, &w, &h) == 0)
-        return w;
+    if (font)
+        return ui_fb_width(font, px, s);        /* v101d */
     return (int)strlen(s) * 8 * (px < 20 ? 1 : 2);      /* pixel font */
 }
 
@@ -10586,187 +10765,6 @@ static char ui_stc_key[1200];                   /* what the lines below were mad
 static int ui_stc_n;
 static struct { SDL_Texture *tex; int w, h; } ui_stc[UI_ST_LINES];
 
-/* ---- v101c: a character the chosen font lacks is drawn with a system font that has it ---- */
-#define UI_FB_PATHS 8
-#define UI_FB_OPEN  16
-#define UI_FB_SEEN  512
-static char ui_fb_path[UI_FB_PATHS][512];
-static int ui_fb_npath;
-static struct { int path, px; unsigned used; TTF_Font *font; } ui_fb_open[UI_FB_OPEN];
-static struct { Uint32 cp; int path; } ui_fb_seen[UI_FB_SEEN];     /* path + 1; -1 = no font has it */
-static unsigned ui_fb_clock;
-
-static int ui_fb_has(TTF_Font *f, Uint32 cp)
-{
-#if SDL_TTF_VERSION_ATLEAST(2, 0, 18)
-    return TTF_GlyphIsProvided32(f, cp) != 0;
-#else
-    return cp < 0x10000 && TTF_GlyphIsProvided(f, cp) != 0;
-#endif
-}
-
-static TTF_Font *ui_fb_load(int path, int px)
-{
-    int i, old = 0;
-
-    for (i = 0; i < UI_FB_OPEN; i++) {
-        if (ui_fb_open[i].font && ui_fb_open[i].path == path && ui_fb_open[i].px == px) {
-            ui_fb_open[i].used = ++ui_fb_clock;
-            return ui_fb_open[i].font;
-        }
-        if (ui_fb_open[i].used < ui_fb_open[old].used)
-            old = i;
-    }
-    if (ui_fb_open[old].font)
-        TTF_CloseFont(ui_fb_open[old].font);
-    ui_fb_open[old].font = TTF_OpenFont(ui_fb_path[path], px);
-    ui_fb_open[old].path = path;
-    ui_fb_open[old].px = px;
-    ui_fb_open[old].used = ++ui_fb_clock;
-    if (ui_fb_open[old].font)
-        TTF_SetFontHinting(ui_fb_open[old].font, TTF_HINTING_LIGHT);
-    return ui_fb_open[old].font;
-}
-
-/* Ask fontconfig. Returns the place in ui_fb_path, or -1. */
-static int ui_fb_find(Uint32 cp, int px)
-{
-    char cmd[320], line[512];
-    FILE *p;
-    int found = -1;
-
-    if (ui_fb_npath >= UI_FB_PATHS)
-        return -1;
-    snprintf(cmd, sizeof(cmd), "{ fc-match -f '%%{file}\\n' 'sans-serif:charset=%x:color=false'; "
-             "fc-list -f '%%{file}\\n' ':charset=%x:color=false'; } 2>/dev/null", (unsigned)cp, (unsigned)cp);
-    p = popen(cmd, "r");
-    if (!p)
-        return -1;
-    while (found < 0 && fgets(line, sizeof(line), p)) {
-        TTF_Font *f;
-
-        line[strcspn(line, "\n")] = 0;
-        snprintf(ui_fb_path[ui_fb_npath], sizeof(ui_fb_path[0]), "%s", line);
-        f = TTF_OpenFont(line, px);
-        if (f) {
-            if (ui_fb_has(f, cp))
-                found = ui_fb_npath++;
-            TTF_CloseFont(f);
-        }
-    }
-    pclose(p);
-    return found;
-}
-
-static TTF_Font *ui_fb_for(TTF_Font *main_font, int px, Uint32 cp)
-{
-    unsigned h = cp % UI_FB_SEEN;
-    TTF_Font *f;
-    int i, path = -1;
-
-    if (ui_fb_has(main_font, cp))
-        return main_font;
-    if (ui_fb_seen[h].cp == cp && ui_fb_seen[h].path) {
-        path = ui_fb_seen[h].path - 1;
-    } else {
-        for (i = 0; i < ui_fb_npath && path < 0; i++)     /* the fonts found before, first */
-            if ((f = ui_fb_load(i, px)) && ui_fb_has(f, cp))
-                path = i;
-        if (path < 0)
-            path = ui_fb_find(cp, px);
-        ui_fb_seen[h].cp = cp;
-        ui_fb_seen[h].path = path < 0 ? -1 : path + 1;
-    }
-    f = path < 0 ? NULL : ui_fb_load(path, px);
-    return f ? f : main_font;
-}
-
-static Uint32 ui_fb_next(const char **s)
-{
-    const unsigned char *p = (const unsigned char *)*s;
-    int n = p[0] >= 0xf0 ? 3 : p[0] >= 0xe0 ? 2 : p[0] >= 0xc0 ? 1 : 0;
-    Uint32 cp = n ? p[0] & (0x3f >> n) : p[0];
-
-    for (p++; n && (*p & 0xc0) == 0x80; n--, p++)
-        cp = cp << 6 | (*p & 0x3f);
-    *s = (const char *)p;
-    return cp;
-}
-
-/* The next stretch of s that one font draws. Spaces and combining marks stay with the stretch. */
-static TTF_Font *ui_fb_run(TTF_Font *main_font, int px, const char **s, char *run, size_t size)
-{
-    const char *start = *s, *p = *s, *q;
-    TTF_Font *font = NULL, *f;
-    size_t n;
-
-    while (*p) {
-        Uint32 cp;
-
-        q = p;
-        cp = ui_fb_next(&q);
-        if (!(font && (cp == ' ' || cp == 0x200c || cp == 0x200d || (cp >= 0x300 && cp < 0x370)))) {
-            f = ui_fb_for(main_font, px, cp);
-            if (font && f != font)
-                break;
-            font = f;
-        }
-        if ((size_t)(q - start) >= size)
-            break;
-        p = q;
-    }
-    n = p - start;
-    memcpy(run, start, n);
-    run[n] = 0;
-    *s = p;
-    return font ? font : main_font;
-}
-
-static int ui_fb_width(TTF_Font *main_font, int px, const char *s)
-{
-    char run[1100];
-    int total = 0, w, h;
-
-    while (*s) {
-        TTF_Font *f = ui_fb_run(main_font, px, &s, run, sizeof(run));
-
-        if (!TTF_SizeUTF8(f, run, &w, &h))
-            total += w;
-    }
-    return total;
-}
-
-/* One line as one surface, as high as the main font's lines, all stretches on the same baseline */
-static SDL_Surface *ui_fb_render(TTF_Font *main_font, int px, const char *s)
-{
-    SDL_Color white = { 255, 255, 255, 255 };
-    SDL_Surface *out, *sf;
-    char run[1100];
-    const char *p = s;
-    int x = 0, total;
-    TTF_Font *f = ui_fb_run(main_font, px, &p, run, sizeof(run));
-
-    if (!*p && f == main_font)
-        return TTF_RenderUTF8_Blended(main_font, s, white);
-    total = ui_fb_width(main_font, px, s);
-    out = total > 0 ? SDL_CreateRGBSurfaceWithFormat(0, total, TTF_FontHeight(main_font), 32, SDL_PIXELFORMAT_ARGB8888) : NULL;
-    if (!out)
-        return NULL;
-    for (p = s; *p; ) {
-        f = ui_fb_run(main_font, px, &p, run, sizeof(run));
-        sf = TTF_RenderUTF8_Blended(f, run, white);
-        if (sf) {
-            SDL_Rect dst = { x, TTF_FontAscent(main_font) - TTF_FontAscent(f), sf->w, sf->h };
-
-            x += sf->w;
-            SDL_SetSurfaceBlendMode(sf, SDL_BLENDMODE_NONE);
-            SDL_BlitSurface(sf, NULL, out, &dst);
-            SDL_FreeSurface(sf);
-        }
-    }
-    return out;
-}
-
 static void ui_st_line(TTF_Font *font, int px, const char *s)
 {
     SDL_Surface *sf;
@@ -10812,6 +10810,49 @@ static TTF_Font *ui_st_font(int px)
     return f;
 }
 
+/* v101d: Chinese and Japanese characters: a line may break between any two */
+static int ui_st_wide(Uint32 c)
+{
+    return (c >= 0x2e80 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xff9f) || (c >= 0x20000 && c <= 0x3ffff);
+}
+
+/* Closing marks that must not start a line */
+static int ui_st_closing(Uint32 c)
+{
+    static const Uint32 m[] = { 0x3001, 0x3002, 0x3009, 0x300b, 0x300d, 0x300f, 0x3011, 0x30fc,
+                                0xff01, 0xff09, 0xff0c, 0xff0e, 0xff1a, 0xff1b, 0xff1f };
+    int i;
+
+    for (i = 0; i < (int)(sizeof(m) / sizeof(m[0])); i++)
+        if (m[i] == c)
+            return 1;
+    return 0;
+}
+
+/* The bytes of the next piece of w that stays on one line: a word, or one wide character with the closing marks after it */
+static size_t ui_st_piece(const char *w)
+{
+    const char *p = w, *q;
+    Uint32 c = ui_fb_next(&p);
+
+    if (ui_st_wide(c)) {
+        while (*p) {
+            q = p;
+            if (!ui_st_closing(ui_fb_next(&q)))
+                break;
+            p = q;
+        }
+        return p - w;
+    }
+    while (*p && *p != ' ') {
+        q = p;
+        if (ui_st_wide(ui_fb_next(&q)))
+            break;
+        p = q;
+    }
+    return p - w;
+}
+
 /* Break the text into lines that fit maxw (at the spaces), one texture per line. Returns 0 if there was no font: the lines that
    are on then stay as they were (v101a). */
 static int ui_st_layout(const char *text, int px, int maxw)
@@ -10819,7 +10860,7 @@ static int ui_st_layout(const char *text, int px, int maxw)
     TTF_Font *font = ui_st_font(px);
     char par[1024], line[1024], trial[1100];
     const char *p = text, *w;
-    int i;
+    int i, gap;
 
     if (!font)
         return 0;
@@ -10835,11 +10876,11 @@ static int ui_st_layout(const char *text, int px, int maxw)
         if (*p == '\n')
             p++;
         line[0] = 0;
+        gap = 0;                                /* v101d: was there a space before this piece */
         for (w = par; *w; ) {
-            const char *sp = strchr(w, ' ');
-            size_t wl = sp ? (size_t)(sp - w) : strlen(w);
+            size_t wl = ui_st_piece(w);
 
-            snprintf(trial, sizeof(trial), "%s%s%.*s", line, line[0] ? " " : "", (int)wl, w);
+            snprintf(trial, sizeof(trial), "%s%s%.*s", line, line[0] && gap ? " " : "", (int)wl, w);
             if (line[0] && ui_fb_width(font, px, trial) > maxw) {
                 ui_st_line(font, px, line);     /* it does not fit: the line so far is done, the word starts the next */
                 line[0] = 0;
@@ -10847,6 +10888,7 @@ static int ui_st_layout(const char *text, int px, int maxw)
             }
             snprintf(line, sizeof(line), "%.1023s", trial);   /* v100k: cap at the size of line */
             w += wl;
+            gap = *w == ' ';
             while (*w == ' ')
                 w++;
         }
@@ -28421,7 +28463,6 @@ static void ui_pip_glyph(double cx, double cy, double sc, int r, int g, int b, i
 static SDL_Texture *ui_pip_text(Tab *t, const char *s, int px, int *tw, int *th)
 {
     TTF_Font *font = ui_font(px);
-    SDL_Color white = { 255, 255, 255, 255 };
     SDL_Surface *surf;
     int i;
 
@@ -28433,7 +28474,7 @@ static SDL_Texture *ui_pip_text(Tab *t, const char *s, int px, int *tw, int *th)
             *th = t->pipx.tx[i].h;
             return t->pipx.tx[i].tex;
         }
-    surf = TTF_RenderUTF8_Blended(font, s, white);
+    surf = ui_fb_render(font, px, s);           /* v101d */
     if (!surf)
         return NULL;
     i = t->pipx.tx_next;

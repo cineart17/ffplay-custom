@@ -1413,7 +1413,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2545,17682 @@
+@@ -1341,19 +2545,17724 @@
      return 0;
  }
  
@@ -3453,11 +3453,191 @@
 +    return ui_fonts[i].font;
 +}
 +
++/* ---- v101c: a character the chosen font lacks is drawn with a system font that has it ---- */
++#define UI_FB_PATHS 8
++#define UI_FB_OPEN  16
++#define UI_FB_SEEN  512
++static char ui_fb_path[UI_FB_PATHS][512];
++static int ui_fb_npath;
++static struct { int path, px; unsigned used; TTF_Font *font; } ui_fb_open[UI_FB_OPEN];
++static struct { Uint32 cp; int path; } ui_fb_seen[UI_FB_SEEN];     /* path + 1; -1 = no font has it */
++static unsigned ui_fb_clock;
++
++static int ui_fb_has(TTF_Font *f, Uint32 cp)
++{
++#if SDL_TTF_VERSION_ATLEAST(2, 0, 18)
++    return TTF_GlyphIsProvided32(f, cp) != 0;
++#else
++    return cp < 0x10000 && TTF_GlyphIsProvided(f, cp) != 0;
++#endif
++}
++
++static TTF_Font *ui_fb_load(int path, int px)
++{
++    int i, old = 0;
++
++    for (i = 0; i < UI_FB_OPEN; i++) {
++        if (ui_fb_open[i].font && ui_fb_open[i].path == path && ui_fb_open[i].px == px) {
++            ui_fb_open[i].used = ++ui_fb_clock;
++            return ui_fb_open[i].font;
++        }
++        if (ui_fb_open[i].used < ui_fb_open[old].used)
++            old = i;
++    }
++    if (ui_fb_open[old].font)
++        TTF_CloseFont(ui_fb_open[old].font);
++    ui_fb_open[old].font = TTF_OpenFont(ui_fb_path[path], px);
++    ui_fb_open[old].path = path;
++    ui_fb_open[old].px = px;
++    ui_fb_open[old].used = ++ui_fb_clock;
++    if (ui_fb_open[old].font)
++        TTF_SetFontHinting(ui_fb_open[old].font, TTF_HINTING_LIGHT);
++    return ui_fb_open[old].font;
++}
++
++/* Ask fontconfig. Returns the place in ui_fb_path, or -1. */
++static int ui_fb_find(Uint32 cp, int px)
++{
++    char cmd[320], line[512];
++    FILE *p;
++    int found = -1;
++
++    if (ui_fb_npath >= UI_FB_PATHS)
++        return -1;
++    snprintf(cmd, sizeof(cmd), "{ fc-match -f '%%{file}\\n' 'sans-serif:charset=%x:color=false'; "
++             "fc-list -f '%%{file}\\n' ':charset=%x:color=false'; } 2>/dev/null", (unsigned)cp, (unsigned)cp);
++    p = popen(cmd, "r");
++    if (!p)
++        return -1;
++    while (found < 0 && fgets(line, sizeof(line), p)) {
++        TTF_Font *f;
++
++        line[strcspn(line, "\n")] = 0;
++        snprintf(ui_fb_path[ui_fb_npath], sizeof(ui_fb_path[0]), "%s", line);
++        f = TTF_OpenFont(line, px);
++        if (f) {
++            if (ui_fb_has(f, cp))
++                found = ui_fb_npath++;
++            TTF_CloseFont(f);
++        }
++    }
++    pclose(p);
++    return found;
++}
++
++static TTF_Font *ui_fb_for(TTF_Font *main_font, int px, Uint32 cp)
++{
++    unsigned h = cp % UI_FB_SEEN;
++    TTF_Font *f;
++    int i, path = -1;
++
++    if (cp < 32 || ui_fb_has(main_font, cp))     /* v101d: tabs and the like are not looked up */
++        return main_font;
++    if (ui_fb_seen[h].cp == cp && ui_fb_seen[h].path) {
++        path = ui_fb_seen[h].path - 1;
++    } else {
++        for (i = 0; i < ui_fb_npath && path < 0; i++)     /* the fonts found before, first */
++            if ((f = ui_fb_load(i, px)) && ui_fb_has(f, cp))
++                path = i;
++        if (path < 0)
++            path = ui_fb_find(cp, px);
++        ui_fb_seen[h].cp = cp;
++        ui_fb_seen[h].path = path < 0 ? -1 : path + 1;
++    }
++    f = path < 0 ? NULL : ui_fb_load(path, px);
++    return f ? f : main_font;
++}
++
++static Uint32 ui_fb_next(const char **s)
++{
++    const unsigned char *p = (const unsigned char *)*s;
++    int n = p[0] >= 0xf0 ? 3 : p[0] >= 0xe0 ? 2 : p[0] >= 0xc0 ? 1 : 0;
++    Uint32 cp = n ? p[0] & (0x3f >> n) : p[0];
++
++    for (p++; n && (*p & 0xc0) == 0x80; n--, p++)
++        cp = cp << 6 | (*p & 0x3f);
++    *s = (const char *)p;
++    return cp;
++}
++
++/* The next stretch of s that one font draws. Spaces and combining marks stay with the stretch. */
++static TTF_Font *ui_fb_run(TTF_Font *main_font, int px, const char **s, char *run, size_t size)
++{
++    const char *start = *s, *p = *s, *q;
++    TTF_Font *font = NULL, *f;
++    size_t n;
++
++    while (*p) {
++        Uint32 cp;
++
++        q = p;
++        cp = ui_fb_next(&q);
++        if (!(font && (cp == ' ' || cp == 0x200c || cp == 0x200d || (cp >= 0x300 && cp < 0x370)))) {
++            f = ui_fb_for(main_font, px, cp);
++            if (font && f != font)
++                break;
++            font = f;
++        }
++        if ((size_t)(q - start) >= size)
++            break;
++        p = q;
++    }
++    n = p - start;
++    memcpy(run, start, n);
++    run[n] = 0;
++    *s = p;
++    return font ? font : main_font;
++}
++
++static int ui_fb_width(TTF_Font *main_font, int px, const char *s)
++{
++    char run[1100];
++    int total = 0, w, h;
++
++    while (*s) {
++        TTF_Font *f = ui_fb_run(main_font, px, &s, run, sizeof(run));
++
++        if (!TTF_SizeUTF8(f, run, &w, &h))
++            total += w;
++    }
++    return total;
++}
++
++/* One line as one surface, as high as the main font's lines, all stretches on the same baseline */
++static SDL_Surface *ui_fb_render(TTF_Font *main_font, int px, const char *s)
++{
++    SDL_Color white = { 255, 255, 255, 255 };
++    SDL_Surface *out, *sf;
++    char run[1100];
++    const char *p = s;
++    int x = 0, total;
++    TTF_Font *f = ui_fb_run(main_font, px, &p, run, sizeof(run));
++
++    if (!*p && f == main_font)
++        return TTF_RenderUTF8_Blended(main_font, s, white);
++    total = ui_fb_width(main_font, px, s);
++    out = total > 0 ? SDL_CreateRGBSurfaceWithFormat(0, total, TTF_FontHeight(main_font), 32, SDL_PIXELFORMAT_ARGB8888) : NULL;
++    if (!out)
++        return NULL;
++    for (p = s; *p; ) {
++        f = ui_fb_run(main_font, px, &p, run, sizeof(run));
++        sf = TTF_RenderUTF8_Blended(f, run, white);
++        if (sf) {
++            SDL_Rect dst = { x, TTF_FontAscent(main_font) - TTF_FontAscent(f), sf->w, sf->h };
++
++            x += sf->w;
++            SDL_SetSurfaceBlendMode(sf, SDL_BLENDMODE_NONE);
++            SDL_BlitSurface(sf, NULL, out, &dst);
++            SDL_FreeSurface(sf);
++        }
++    }
++    return out;
++}
++
 +/* A texture with the text drawn in white (kept in a small cache). NULL if there is no font. */
 +static SDL_Texture *ui_text_tex(const char *s, int px, int *w, int *h)
 +{
 +    TTF_Font *font = ui_font(px);
-+    SDL_Color white = { 255, 255, 255, 255 };
 +    SDL_Surface *surf;
 +    int i;
 +
@@ -3469,7 +3649,7 @@
 +            *h = ui_tc[i].h;
 +            return ui_tc[i].tex;
 +        }
-+    surf = TTF_RenderUTF8_Blended(font, s, white);
++    surf = ui_fb_render(font, px, s);           /* v101d */
 +    if (!surf)
 +        return NULL;
 +    i = ui_tc_next;
@@ -3488,11 +3668,10 @@
 +/* Width of a text in pixels */
 +static int ui_text_width(const char *s, int px)
 +{
-+    int w = 0, h = 0;
 +    TTF_Font *font = ui_font(px);
 +
-+    if (font && TTF_SizeUTF8(font, s, &w, &h) == 0)
-+        return w;
++    if (font)
++        return ui_fb_width(font, px, s);        /* v101d */
 +    return (int)strlen(s) * 8 * (px < 20 ? 1 : 2);      /* pixel font */
 +}
 +
@@ -3946,7 +4125,7 @@
 +        break;
 +    }
 +}
- 
++
 +static float ui_ic_dist(const UiStroke *s, float px, float py)
 +{
 +    if (!s->arc) {
@@ -3985,7 +4164,7 @@
 +    SDL_Surface *surf;
 +    int slot, x, y, k, free_slot = -1;
 +    const float hw = 0.88f;                     /* half the stroke width, in grid units */
-+
+ 
 +    if (id < 0 || id >= UI_IC_N || size < 8 || size > 64)
 +        return NULL;
 +    for (slot = 0; slot < 4; slot++) {
@@ -9464,187 +9643,6 @@
 +static int ui_stc_n;
 +static struct { SDL_Texture *tex; int w, h; } ui_stc[UI_ST_LINES];
 +
-+/* ---- v101c: a character the chosen font lacks is drawn with a system font that has it ---- */
-+#define UI_FB_PATHS 8
-+#define UI_FB_OPEN  16
-+#define UI_FB_SEEN  512
-+static char ui_fb_path[UI_FB_PATHS][512];
-+static int ui_fb_npath;
-+static struct { int path, px; unsigned used; TTF_Font *font; } ui_fb_open[UI_FB_OPEN];
-+static struct { Uint32 cp; int path; } ui_fb_seen[UI_FB_SEEN];     /* path + 1; -1 = no font has it */
-+static unsigned ui_fb_clock;
-+
-+static int ui_fb_has(TTF_Font *f, Uint32 cp)
-+{
-+#if SDL_TTF_VERSION_ATLEAST(2, 0, 18)
-+    return TTF_GlyphIsProvided32(f, cp) != 0;
-+#else
-+    return cp < 0x10000 && TTF_GlyphIsProvided(f, cp) != 0;
-+#endif
-+}
-+
-+static TTF_Font *ui_fb_load(int path, int px)
-+{
-+    int i, old = 0;
-+
-+    for (i = 0; i < UI_FB_OPEN; i++) {
-+        if (ui_fb_open[i].font && ui_fb_open[i].path == path && ui_fb_open[i].px == px) {
-+            ui_fb_open[i].used = ++ui_fb_clock;
-+            return ui_fb_open[i].font;
-+        }
-+        if (ui_fb_open[i].used < ui_fb_open[old].used)
-+            old = i;
-+    }
-+    if (ui_fb_open[old].font)
-+        TTF_CloseFont(ui_fb_open[old].font);
-+    ui_fb_open[old].font = TTF_OpenFont(ui_fb_path[path], px);
-+    ui_fb_open[old].path = path;
-+    ui_fb_open[old].px = px;
-+    ui_fb_open[old].used = ++ui_fb_clock;
-+    if (ui_fb_open[old].font)
-+        TTF_SetFontHinting(ui_fb_open[old].font, TTF_HINTING_LIGHT);
-+    return ui_fb_open[old].font;
-+}
-+
-+/* Ask fontconfig. Returns the place in ui_fb_path, or -1. */
-+static int ui_fb_find(Uint32 cp, int px)
-+{
-+    char cmd[320], line[512];
-+    FILE *p;
-+    int found = -1;
-+
-+    if (ui_fb_npath >= UI_FB_PATHS)
-+        return -1;
-+    snprintf(cmd, sizeof(cmd), "{ fc-match -f '%%{file}\\n' 'sans-serif:charset=%x:color=false'; "
-+             "fc-list -f '%%{file}\\n' ':charset=%x:color=false'; } 2>/dev/null", (unsigned)cp, (unsigned)cp);
-+    p = popen(cmd, "r");
-+    if (!p)
-+        return -1;
-+    while (found < 0 && fgets(line, sizeof(line), p)) {
-+        TTF_Font *f;
-+
-+        line[strcspn(line, "\n")] = 0;
-+        snprintf(ui_fb_path[ui_fb_npath], sizeof(ui_fb_path[0]), "%s", line);
-+        f = TTF_OpenFont(line, px);
-+        if (f) {
-+            if (ui_fb_has(f, cp))
-+                found = ui_fb_npath++;
-+            TTF_CloseFont(f);
-+        }
-+    }
-+    pclose(p);
-+    return found;
-+}
-+
-+static TTF_Font *ui_fb_for(TTF_Font *main_font, int px, Uint32 cp)
-+{
-+    unsigned h = cp % UI_FB_SEEN;
-+    TTF_Font *f;
-+    int i, path = -1;
-+
-+    if (ui_fb_has(main_font, cp))
-+        return main_font;
-+    if (ui_fb_seen[h].cp == cp && ui_fb_seen[h].path) {
-+        path = ui_fb_seen[h].path - 1;
-+    } else {
-+        for (i = 0; i < ui_fb_npath && path < 0; i++)     /* the fonts found before, first */
-+            if ((f = ui_fb_load(i, px)) && ui_fb_has(f, cp))
-+                path = i;
-+        if (path < 0)
-+            path = ui_fb_find(cp, px);
-+        ui_fb_seen[h].cp = cp;
-+        ui_fb_seen[h].path = path < 0 ? -1 : path + 1;
-+    }
-+    f = path < 0 ? NULL : ui_fb_load(path, px);
-+    return f ? f : main_font;
-+}
-+
-+static Uint32 ui_fb_next(const char **s)
-+{
-+    const unsigned char *p = (const unsigned char *)*s;
-+    int n = p[0] >= 0xf0 ? 3 : p[0] >= 0xe0 ? 2 : p[0] >= 0xc0 ? 1 : 0;
-+    Uint32 cp = n ? p[0] & (0x3f >> n) : p[0];
-+
-+    for (p++; n && (*p & 0xc0) == 0x80; n--, p++)
-+        cp = cp << 6 | (*p & 0x3f);
-+    *s = (const char *)p;
-+    return cp;
-+}
-+
-+/* The next stretch of s that one font draws. Spaces and combining marks stay with the stretch. */
-+static TTF_Font *ui_fb_run(TTF_Font *main_font, int px, const char **s, char *run, size_t size)
-+{
-+    const char *start = *s, *p = *s, *q;
-+    TTF_Font *font = NULL, *f;
-+    size_t n;
-+
-+    while (*p) {
-+        Uint32 cp;
-+
-+        q = p;
-+        cp = ui_fb_next(&q);
-+        if (!(font && (cp == ' ' || cp == 0x200c || cp == 0x200d || (cp >= 0x300 && cp < 0x370)))) {
-+            f = ui_fb_for(main_font, px, cp);
-+            if (font && f != font)
-+                break;
-+            font = f;
-+        }
-+        if ((size_t)(q - start) >= size)
-+            break;
-+        p = q;
-+    }
-+    n = p - start;
-+    memcpy(run, start, n);
-+    run[n] = 0;
-+    *s = p;
-+    return font ? font : main_font;
-+}
-+
-+static int ui_fb_width(TTF_Font *main_font, int px, const char *s)
-+{
-+    char run[1100];
-+    int total = 0, w, h;
-+
-+    while (*s) {
-+        TTF_Font *f = ui_fb_run(main_font, px, &s, run, sizeof(run));
-+
-+        if (!TTF_SizeUTF8(f, run, &w, &h))
-+            total += w;
-+    }
-+    return total;
-+}
-+
-+/* One line as one surface, as high as the main font's lines, all stretches on the same baseline */
-+static SDL_Surface *ui_fb_render(TTF_Font *main_font, int px, const char *s)
-+{
-+    SDL_Color white = { 255, 255, 255, 255 };
-+    SDL_Surface *out, *sf;
-+    char run[1100];
-+    const char *p = s;
-+    int x = 0, total;
-+    TTF_Font *f = ui_fb_run(main_font, px, &p, run, sizeof(run));
-+
-+    if (!*p && f == main_font)
-+        return TTF_RenderUTF8_Blended(main_font, s, white);
-+    total = ui_fb_width(main_font, px, s);
-+    out = total > 0 ? SDL_CreateRGBSurfaceWithFormat(0, total, TTF_FontHeight(main_font), 32, SDL_PIXELFORMAT_ARGB8888) : NULL;
-+    if (!out)
-+        return NULL;
-+    for (p = s; *p; ) {
-+        f = ui_fb_run(main_font, px, &p, run, sizeof(run));
-+        sf = TTF_RenderUTF8_Blended(f, run, white);
-+        if (sf) {
-+            SDL_Rect dst = { x, TTF_FontAscent(main_font) - TTF_FontAscent(f), sf->w, sf->h };
-+
-+            x += sf->w;
-+            SDL_SetSurfaceBlendMode(sf, SDL_BLENDMODE_NONE);
-+            SDL_BlitSurface(sf, NULL, out, &dst);
-+            SDL_FreeSurface(sf);
-+        }
-+    }
-+    return out;
-+}
-+
 +static void ui_st_line(TTF_Font *font, int px, const char *s)
 +{
 +    SDL_Surface *sf;
@@ -9690,6 +9688,49 @@
 +    return f;
 +}
 +
++/* v101d: Chinese and Japanese characters: a line may break between any two */
++static int ui_st_wide(Uint32 c)
++{
++    return (c >= 0x2e80 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xff9f) || (c >= 0x20000 && c <= 0x3ffff);
++}
++
++/* Closing marks that must not start a line */
++static int ui_st_closing(Uint32 c)
++{
++    static const Uint32 m[] = { 0x3001, 0x3002, 0x3009, 0x300b, 0x300d, 0x300f, 0x3011, 0x30fc,
++                                0xff01, 0xff09, 0xff0c, 0xff0e, 0xff1a, 0xff1b, 0xff1f };
++    int i;
++
++    for (i = 0; i < (int)(sizeof(m) / sizeof(m[0])); i++)
++        if (m[i] == c)
++            return 1;
++    return 0;
++}
++
++/* The bytes of the next piece of w that stays on one line: a word, or one wide character with the closing marks after it */
++static size_t ui_st_piece(const char *w)
++{
++    const char *p = w, *q;
++    Uint32 c = ui_fb_next(&p);
++
++    if (ui_st_wide(c)) {
++        while (*p) {
++            q = p;
++            if (!ui_st_closing(ui_fb_next(&q)))
++                break;
++            p = q;
++        }
++        return p - w;
++    }
++    while (*p && *p != ' ') {
++        q = p;
++        if (ui_st_wide(ui_fb_next(&q)))
++            break;
++        p = q;
++    }
++    return p - w;
++}
++
 +/* Break the text into lines that fit maxw (at the spaces), one texture per line. Returns 0 if there was no font: the lines that
 +   are on then stay as they were (v101a). */
 +static int ui_st_layout(const char *text, int px, int maxw)
@@ -9697,7 +9738,7 @@
 +    TTF_Font *font = ui_st_font(px);
 +    char par[1024], line[1024], trial[1100];
 +    const char *p = text, *w;
-+    int i;
++    int i, gap;
 +
 +    if (!font)
 +        return 0;
@@ -9713,11 +9754,11 @@
 +        if (*p == '\n')
 +            p++;
 +        line[0] = 0;
++        gap = 0;                                /* v101d: was there a space before this piece */
 +        for (w = par; *w; ) {
-+            const char *sp = strchr(w, ' ');
-+            size_t wl = sp ? (size_t)(sp - w) : strlen(w);
++            size_t wl = ui_st_piece(w);
 +
-+            snprintf(trial, sizeof(trial), "%s%s%.*s", line, line[0] ? " " : "", (int)wl, w);
++            snprintf(trial, sizeof(trial), "%s%s%.*s", line, line[0] && gap ? " " : "", (int)wl, w);
 +            if (line[0] && ui_fb_width(font, px, trial) > maxw) {
 +                ui_st_line(font, px, line);     /* it does not fit: the line so far is done, the word starts the next */
 +                line[0] = 0;
@@ -9725,6 +9766,7 @@
 +            }
 +            snprintf(line, sizeof(line), "%.1023s", trial);   /* v100k: cap at the size of line */
 +            w += wl;
++            gap = *w == ' ';
 +            while (*w == ' ')
 +                w++;
 +        }
@@ -19102,7 +19144,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +20323,14 @@
+@@ -1456,9 +20365,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -19117,7 +19159,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +20339,20 @@
+@@ -1467,6 +20381,20 @@
      }
  }
  
@@ -19138,7 +19180,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +20380,11 @@
+@@ -1494,9 +20422,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -19153,7 +19195,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +20469,7 @@
+@@ -1581,7 +20511,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -19162,7 +19204,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +20487,12 @@
+@@ -1599,9 +20529,12 @@
              if (is->paused)
                  goto display;
  
@@ -19176,7 +19218,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +20511,7 @@
+@@ -1620,7 +20553,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -19185,7 +19227,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1638,10 +20529,10 @@
+@@ -1638,10 +20571,10 @@
                          sp2 = NULL;
  
                      if (sp->serial != is->subtitleq.serial
@@ -19199,7 +19241,7 @@
                              int i;
                              for (i = 0; i < sp->sub.num_rects; i++) {
                                  AVSubtitleRect *sub_rect = sp->sub.rects[i];
-@@ -1757,6 +20648,30 @@
+@@ -1757,6 +20690,30 @@
      return 0;
  }
  
@@ -19230,7 +19272,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +20687,11 @@
+@@ -1772,6 +20729,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -19242,7 +19284,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +20961,11 @@
+@@ -2041,6 +21003,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -19254,7 +19296,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2049,7 +20974,10 @@
+@@ -2049,7 +21016,10 @@
                                     frame->format, frame->ch_layout.nb_channels)    ||
                      av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
                      is->audio_filter_src.freq           != frame->sample_rate ||
@@ -19266,7 +19308,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,10 +20995,40 @@
+@@ -2067,10 +21037,40 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -19309,7 +19351,7 @@
              if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
                  goto the_end;
  
-@@ -2081,6 +21039,12 @@
+@@ -2081,6 +21081,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -19322,7 +19364,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2231,7 +21195,7 @@
+@@ -2231,7 +21237,7 @@
  
          pts = 0;
  
@@ -19331,7 +19373,7 @@
              if (sp->sub.pts != AV_NOPTS_VALUE)
                  pts = sp->sub.pts / (double)AV_TIME_BASE;
              sp->pts = pts;
-@@ -2410,9 +21374,10 @@
+@@ -2410,9 +21416,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -19343,7 +19385,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +21395,7 @@
+@@ -2430,7 +21437,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -19352,7 +19394,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2442,7 +21407,7 @@
+@@ -2442,7 +21449,7 @@
                 is->audio_buf = NULL;
                 is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
             } else {
@@ -19361,7 +19403,7 @@
                     update_sample_display(is, (int16_t *)is->audio_buf, audio_size);
                 is->audio_buf_size = audio_size;
             }
-@@ -2451,12 +21416,24 @@
+@@ -2451,12 +21458,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -19388,7 +19430,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +21442,8 @@
+@@ -2465,7 +21484,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -19398,7 +19440,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +21647,8 @@
+@@ -2669,7 +21689,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -19408,7 +19450,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +21713,48 @@
+@@ -2734,6 +21755,48 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -19457,7 +19499,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +21870,7 @@
+@@ -2849,6 +21912,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -19465,7 +19507,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +21968,10 @@
+@@ -2946,6 +22010,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -19476,7 +19518,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +21991,19 @@
+@@ -2965,6 +22033,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -19496,7 +19538,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +22039,14 @@
+@@ -3000,8 +22081,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -19513,7 +19555,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +22102,11 @@
+@@ -3057,6 +22144,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -19525,7 +19567,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +22161,17 @@
+@@ -3111,8 +22203,17 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -19544,7 +19586,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +22183,7 @@
+@@ -3124,7 +22225,7 @@
      return is;
  }
  
@@ -19553,7 +19595,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +22262,83 @@
+@@ -3203,13 +22304,83 @@
  }
  
  
@@ -19639,7 +19681,7 @@
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +22350,5182 @@
+@@ -3221,24 +22392,5182 @@
      }
  }
  
@@ -24825,7 +24867,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +27553,4321 @@
+@@ -3266,6 +27595,4320 @@
  }
  
  /* handle an event sent by the GUI */
@@ -25697,7 +25739,6 @@
 +static SDL_Texture *ui_pip_text(Tab *t, const char *s, int px, int *tw, int *th)
 +{
 +    TTF_Font *font = ui_font(px);
-+    SDL_Color white = { 255, 255, 255, 255 };
 +    SDL_Surface *surf;
 +    int i;
 +
@@ -25709,7 +25750,7 @@
 +            *th = t->pipx.tx[i].h;
 +            return t->pipx.tx[i].tex;
 +        }
-+    surf = TTF_RenderUTF8_Blended(font, s, white);
++    surf = ui_fb_render(font, px, s);           /* v101d */
 +    if (!surf)
 +        return NULL;
 +    i = t->pipx.tx_next;
@@ -29147,7 +29188,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +31876,110 @@
+@@ -3274,86 +31917,110 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -29308,7 +29349,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +31996,86 @@
+@@ -3370,40 +32037,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -29407,7 +29448,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +32112,23 @@
+@@ -3440,9 +32153,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -29431,7 +29472,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +32138,32 @@
+@@ -3452,9 +32179,32 @@
              }
              break;
          case SDL_QUIT:
@@ -29465,7 +29506,7 @@
          default:
              break;
          }
-@@ -3524,17 +32233,70 @@
+@@ -3524,17 +32274,70 @@
      return 0;
  }
  
@@ -29543,7 +29584,7 @@
  
      return 0;
  }
-@@ -3678,13 +32440,7 @@
+@@ -3678,13 +32481,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -29558,7 +29599,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +32456,35 @@
+@@ -3700,13 +32497,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -29595,7 +29636,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +32495,155 @@
+@@ -3717,40 +32536,155 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
