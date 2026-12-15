@@ -4869,6 +4869,7 @@ enum { UI_IC_OPEN, UI_IC_FOLDER, UI_IC_FILE, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR
        UI_IC_TSIZE,                             /* v76 */
        UI_IC_SPEED,                             /* v93 */
        UI_IC_HOME, UI_IC_PIP, UI_IC_PLUS,       /* v96 */
+       UI_IC_EQ, UI_IC_SUBS, UI_IC_CLOCK, UI_IC_LYRICS,     /* v101i */
        UI_IC_N };
 #define UI_IC_MAXS 80
 typedef struct { float a, b, c, d, e, f; int arc; } UiStroke;       /* a line (a,b to c,d) or an arc (centre a,b, radius c, angles e to f) */
@@ -5185,6 +5186,31 @@ static void ui_icon_build(int id)
     case UI_IC_PLUS:                            /* v96 */
         ic_seg(12, 5, 12, 19);
         ic_seg(5, 12, 19, 12);
+        break;
+    case UI_IC_EQ:                              /* v101i: four level bars of different heights (no knobs) */
+        ic_seg(5, 19, 5, 13);
+        ic_seg(9.67f, 19, 9.67f, 5);
+        ic_seg(14.33f, 19, 14.33f, 9);
+        ic_seg(19, 19, 19, 15);
+        break;
+    case UI_IC_SUBS:                            /* v101i: a caption box with two lines of text */
+        ic_rrect(3, 5, 18, 14, 3);
+        ic_seg(7, 10, 10.5f, 10);
+        ic_seg(13, 10, 17, 10);
+        ic_seg(7, 14, 12, 14);
+        ic_seg(14.5f, 14, 17, 14);
+        break;
+    case UI_IC_CLOCK:                           /* v101i: for the delay and timing rows */
+        ic_arc(12, 12, 8.5f, 0, 360);
+        ic_seg(12, 7.5f, 12, 12);
+        ic_seg(12, 12, 15.2f, 14);
+        break;
+    case UI_IC_LYRICS:                          /* v101i: a speech bubble with two lines */
+        ic_rrect(3, 4.5f, 18, 12.5f, 3);
+        ic_seg(8, 17, 8, 20.5f);
+        ic_seg(8, 20.5f, 12.5f, 17);
+        ic_seg(7.5f, 9, 16.5f, 9);
+        ic_seg(7.5f, 12.5f, 13, 12.5f);
         break;
     case UI_IC_MOON:
         ic_arc(12, 12, 9, 5, 265);
@@ -11631,6 +11657,12 @@ static void ui_pb_transport(const SDL_Rect *r, int mx, int my)
         ui_pill(&fill);
 }
 
+/* v101i: the small icon before the name of a row (the sliders have had one since v93); the name then starts UI_Q_ICW further right */
+static void ui_pb_icon(const SDL_Rect *r, int id, int hot)
+{
+    ui_icon(id, r->x + 20, r->y + r->h / 2, 18, 240, 240, 240, hot ? 255 : 190);
+}
+
 /* A track row: the name on the left, the stream that is on at the right. A click switches to the next stream. */
 static void ui_pb_track(const SDL_Rect *r, int type, int hot)
 {
@@ -11642,12 +11674,13 @@ static void ui_pb_track(const SDL_Rect *r, int type, int hot)
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
         ui_pill(&b);
     }
-    ui_label(r->x + 20, cy, type == UI_PB_AUDIO ? "Audio track" : type == UI_PB_VIDEO ? "Video track" : "Subtitles", 18, 240, 240, 240,
+    ui_pb_icon(r, type == UI_PB_AUDIO ? UI_IC_MUSIC : type == UI_PB_VIDEO ? UI_IC_VIDEO : UI_IC_SUBS, hot);       /* v101i */
+    ui_label(r->x + 20 + UI_Q_ICW, cy, type == UI_PB_AUDIO ? "Audio track" : type == UI_PB_VIDEO ? "Video track" : "Subtitles", 18, 240, 240, 240,
              hot ? 255 : 220);
     if (!cur_tab->is)
         return;
     ui_pb_track_text(cur_tab->is, ui_pb_avtype(type), val, sizeof(val));
-    ui_fit_text(val, 16, r->w - 40 - ui_text_width("Video track", 18) - 34);
+    ui_fit_text(val, 16, r->w - 40 - UI_Q_ICW - ui_text_width("Video track", 18) - 34);
     ui_label(r->x + r->w - 20 - ui_text_width(val, 16) - (type == UI_PB_SUB ? 18 : 0), cy, val, 16, 200, 200, 200, 230);
     if (type == UI_PB_SUB)
         ui_label(r->x + r->w - 24, cy, "\xe2\x80\xba", 18, 200, 200, 200, 230);
@@ -11720,7 +11753,8 @@ static void ui_pb_extra(const SDL_Rect *r, int type, int hot)
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
         ui_pill(&b);
     }
-    ui_label(r->x + 20, cy, type == UI_PB_STSIZE ? "Subtitle size" : type == UI_PB_STDLY ? "Subtitle delay" :
+    ui_pb_icon(r, type == UI_PB_STSIZE ? UI_IC_TSIZE : type == UI_PB_LYON ? UI_IC_LYRICS : UI_IC_CLOCK, hot);     /* v101i */
+    ui_label(r->x + 20 + UI_Q_ICW, cy, type == UI_PB_STSIZE ? "Subtitle size" : type == UI_PB_STDLY ? "Subtitle delay" :
              type == UI_PB_LYON ? "Show lyrics" : "Lyrics timing", 18, 240, 240, 240, hot ? 255 : 220);
     if (type == UI_PB_STSIZE) {
         const char *v = ui_st_sizes[av_clip(cfg_sub_size, 0, 3)];
@@ -11942,7 +11976,8 @@ static void ui_eq_row(const SDL_Rect *r, int hot)       /* the row of the Playba
     int cy = r->y + r->h / 2;
     const char *v = cfg_eq_on ? ui_eq_preset_name[av_clip(cfg_eq_preset, 0, UI_EQ_P - 1)] : "Off";
 
-    ui_label(r->x + 20, cy, "Equaliser", 18, 240, 240, 240, hot ? 255 : 220);
+    ui_pb_icon(r, UI_IC_EQ, hot);                       /* v101i */
+    ui_label(r->x + 20 + UI_Q_ICW, cy, "Equaliser", 18, 240, 240, 240, hot ? 255 : 220);
     ui_label(r->x + r->w - 44 - ui_text_width(v, 16), cy, v, 16, 200, 200, 200, 230);
     ui_chevron(r->x + r->w - 22, cy, hot ? 255 : 170);
 }
@@ -11952,7 +11987,8 @@ static void ui_eq_head(const SDL_Rect *r, int hot)      /* the name and the On /
     SDL_Rect sw, kn;
     int cy = r->y + r->h / 2;
 
-    ui_label(r->x + 20, cy, "Equaliser", 18, 240, 240, 240, hot ? 255 : 220);
+    ui_pb_icon(r, UI_IC_EQ, hot);                       /* v101i */
+    ui_label(r->x + 20 + UI_Q_ICW, cy, "Equaliser", 18, 240, 240, 240, hot ? 255 : 220);
     sw.w = 40;
     sw.h = 20;
     sw.x = r->x + r->w - 20 - sw.w;
@@ -12010,57 +12046,132 @@ static void ui_eq_pre_click(const SDL_Rect *r, int row, int x)
 /* v101h: the response curve. The ten bands are worked out like the equalizer filter does it (the same peaking biquad as
    ui_eq_preamp, one octave wide), at 48 kHz, and the sum in dB is drawn on the same +-12 dB scale as the bars. Between the
    band centres the frequency runs on a log scale, so the curve passes through the middle of every bar. */
-static void ui_eq_curve(int x0, int cw, int top, int bot, int on)
+/* v101i: the curve is an anti-aliased line. Every pixel near it gets the share of it the line covers (the line is 1.8 px thick), so the
+   edges are smooth and nothing is sharpened or blurred on top. The picture is made once for a set of gains and kept as a texture, so
+   drawing it costs one copy per frame. The maths is the one of v101h: ten peaking filters added in dB, on a log scale between the bands. */
+typedef struct { int g[UI_EQ_N], cw, h; } UiEqCurveKey;
+
+static void ui_eq_curve_alpha(int cw, int h, int pad, Uint8 *al, int w, int ht)
 {
-    const double rate = 48000.0;
-    double b0[UI_EQ_N], b2[UI_EQ_N], a0[UI_EQ_N], a2[UI_EQ_N], c1[UI_EQ_N];
-    int act[UI_EQ_N], any = 0, i, x, px = 0, py = 0, have = 0, wid = cw * UI_EQ_N;
+    const double rate = 48000.0, hw = 0.9;
+    double b0[UI_EQ_N], b2[UI_EQ_N], a0[UI_EQ_N], a2[UI_EQ_N], c1[UI_EQ_N], *ys;
+    int act[UI_EQ_N], i, x, s, wid = cw * UI_EQ_N;
 
     for (i = 0; i < UI_EQ_N; i++) {
-        double w0, al, A;
+        double w0, al2, A;
 
         act[i] = 0;
         if (!ui_eq_g[i])
             continue;
         w0 = 2.0 * M_PI * ui_eq_hz[i] / rate;
-        al = sin(w0) * sinh(M_LN2 / 2.0 * w0 / sin(w0));
+        al2 = sin(w0) * sinh(M_LN2 / 2.0 * w0 / sin(w0));
         A = pow(10.0, ui_eq_g[i] / 400.0);
-        b0[i] = 1.0 + al * A;
-        b2[i] = 1.0 - al * A;
-        a0[i] = 1.0 + al / A;
-        a2[i] = 1.0 - al / A;
+        b0[i] = 1.0 + al2 * A;
+        b2[i] = 1.0 - al2 * A;
+        a0[i] = 1.0 + al2 / A;
+        a2[i] = 1.0 - al2 / A;
         c1[i] = -2.0 * cos(w0);
         act[i] = 1;
-        any = 1;
     }
-    if (!any)                                   /* flat: the 0 dB line is the curve */
+    ys = av_malloc_array(wid + 1, sizeof(*ys));
+    if (!ys)
         return;
-    SDL_SetRenderDrawColor(renderer, 245, 245, 245, on ? 235 : 110);
-    for (x = 0; x <= wid; x += 2) {
-        double pos = ((double)x - cw / 2.0) / cw, fr, f, w, db = 0.0;
-        int seg = av_clip((int)floor(pos), 0, UI_EQ_N - 2), y;
+    for (x = 0; x <= wid; x++) {                /* one point for every pixel column: the height of the curve, in the picture */
+        double pos = ((double)x - cw / 2.0) / cw, fr, f, wr, db = 0.0;
+        int seg = av_clip((int)floor(pos), 0, UI_EQ_N - 2);
 
         fr = pos - seg;
         f = ui_eq_hz[seg] * pow((double)ui_eq_hz[seg + 1] / ui_eq_hz[seg], fr);
-        w = 2.0 * M_PI * f / rate;
+        wr = 2.0 * M_PI * f / rate;
         for (i = 0; i < UI_EQ_N; i++) {
             double num, den;
 
             if (!act[i])
                 continue;
-            num = b0[i] * b0[i] + c1[i] * c1[i] + b2[i] * b2[i] + 2.0 * c1[i] * (b0[i] + b2[i]) * cos(w) + 2.0 * b0[i] * b2[i] * cos(2.0 * w);
-            den = a0[i] * a0[i] + c1[i] * c1[i] + a2[i] * a2[i] + 2.0 * c1[i] * (a0[i] + a2[i]) * cos(w) + 2.0 * a0[i] * a2[i] * cos(2.0 * w);
+            num = b0[i] * b0[i] + c1[i] * c1[i] + b2[i] * b2[i] + 2.0 * c1[i] * (b0[i] + b2[i]) * cos(wr) + 2.0 * b0[i] * b2[i] * cos(2.0 * wr);
+            den = a0[i] * a0[i] + c1[i] * c1[i] + a2[i] * a2[i] + 2.0 * c1[i] * (a0[i] + a2[i]) * cos(wr) + 2.0 * a0[i] * a2[i] * cos(2.0 * wr);
             db += 10.0 * log10(num / den);
         }
-        y = top + (int)((bot - top) * (12.0 - av_clipd(db, -12.0, 12.0)) / 24.0 + 0.5);
-        if (have) {
-            SDL_RenderDrawLine(renderer, px, py, x0 + x, y);
-            SDL_RenderDrawLine(renderer, px, py + 1, x0 + x, y + 1);
-        }
-        px = x0 + x;
-        py = y;
-        have = 1;
+        ys[x] = h * (12.0 - av_clipd(db, -12.0, 12.0)) / 24.0 + 0.5 + pad;
     }
+    for (s = 0; s < wid; s++) {                 /* every piece between two points: the pixels near it get their share */
+        double xa = s + 0.5 + pad, ya = ys[s], yb = ys[s + 1], vx = 1.0, vy = yb - ya, l2 = vx * vx + vy * vy;
+        int r0 = (int)floor(FFMIN(ya, yb) - hw - 1.0), r1 = (int)ceil(FFMAX(ya, yb) + hw + 1.0), c, rr;
+
+        for (c = s + pad; c <= s + 1 + pad && c < w; c++)
+            for (rr = FFMAX(r0, 0); rr <= r1 && rr < ht; rr++) {
+                double px = c + 0.5, py = rr + 0.5, t = av_clipd(((px - xa) * vx + (py - ya) * vy) / l2, 0.0, 1.0);
+                double dx = px - (xa + t * vx), dy = py - (ya + t * vy);
+                double cov = av_clipd(hw + 0.5 - sqrt(dx * dx + dy * dy), 0.0, 1.0);
+                Uint8 v = (Uint8)(cov * 255.0 + 0.5);
+
+                if (v > al[rr * w + c])
+                    al[rr * w + c] = v;
+            }
+    }
+    av_free(ys);
+}
+
+static void ui_eq_curve(int x0, int cw, int top, int bot, int on)
+{
+    static SDL_Texture *tex;
+    static UiEqCurveKey key;
+    static int tw, th;
+    const int pad = 3;
+    UiEqCurveKey now;
+    int i, any = 0, h = bot - top, r = 245, g = 245, b = 245, a;
+    SDL_Rect dst;
+
+    for (i = 0; i < UI_EQ_N; i++)
+        if (ui_eq_g[i])
+            any = 1;
+    if (!any || cw < 1 || h < 2)                /* flat: the 0 dB line is the curve */
+        return;
+    memset(&now, 0, sizeof(now));
+    memcpy(now.g, ui_eq_g, sizeof(now.g));
+    now.cw = cw;
+    now.h = h;
+    if (!tex || memcmp(&now, &key, sizeof(now))) {      /* the gains or the size changed: make the picture again */
+        SDL_Surface *surf = NULL;
+        Uint8 *al;
+        int x, y;
+
+        if (tex) {
+            SDL_DestroyTexture(tex);
+            tex = NULL;
+        }
+        tw = cw * UI_EQ_N + 1 + 2 * pad;
+        th = h + 1 + 2 * pad;
+        al = av_mallocz((size_t)tw * th);
+        if (al)
+            surf = SDL_CreateRGBSurfaceWithFormat(0, tw, th, 32, SDL_PIXELFORMAT_ARGB8888);
+        if (surf) {
+            ui_eq_curve_alpha(cw, h, pad, al, tw, th);
+            for (y = 0; y < th; y++) {
+                Uint32 *row = (Uint32 *)((Uint8 *)surf->pixels + y * surf->pitch);
+
+                for (x = 0; x < tw; x++)
+                    row[x] = ((Uint32)al[y * tw + x] << 24) | 0x00FFFFFFu;
+            }
+            tex = SDL_CreateTextureFromSurface(renderer, surf);
+            if (tex)
+                SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+            SDL_FreeSurface(surf);
+        }
+        av_free(al);
+        key = now;
+    }
+    if (!tex)
+        return;
+    ui_ink(&r, &g, &b);                         /* dark on the light glass, like the icons */
+    a = av_clip((int)((on ? 235 : 110) * ui_fade), 0, 255);
+    SDL_SetTextureColorMod(tex, r, g, b);
+    SDL_SetTextureAlphaMod(tex, a);
+    dst.x = x0 - pad;
+    dst.y = top - pad;
+    dst.w = tw;
+    dst.h = th;
+    SDL_RenderCopy(renderer, tex, NULL, &dst);
 }
 
 static void ui_eq_bands(const SDL_Rect *r, int mx, int my)  /* the ten bars, the dB above and the Hz below */
@@ -12110,7 +12221,8 @@ static void ui_eq_bands(const SDL_Rect *r, int mx, int my)  /* the ten bars, the
 
 static void ui_eq_back(const SDL_Rect *r, int hot)
 {
-    ui_label(r->x + 20, r->y + r->h / 2, "Back to Playback", 18, 240, 240, 240, hot ? 255 : 210);
+    ui_pb_icon(r, UI_IC_CHEV_L, hot);                   /* v101i */
+    ui_label(r->x + 20 + UI_Q_ICW, r->y + r->h / 2, "Back to Playback", 18, 240, 240, 240, hot ? 255 : 210);
 }
 
 static void ui_pb_draw(int ww, int wh)
@@ -12179,7 +12291,8 @@ static void ui_pb_draw(int ww, int wh)
             break;
         case UI_PB_STLOAD:
             ui_st_pick_row(&r, -3, hot);
-            ui_label(r.x + 34, r.y + r.h / 2, cur_tab->is && ui_st_real_video(cur_tab->is) ? "Load subtitle file\xe2\x80\xa6" : "Load lyrics file\xe2\x80\xa6", 17, 240, 240, 240, hot ? 255 : 200);
+            ui_pb_icon(&r, UI_IC_FILE, hot);                    /* v101i */
+            ui_label(r.x + 20 + UI_Q_ICW, r.y + r.h / 2, cur_tab->is && ui_st_real_video(cur_tab->is) ? "Load subtitle file\xe2\x80\xa6" : "Load lyrics file\xe2\x80\xa6", 18, 240, 240, 240, hot ? 255 : 220);
             break;
         default:                                /* the track rows */
             ui_pb_track(&r, rows[i].type, hot);

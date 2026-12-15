@@ -1,5 +1,10 @@
 # Changelog
 
+## v101i
+
+- Equaliser: the response curve is now drawn as an anti-aliased line (~1.8 px thick with smooth edges), rendered once per set of gains and cached as a texture instead of sharpened or glowed per frame.
+- Playback: added subtle icons before the remaining Playback rows — Equaliser (row and card), Subtitles, Load subtitle/lyrics file, Subtitle delay, Show lyrics, Lyrics timing, Audio track, Video track, and Back to Playback — matching the sliders and aligning their labels cleanly.
+
 ## v101h
 
 - Equaliser: the bars fill from the bottom like a level meter, so a flat band fills up to the 0 dB line, boosts rise above it and cuts fall below it. No more short floating stubs for small gains.
