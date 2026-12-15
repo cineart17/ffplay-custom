@@ -1372,19 +1372,19 @@
 +    {
 +        int tiled = 0, cw = 0, ch = 0;
 +        SDL_Rect ub;
-+
-+        if (ui_shown_once && !is_full_screen && SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(cur_tab->window), &ub) == 0) {
-+            SDL_GetWindowSize(cur_tab->window, &cw, &ch);
-+            tiled = ch >= ub.h - 8 || cw >= ub.w - 8;       /* maximized or tiled by the window manager: its size stays */
-+        }
-+        if (!ui_shown_once && !screen_width && SDL_GetDisplayUsableBounds(0, &ub) == 0) {
-+            double k = FFMIN((ub.w * 0.7) / FFMAX(w, 1), (ub.h * 0.7) / FFMAX(h, 1));      /* v40: not almost the whole screen */
  
 -    SDL_SetWindowSize(window, w, h);
 -    SDL_SetWindowPosition(window, screen_left, screen_top);
 -    if (is_full_screen)
 -        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 -    SDL_ShowWindow(window);
++        if (ui_shown_once && !is_full_screen && SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(cur_tab->window), &ub) == 0) {
++            SDL_GetWindowSize(cur_tab->window, &cw, &ch);
++            tiled = ch >= ub.h - 8 || cw >= ub.w - 8;       /* maximized or tiled by the window manager: its size stays */
++        }
++        if (!ui_shown_once && !screen_width && SDL_GetDisplayUsableBounds(0, &ub) == 0) {
++            double k = FFMIN((ub.w * 0.7) / FFMAX(w, 1), (ub.h * 0.7) / FFMAX(h, 1));      /* v40: not almost the whole screen */
++
 +            if (k < 1.0) {
 +                w = (int)(w * k) & ~1;
 +                h = (int)(h * k) & ~1;
@@ -1413,7 +1413,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2545,17791 @@
+@@ -1341,19 +2545,17846 @@
      return 0;
  }
  
@@ -2301,7 +2301,7 @@
 +        stream_seek(is, ts, 0, 0);
 +    }
 +}
-+
+ 
 +
 +static void ui_apply(VideoState *is, int x, int final)
 +{
@@ -3961,7 +3961,7 @@
 +
 +        for (k = 0; k < 12; k++) {
 +            float x = 8.0f + k, y0 = 5.0f + k * 7.0f / 11.0f, y1 = 19.0f - k * 7.0f / 11.0f;
- 
++
 +            ic_seg(x, y0, x, y1);
 +        }
 +        break;
@@ -10711,8 +10711,8 @@
 +    is->force_refresh = 1;
 +}
 +
-+/* ----- v101: the equaliser card (a mode of the Playback side panel). Bars have no knobs: a thin track, a lighter fill from the 0 dB
-+   line, the track thickens under the mouse. A band snaps to whole dB with a detent at 0 (Shift: 0.1 dB); Ctrl moves the
++/* ----- v101: the equaliser card (a mode of the Playback side panel). Bars have no knobs: a thin track filled from the bottom like a level
++   meter (flat reaches the 0 dB line), a smooth curve of the whole result over the bars, the track thickens under the mouse. A band snaps to whole dB with a detent at 0 (Shift: 0.1 dB); Ctrl moves the
 +   neighbours as a bell; a double click puts one band back to 0. ----- */
 +static int ui_eq_drag = -1;             /* the band being dragged (-1 = none) */
 +static int ui_eq_base[UI_EQ_N];         /* the curve when the drag began: the bell is made from it */
@@ -10885,6 +10885,62 @@
 +        }
 +}
 +
++/* v101h: the response curve. The ten bands are worked out like the equalizer filter does it (the same peaking biquad as
++   ui_eq_preamp, one octave wide), at 48 kHz, and the sum in dB is drawn on the same +-12 dB scale as the bars. Between the
++   band centres the frequency runs on a log scale, so the curve passes through the middle of every bar. */
++static void ui_eq_curve(int x0, int cw, int top, int bot, int on)
++{
++    const double rate = 48000.0;
++    double b0[UI_EQ_N], b2[UI_EQ_N], a0[UI_EQ_N], a2[UI_EQ_N], c1[UI_EQ_N];
++    int act[UI_EQ_N], any = 0, i, x, px = 0, py = 0, have = 0, wid = cw * UI_EQ_N;
++
++    for (i = 0; i < UI_EQ_N; i++) {
++        double w0, al, A;
++
++        act[i] = 0;
++        if (!ui_eq_g[i])
++            continue;
++        w0 = 2.0 * M_PI * ui_eq_hz[i] / rate;
++        al = sin(w0) * sinh(M_LN2 / 2.0 * w0 / sin(w0));
++        A = pow(10.0, ui_eq_g[i] / 400.0);
++        b0[i] = 1.0 + al * A;
++        b2[i] = 1.0 - al * A;
++        a0[i] = 1.0 + al / A;
++        a2[i] = 1.0 - al / A;
++        c1[i] = -2.0 * cos(w0);
++        act[i] = 1;
++        any = 1;
++    }
++    if (!any)                                   /* flat: the 0 dB line is the curve */
++        return;
++    SDL_SetRenderDrawColor(renderer, 245, 245, 245, on ? 235 : 110);
++    for (x = 0; x <= wid; x += 2) {
++        double pos = ((double)x - cw / 2.0) / cw, fr, f, w, db = 0.0;
++        int seg = av_clip((int)floor(pos), 0, UI_EQ_N - 2), y;
++
++        fr = pos - seg;
++        f = ui_eq_hz[seg] * pow((double)ui_eq_hz[seg + 1] / ui_eq_hz[seg], fr);
++        w = 2.0 * M_PI * f / rate;
++        for (i = 0; i < UI_EQ_N; i++) {
++            double num, den;
++
++            if (!act[i])
++                continue;
++            num = b0[i] * b0[i] + c1[i] * c1[i] + b2[i] * b2[i] + 2.0 * c1[i] * (b0[i] + b2[i]) * cos(w) + 2.0 * b0[i] * b2[i] * cos(2.0 * w);
++            den = a0[i] * a0[i] + c1[i] * c1[i] + a2[i] * a2[i] + 2.0 * c1[i] * (a0[i] + a2[i]) * cos(w) + 2.0 * a0[i] * a2[i] * cos(2.0 * w);
++            db += 10.0 * log10(num / den);
++        }
++        y = top + (int)((bot - top) * (12.0 - av_clipd(db, -12.0, 12.0)) / 24.0 + 0.5);
++        if (have) {
++            SDL_RenderDrawLine(renderer, px, py, x0 + x, y);
++            SDL_RenderDrawLine(renderer, px, py + 1, x0 + x, y + 1);
++        }
++        px = x0 + x;
++        py = y;
++        have = 1;
++    }
++}
++
 +static void ui_eq_bands(const SDL_Rect *r, int mx, int my)  /* the ten bars, the dB above and the Hz below */
 +{
 +    int x0, cw, top, bot, mid, i, on = cfg_eq_on != 0;
@@ -10899,8 +10955,6 @@
 +    ln.y = mid;
 +    ln.w = cw * UI_EQ_N;
 +    ln.h = 1;
-+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 40);        /* the 0 dB line */
-+    SDL_RenderFillRect(renderer, &ln);
 +    for (i = 0; i < UI_EQ_N; i++) {
 +        int cx = x0 + i * cw + cw / 2, g = ui_eq_g[i];
 +        int hot = ui_eq_drag == i || (ui_eq_drag < 0 && mx >= x0 + i * cw && mx < x0 + (i + 1) * cw && my >= r->y && my < r->y + r->h);
@@ -10912,14 +10966,12 @@
 +        tr.h = bot - top;
 +        SDL_SetRenderDrawColor(renderer, 255, 255, 255, on ? 45 : 28);
 +        ui_pill(&tr);
-+        if (g) {
-+            fill.w = tr.w;
-+            fill.x = tr.x;
-+            fill.h = FFMAX(FFABS(ty - mid), fill.w);
-+            fill.y = g > 0 ? mid - fill.h : mid;
-+            SDL_SetRenderDrawColor(renderer, vr, vg, vb, on ? (hot ? 235 : 200) : 90);
-+            ui_pill(&fill);
-+        }
++        fill.w = tr.w;                                  /* v101h: from the bottom of the track up to the gain, like a level meter */
++        fill.x = tr.x;
++        fill.h = FFMAX(bot - ty, fill.w);
++        fill.y = bot - fill.h;
++        SDL_SetRenderDrawColor(renderer, vr, vg, vb, on ? (hot ? 235 : 200) : 90);
++        ui_pill(&fill);
 +        if (g == 0)
 +            snprintf(t, sizeof(t), "0");
 +        else if (g % 10 == 0)
@@ -10929,6 +10981,9 @@
 +        ui_label_c(cx, r->y + 10, t, 15, 240, 240, 240, hot ? 255 : (on ? 215 : 140));
 +        ui_label_c(cx, r->y + r->h - 10, ui_eq_hz_name[i], 15, 200, 200, 200, on ? 200 : 130);
 +    }
++    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 90);        /* v101h: the 0 dB line is a thin marker across the bars */
++    SDL_RenderFillRect(renderer, &ln);
++    ui_eq_curve(x0, cw, top, bot, on);
 +}
 +
 +static void ui_eq_back(const SDL_Rect *r, int hot)
@@ -19211,7 +19266,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +20432,14 @@
+@@ -1456,9 +20487,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -19226,7 +19281,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +20448,20 @@
+@@ -1467,6 +20503,20 @@
      }
  }
  
@@ -19247,7 +19302,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +20489,11 @@
+@@ -1494,9 +20544,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -19262,7 +19317,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +20578,7 @@
+@@ -1581,7 +20633,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -19271,7 +19326,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +20596,12 @@
+@@ -1599,9 +20651,12 @@
              if (is->paused)
                  goto display;
  
@@ -19285,7 +19340,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +20620,7 @@
+@@ -1620,7 +20675,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -19294,7 +19349,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1638,10 +20638,10 @@
+@@ -1638,10 +20693,10 @@
                          sp2 = NULL;
  
                      if (sp->serial != is->subtitleq.serial
@@ -19308,7 +19363,7 @@
                              int i;
                              for (i = 0; i < sp->sub.num_rects; i++) {
                                  AVSubtitleRect *sub_rect = sp->sub.rects[i];
-@@ -1757,6 +20757,30 @@
+@@ -1757,6 +20812,30 @@
      return 0;
  }
  
@@ -19339,7 +19394,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +20796,11 @@
+@@ -1772,6 +20851,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -19351,7 +19406,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +21070,11 @@
+@@ -2041,6 +21125,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -19363,7 +19418,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2049,7 +21083,10 @@
+@@ -2049,7 +21138,10 @@
                                     frame->format, frame->ch_layout.nb_channels)    ||
                      av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
                      is->audio_filter_src.freq           != frame->sample_rate ||
@@ -19375,7 +19430,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,10 +21104,40 @@
+@@ -2067,10 +21159,40 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -19418,7 +19473,7 @@
              if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
                  goto the_end;
  
-@@ -2081,6 +21148,12 @@
+@@ -2081,6 +21203,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -19431,7 +19486,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2231,7 +21304,7 @@
+@@ -2231,7 +21359,7 @@
  
          pts = 0;
  
@@ -19440,7 +19495,7 @@
              if (sp->sub.pts != AV_NOPTS_VALUE)
                  pts = sp->sub.pts / (double)AV_TIME_BASE;
              sp->pts = pts;
-@@ -2410,9 +21483,10 @@
+@@ -2410,9 +21538,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -19452,7 +19507,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +21504,7 @@
+@@ -2430,7 +21559,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -19461,7 +19516,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2442,7 +21516,7 @@
+@@ -2442,7 +21571,7 @@
                 is->audio_buf = NULL;
                 is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
             } else {
@@ -19470,7 +19525,7 @@
                     update_sample_display(is, (int16_t *)is->audio_buf, audio_size);
                 is->audio_buf_size = audio_size;
             }
-@@ -2451,12 +21525,24 @@
+@@ -2451,12 +21580,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -19497,7 +19552,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +21551,8 @@
+@@ -2465,7 +21606,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -19507,7 +19562,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +21756,8 @@
+@@ -2669,7 +21811,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -19517,7 +19572,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +21822,48 @@
+@@ -2734,6 +21877,48 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -19566,7 +19621,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +21979,7 @@
+@@ -2849,6 +22034,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -19574,7 +19629,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +22077,10 @@
+@@ -2946,6 +22132,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -19585,7 +19640,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +22100,19 @@
+@@ -2965,6 +22155,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -19605,7 +19660,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +22148,14 @@
+@@ -3000,8 +22203,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -19622,7 +19677,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +22211,11 @@
+@@ -3057,6 +22266,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -19634,7 +19689,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +22270,17 @@
+@@ -3111,8 +22325,17 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -19653,7 +19708,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +22292,7 @@
+@@ -3124,7 +22347,7 @@
      return is;
  }
  
@@ -19662,7 +19717,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +22371,83 @@
+@@ -3203,13 +22426,83 @@
  }
  
  
@@ -19719,8 +19774,9 @@
 +        ui_pip_left_fs();
 +    if (!is_full_screen && ui_maxed)
 +        ui_max_set(1);
-+}
-+
+ }
+ 
+-static void toggle_audio_display(VideoState *is)
 +/* A double tap in the picture: window or filled window -> complete full screen (no bars at all) -> the filled window,
 +   with the title bar and the panel of the window manager, where the corners can be dragged -> complete full screen... */
 +static void ui_fs_cycle(VideoState *is)
@@ -19741,14 +19797,13 @@
 +        is_full_screen = 1;
 +        SDL_SetWindowFullscreen(cur_tab->window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 +    }
- }
- 
--static void toggle_audio_display(VideoState *is)
++}
++
 +static av_unused void toggle_audio_display(VideoState *is)
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +22459,5182 @@
+@@ -3221,24 +22514,5182 @@
      }
  }
  
@@ -24934,7 +24989,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +27662,4320 @@
+@@ -3266,6 +27717,4320 @@
  }
  
  /* handle an event sent by the GUI */
@@ -29255,7 +29310,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +31984,110 @@
+@@ -3274,86 +32039,110 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -29416,7 +29471,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +32104,86 @@
+@@ -3370,40 +32159,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -29515,7 +29570,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +32220,23 @@
+@@ -3440,9 +32275,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -29539,7 +29594,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +32246,32 @@
+@@ -3452,9 +32301,32 @@
              }
              break;
          case SDL_QUIT:
@@ -29573,7 +29628,7 @@
          default:
              break;
          }
-@@ -3524,17 +32341,70 @@
+@@ -3524,17 +32396,70 @@
      return 0;
  }
  
@@ -29651,7 +29706,7 @@
  
      return 0;
  }
-@@ -3678,13 +32548,7 @@
+@@ -3678,13 +32603,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -29666,7 +29721,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +32564,35 @@
+@@ -3700,13 +32619,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -29703,7 +29758,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +32603,155 @@
+@@ -3717,40 +32658,155 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
@@ -29752,7 +29807,8 @@
 +
 +    for (;;) {
 +        int next, skip_dir;
-+
+ 
+-    event_loop(is);
 +        ui_tab_apply();                         /* v87: another tab was asked for: it is the current one now */
 +        if (cur_tab->is) {                      /* v87: its stream was parked: carry on with it */
 +            is = cur_tab->is;
@@ -29849,8 +29905,7 @@
 +ui_run_stream:
 +        {
 +            const void *me = is;
- 
--    event_loop(is);
++
 +            cur_tab->is = is;                   /* v86: the tab knows its stream */
 +            event_loop(is);                     /* returns when this item is over */
 +            if (ui_tab_left) {                  /* v87: left for another tab: parked (the stream stays) or closed */

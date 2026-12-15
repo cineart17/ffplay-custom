@@ -11833,8 +11833,8 @@ static void ui_st_pick(VideoState *is, int idx)
     is->force_refresh = 1;
 }
 
-/* ----- v101: the equaliser card (a mode of the Playback side panel). Bars have no knobs: a thin track, a lighter fill from the 0 dB
-   line, the track thickens under the mouse. A band snaps to whole dB with a detent at 0 (Shift: 0.1 dB); Ctrl moves the
+/* ----- v101: the equaliser card (a mode of the Playback side panel). Bars have no knobs: a thin track filled from the bottom like a level
+   meter (flat reaches the 0 dB line), a smooth curve of the whole result over the bars, the track thickens under the mouse. A band snaps to whole dB with a detent at 0 (Shift: 0.1 dB); Ctrl moves the
    neighbours as a bell; a double click puts one band back to 0. ----- */
 static int ui_eq_drag = -1;             /* the band being dragged (-1 = none) */
 static int ui_eq_base[UI_EQ_N];         /* the curve when the drag began: the bell is made from it */
@@ -12007,6 +12007,62 @@ static void ui_eq_pre_click(const SDL_Rect *r, int row, int x)
         }
 }
 
+/* v101h: the response curve. The ten bands are worked out like the equalizer filter does it (the same peaking biquad as
+   ui_eq_preamp, one octave wide), at 48 kHz, and the sum in dB is drawn on the same +-12 dB scale as the bars. Between the
+   band centres the frequency runs on a log scale, so the curve passes through the middle of every bar. */
+static void ui_eq_curve(int x0, int cw, int top, int bot, int on)
+{
+    const double rate = 48000.0;
+    double b0[UI_EQ_N], b2[UI_EQ_N], a0[UI_EQ_N], a2[UI_EQ_N], c1[UI_EQ_N];
+    int act[UI_EQ_N], any = 0, i, x, px = 0, py = 0, have = 0, wid = cw * UI_EQ_N;
+
+    for (i = 0; i < UI_EQ_N; i++) {
+        double w0, al, A;
+
+        act[i] = 0;
+        if (!ui_eq_g[i])
+            continue;
+        w0 = 2.0 * M_PI * ui_eq_hz[i] / rate;
+        al = sin(w0) * sinh(M_LN2 / 2.0 * w0 / sin(w0));
+        A = pow(10.0, ui_eq_g[i] / 400.0);
+        b0[i] = 1.0 + al * A;
+        b2[i] = 1.0 - al * A;
+        a0[i] = 1.0 + al / A;
+        a2[i] = 1.0 - al / A;
+        c1[i] = -2.0 * cos(w0);
+        act[i] = 1;
+        any = 1;
+    }
+    if (!any)                                   /* flat: the 0 dB line is the curve */
+        return;
+    SDL_SetRenderDrawColor(renderer, 245, 245, 245, on ? 235 : 110);
+    for (x = 0; x <= wid; x += 2) {
+        double pos = ((double)x - cw / 2.0) / cw, fr, f, w, db = 0.0;
+        int seg = av_clip((int)floor(pos), 0, UI_EQ_N - 2), y;
+
+        fr = pos - seg;
+        f = ui_eq_hz[seg] * pow((double)ui_eq_hz[seg + 1] / ui_eq_hz[seg], fr);
+        w = 2.0 * M_PI * f / rate;
+        for (i = 0; i < UI_EQ_N; i++) {
+            double num, den;
+
+            if (!act[i])
+                continue;
+            num = b0[i] * b0[i] + c1[i] * c1[i] + b2[i] * b2[i] + 2.0 * c1[i] * (b0[i] + b2[i]) * cos(w) + 2.0 * b0[i] * b2[i] * cos(2.0 * w);
+            den = a0[i] * a0[i] + c1[i] * c1[i] + a2[i] * a2[i] + 2.0 * c1[i] * (a0[i] + a2[i]) * cos(w) + 2.0 * a0[i] * a2[i] * cos(2.0 * w);
+            db += 10.0 * log10(num / den);
+        }
+        y = top + (int)((bot - top) * (12.0 - av_clipd(db, -12.0, 12.0)) / 24.0 + 0.5);
+        if (have) {
+            SDL_RenderDrawLine(renderer, px, py, x0 + x, y);
+            SDL_RenderDrawLine(renderer, px, py + 1, x0 + x, y + 1);
+        }
+        px = x0 + x;
+        py = y;
+        have = 1;
+    }
+}
+
 static void ui_eq_bands(const SDL_Rect *r, int mx, int my)  /* the ten bars, the dB above and the Hz below */
 {
     int x0, cw, top, bot, mid, i, on = cfg_eq_on != 0;
@@ -12021,8 +12077,6 @@ static void ui_eq_bands(const SDL_Rect *r, int mx, int my)  /* the ten bars, the
     ln.y = mid;
     ln.w = cw * UI_EQ_N;
     ln.h = 1;
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 40);        /* the 0 dB line */
-    SDL_RenderFillRect(renderer, &ln);
     for (i = 0; i < UI_EQ_N; i++) {
         int cx = x0 + i * cw + cw / 2, g = ui_eq_g[i];
         int hot = ui_eq_drag == i || (ui_eq_drag < 0 && mx >= x0 + i * cw && mx < x0 + (i + 1) * cw && my >= r->y && my < r->y + r->h);
@@ -12034,14 +12088,12 @@ static void ui_eq_bands(const SDL_Rect *r, int mx, int my)  /* the ten bars, the
         tr.h = bot - top;
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, on ? 45 : 28);
         ui_pill(&tr);
-        if (g) {
-            fill.w = tr.w;
-            fill.x = tr.x;
-            fill.h = FFMAX(FFABS(ty - mid), fill.w);
-            fill.y = g > 0 ? mid - fill.h : mid;
-            SDL_SetRenderDrawColor(renderer, vr, vg, vb, on ? (hot ? 235 : 200) : 90);
-            ui_pill(&fill);
-        }
+        fill.w = tr.w;                                  /* v101h: from the bottom of the track up to the gain, like a level meter */
+        fill.x = tr.x;
+        fill.h = FFMAX(bot - ty, fill.w);
+        fill.y = bot - fill.h;
+        SDL_SetRenderDrawColor(renderer, vr, vg, vb, on ? (hot ? 235 : 200) : 90);
+        ui_pill(&fill);
         if (g == 0)
             snprintf(t, sizeof(t), "0");
         else if (g % 10 == 0)
@@ -12051,6 +12103,9 @@ static void ui_eq_bands(const SDL_Rect *r, int mx, int my)  /* the ten bars, the
         ui_label_c(cx, r->y + 10, t, 15, 240, 240, 240, hot ? 255 : (on ? 215 : 140));
         ui_label_c(cx, r->y + r->h - 10, ui_eq_hz_name[i], 15, 200, 200, 200, on ? 200 : 130);
     }
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 90);        /* v101h: the 0 dB line is a thin marker across the bars */
+    SDL_RenderFillRect(renderer, &ln);
+    ui_eq_curve(x0, cw, top, bot, on);
 }
 
 static void ui_eq_back(const SDL_Rect *r, int hot)

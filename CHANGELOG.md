@@ -1,5 +1,11 @@
 # Changelog
 
+## v101h
+
+- Equaliser: the bars fill from the bottom like a level meter, so a flat band fills up to the 0 dB line, boosts rise above it and cuts fall below it. No more short floating stubs for small gains.
+- Equaliser: the 0 dB line is a thin marker across the bars.
+- Equaliser: a smooth response curve over the bars shows the combined result of all ten bands, on the same +-12 dB scale. It follows every change live, including Ctrl bells and presets.
+
 ## v101g
 - Equaliser pills are sized to their names and packed closely in rows.
 
