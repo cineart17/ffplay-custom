@@ -1223,6 +1223,7 @@ static int64_t ui_vi_until;                     /* v99b: a speaker is still movi
 static void ui_vol_anim(double cx, double cy, double k, double level, int a);
 static void ui_vol_line(int x, int cy, int len, double frac, int a);
 static int ui_ms_mouse(VideoState *is, SDL_Event *ev);
+static int ui_qw_mouse(VideoState *is, SDL_Event *ev);
 static int ui_ms_wheel(VideoState *is, double dy);
 static int ui_flow_wants_redraw(VideoState *is);
 static int ui_flow_video(VideoState *is);
@@ -3473,6 +3474,9 @@ static int ui_mouse(VideoState *is, SDL_Event *ev)
     cursor_last_shown = av_gettime_relative();
 
     if (ui_ms_on && ui_ms_mouse(is, ev))
+        return 1;
+
+    if (ui_qw_mouse(is, ev))
         return 1;
 
     if (ev->type == SDL_MOUSEBUTTONDOWN) {
@@ -18762,31 +18766,64 @@ static void ui_ms_tri(int bx, int cy, int tx, int h)  /* upright base at bx, poi
 static double ui_ms_seek_f;
 static int64_t ui_ms_seek_t;
 
-static void ui_ms_wave(VideoState *is, int x0, int base, int w, int hmax)
+/* v101j: the shape of the track as thin rounded bars; the played part is white, the rest dim. Also the thing to seek with. */
+#define UI_WAVE_N 480
+static SDL_Rect ui_qw_r;                        /* where the queue view's waveform is (w = 0: not shown) */
+static int ui_qw_drag;
+
+static void ui_vwave(const char *path, const SDL_Rect *r, double frac, int bw, int pitch, int alpha)
 {
-    static float lv[160];
-    int ch = FFMAX(is->audio_tgt.ch_layout.nb_channels, 1), n = av_clip(w / 7, 1, 160), b, i;
-    int from = is->sample_array_index - is->audio_hw_buf_size / 2 - 1024 * ch;
+    float wv[UI_WAVE_N];
+    int have = ui_wave_get(path, wv), n = FFMAX((r->w + pitch - bw) / pitch, 1), i, j;
 
-    from -= ((from % ch) + ch) % ch;
-    for (b = 0; b < n; b++) {                   /* the strength of one pitch each, low to high */
-        double hz = 60.0 * pow(200.0, b / (double)n), c = 2.0 * cos(2.0 * M_PI * hz / FFMAX(is->audio_tgt.freq, 8000));
-        double q1 = 0, q2 = 0, v = 0;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    for (i = 0; i < n; i++) {
+        int a = i * UI_WAVE_N / n, b = FFMIN(FFMAX((i + 1) * UI_WAVE_N / n, a + 1), UI_WAVE_N), h;
+        double v = 0.0;
+        SDL_Rect t;
 
-        if (!is->paused) {
-            for (i = 0; i < 1024; i++) {
-                int at = (from + i * ch) % SAMPLE_ARRAY_SIZE;
-                double q = c * q1 - q2 + is->sample_array[at < 0 ? at + SAMPLE_ARRAY_SIZE : at] / 32768.0;
-                q2 = q1;
-                q1 = q;
-            }
-            v = av_clipd(sqrt(FFMAX(q1 * q1 + q2 * q2 - c * q1 * q2, 0)) / 1024 * 4 * (1 + b * 3.0 / n), 0, 1);
-            v = sqrt(v);
+        if (have) {
+            for (j = a; j < b; j++)
+                v += wv[j];
+            v = pow(av_clipd(v / (b - a), 0.0, 1.0), 1.6);      /* more difference between quiet and loud */
         }
-        lv[b] += (v - lv[b]) * (v > lv[b] ? 0.6 : 0.18);
-        i = 3 + (int)(lv[b] * hmax);
-        ui_ms_box(x0 + b * w / n, base - i, 2, i, 150);
+        h = bw * 2 + (int)(v * FFMAX(r->h - bw * 2, 0));
+        t = (SDL_Rect){ r->x + i * pitch, r->y + (r->h - h) / 2, bw, h };
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, ((i + 0.5) / n <= frac ? 255 : 90) * alpha / 255);
+        ui_rr_fill(&t, bw / 2);
     }
+}
+
+/* v101k: click and drag on the queue view's waveform to seek; returns 1 when the event was used */
+static int ui_qw_mouse(VideoState *is, SDL_Event *ev)
+{
+    int down;
+
+    if (ev->type == SDL_MOUSEBUTTONUP && ui_qw_drag) {
+        ui_qw_drag = 0;
+        return 1;
+    }
+    down = ev->type == SDL_MOUSEBUTTONDOWN && ev->button.button == SDL_BUTTON_LEFT &&
+           ui_qw_r.w > 0 && !ui_ms_on && ui_flow_on(is) && !ui_tv_on(is) &&
+           !ui_menu_open && !ui_prefs_open && !ui_q_open && !ui_info_open && !ui_ctx_open &&
+           ev->button.x >= ui_qw_r.x && ev->button.x < ui_qw_r.x + ui_qw_r.w &&
+           ev->button.y >= ui_qw_r.y - 4 && ev->button.y < ui_qw_r.y + ui_qw_r.h + 4;
+
+    if (down || (ev->type == SDL_MOUSEMOTION && ui_qw_drag)) {
+        if (down)
+            ui_qw_drag = 1;
+        if (is->ic && is->ic->duration > 0) {
+            int mx = down ? ev->button.x : ev->motion.x;
+            int64_t start = is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time : 0;
+
+            ui_ms_seek_f = av_clipd((mx - ui_qw_r.x) / (double)ui_qw_r.w, 0, 0.995);
+            ui_ms_seek_t = av_gettime_relative();
+            stream_seek(is, start + (int64_t)(ui_ms_seek_f * is->ic->duration), 0, 0);
+        }
+        is->force_refresh = 1;
+        return 1;
+    }
+    return 0;
 }
 
 /* v100: lyrics */
@@ -19111,18 +19148,15 @@ static void ui_ms_draw(VideoState *is)
                av_clip(H / 36, 15, 30));
 
     /* the live waveform (only a picture), and the seek bar below it */
-    ui_ms_sk = (SDL_Rect){ sx, ly - 8, sw, 22 };
+    ui_ms_sk = (SDL_Rect){ sx, ly - (int)(17 * k) - 4, sw, (int)(34 * k) + 8 };
     frac = dur > 0 && !isnan(pos) ? av_clipd((pos - is->ic->start_time / (double)AV_TIME_BASE) / dur, 0, 1) : -1;
     if (now - ui_ms_seek_t < 700000 && (frac < 0 || fabs(frac - ui_ms_seek_f) > 0.01))
         frac = ui_ms_seek_f;                    /* a seek is on its way: stay where it was asked for */
     frac = FFMAX(frac, 0);
-    ui_ms_wave(is, sx, ly - 10, sw, 36 * k);
     {
-        SDL_Rect t = { sx, ly, sw, 6 };
-        int r, g, b;
+        SDL_Rect t = { sx, ly - (int)(17 * k), sw, (int)(34 * k) };
 
-        ui_col_pick(cfg_seekc, &r, &g, &b);
-        ui_bar_c(&t, frac, r, g, b);
+        ui_vwave(path, &t, frac, 3, 7, 255);
     }
 
     /* previous, play or pause, next, speaker, queue: spread out */
@@ -19533,10 +19567,10 @@ static void ui_flow_draw(VideoState *is)
     static int64_t eq_at = 0;
     int64_t now = av_gettime_relative();
     int W = is->width, H = is->height, i, j, pass, cx, cy, ci, nb, bw, maxh;
-    double dt, B, d, ad, sc, off, s, t = now / 1000000.0, pitch, amp;
+    double dt, B, d, ad, sc, off, s, pitch, amp;
     SDL_Rect sk, vo, tile, bar;
     char name[320], num[48];
-    int al, md, have, b0, b1, q, mid, chh, nal;
+    int al, md, b0, b1, q, mid, chh, nal;
     float wv[UI_WAVE_N];
 
     ui_ms_on = 0;
@@ -19573,6 +19607,7 @@ static void ui_flow_draw(VideoState *is)
     }
     ui_sfm = 0;
     ui_sf_lift_px = 0;
+    ui_qw_r.w = 0;
     ui_flow_vmode = ui_flow_video(is);          /* over a video: tiles in their own shape, no disc */
     if (!ui_flow_vmode) {                       /* an audio item shows the queue view (v98b: only for the song: a video that follows plays in the full window) */
         if (!ui_vflow)
@@ -19869,8 +19904,7 @@ static void ui_flow_draw(VideoState *is)
     {                                           /* the bars are always shown, from the left of the window to the right */
         int lab_w = W >= 520 ? 56 : 0, x0 = 24 + lab_w, span = W - 48 - 2 * lab_w, bars_ok = 1;        /* where the bars start, and how wide they spread */
 
-        ui_layout(is, &sk, &vo);
-        have = ui_wave_get(q_items[q_pos], wv);         /* the shape of the whole track, once it has been read */
+        ui_layout(is, &sk, &vo);         /* the shape of the whole track, once it has been read */
         nb = FFMAX(span / 14, 24);
         pitch = (double)span / nb;
         bw = FFMAX((int)(pitch * 0.55), 2);
@@ -19882,18 +19916,10 @@ static void ui_flow_draw(VideoState *is)
             maxh = av_clip(space - 12, 6, 220);         /* the tallest a bar can be */
         }
         (void)b0; (void)b1; (void)q; (void)amp; (void)j; (void)nb; (void)pitch; (void)bw; (void)bar;
-        if (bars_ok) {                                  /* one smooth shape, mirrored around the middle line, drawn at once */
-            enum { MAXC = 400 };
-            static SDL_Vertex wf[MAXC * 4];
-            static int wi[MAXC * 18];
-            static double hs[MAXC], h2[MAXC], mixw = 0.0;
-            static int64_t seen = 0, born = 0;
-            int64_t tn = av_gettime_relative();
-            int nc = av_clip(span / 4 + 1, 8, MAXC), c, ni = 0, ab = 90 * nal / 255;
-            double grow, half = FFMAX(FFMIN(maxh, 120) / 2.0 - 1.5, 1.0);      /* a milder height */
+        if (bars_ok) {                                  /* v101j: rounded bars, to seek with */
             static double wkeep = 0.0;                  /* the last good time, for the moments the clock has none */
             double wpos = get_master_clock(is), wdur = is->ic ? is->ic->duration / (double)AV_TIME_BASE : 0.0, wfrac = 0.0;
-            int wpr = av_clip(cfg_bar_r + 40, 0, 255), wpg = av_clip(cfg_bar_g + 40, 0, 255), wpb = av_clip(cfg_bar_b + 40, 0, 255);
+            int hh = av_clip(maxh, 6, 96);
 
             if (isnan(wpos))
                 wpos = wkeep;
@@ -19902,74 +19928,11 @@ static void ui_flow_draw(VideoState *is)
             if (is->ic && is->ic->start_time != AV_NOPTS_VALUE)
                 wpos -= is->ic->start_time / (double)AV_TIME_BASE;
             if (wdur > 0.0)
-                wfrac = av_clipd(wpos / wdur, 0.0, 1.0);        /* how much of the track has played */
-
-            if (tn - seen > 400000)
-                born = tn;                              /* the view has just opened: the shape rises from the line */
-            seen = tn;
-            grow = 1.0 - exp(-(tn - born) / 1000000.0 / 0.14);
-            if (grow < 0.995)
-                ui_flow_moving = 1;
-            mixw += ((have ? 1.0 : 0.0) - mixw) * (1.0 - exp(-dt * 4.0));      /* the real shape fades in over the live one */
-            if (fabs((have ? 1.0 : 0.0) - mixw) > 0.004)
-                ui_flow_moving = 1;
-            for (c = 0; c < nc; c++) {
-                double u = c / (double)(nc - 1), fb = u * (UI_WAVE_N - 1), fe = u * (NEQ - 1);
-                int b = (int)fb, e2 = (int)fe;
-                double live, ph, whole;
-
-                live = eq[e2] * (1.0 - (fe - e2)) + eq[FFMIN(e2 + 1, NEQ - 1)] * (fe - e2);
-                ph = av_clipd(0.07 + 0.05 * sin(u * 16.0 + t * 2.1) + live * 0.9, 0.0, 1.0);   /* not read yet: the loudness of the last seconds */
-                if (have) {
-                    whole = wv[b] * (1.0 - (fb - b)) + wv[FFMIN(b + 1, UI_WAVE_N - 1)] * (fb - b);
-                    whole *= is->paused ? 0.9 : (0.74 + 0.26 * live);       /* the whole track, moving with the music */
-                } else {
-                    whole = ph;
-                }
-                hs[c] = ph + (whole - ph) * mixw;
-            }
-            for (c = 0; c < nc; c++) {                  /* a little smoothing along the shape */
-                double sum = 0.0;
-                int k2, cnt = 0;
-
-                for (k2 = -2; k2 <= 2; k2++)
-                    if (c + k2 >= 0 && c + k2 < nc) {
-                        sum += hs[c + k2];
-                        cnt++;
-                    }
-                h2[c] = sum / cnt;
-            }
-            for (c = 0; c < nc; c++) {
-                double x = x0 + span * c / (double)(nc - 1);
-                double hh = 1.5 + av_clipd(h2[c], 0.0, 1.0) * half * grow;
-                int k;
-                int pl = c <= (int)(wfrac * (nc - 1));          /* the part that has played: the bar color */
-
-                for (k = 0; k < 4; k++) {
-                    wf[c * 4 + k].position.x = (float)x;
-                    wf[c * 4 + k].color.r = pl ? wpr : 255;
-                    wf[c * 4 + k].color.g = pl ? wpg : 255;
-                    wf[c * 4 + k].color.b = pl ? wpb : 255;
-                    wf[c * 4 + k].color.a = (k == 0 || k == 3) ? 0 : (Uint8)(pl ? 235 * nal / 255 : ab);
-                    wf[c * 4 + k].tex_coord.x = wf[c * 4 + k].tex_coord.y = 0.0f;
-                }
-                wf[c * 4 + 0].position.y = (float)(mid - hh - 1.2);      /* the soft edge, a pixel outside */
-                wf[c * 4 + 1].position.y = (float)(mid - hh);
-                wf[c * 4 + 2].position.y = (float)(mid + hh);
-                wf[c * 4 + 3].position.y = (float)(mid + hh + 1.2);
-            }
-            for (c = 0; c < nc - 1; c++) {
-                int a = c * 4, b2 = (c + 1) * 4;
-
-                wi[ni++] = a + 1; wi[ni++] = a + 2; wi[ni++] = b2 + 1;      /* the body */
-                wi[ni++] = a + 2; wi[ni++] = b2 + 2; wi[ni++] = b2 + 1;
-                wi[ni++] = a;     wi[ni++] = a + 1; wi[ni++] = b2;          /* the soft edge above */
-                wi[ni++] = a + 1; wi[ni++] = b2 + 1; wi[ni++] = b2;
-                wi[ni++] = a + 2; wi[ni++] = a + 3; wi[ni++] = b2 + 2;      /* and below */
-                wi[ni++] = a + 3; wi[ni++] = b2 + 3; wi[ni++] = b2 + 2;
-            }
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            SDL_RenderGeometry(renderer, NULL, wf, nc * 4, wi, ni);
+                wfrac = av_clipd(wpos / wdur, 0.0, 1.0);
+            if (wdur > 0.0 && av_gettime_relative() - ui_ms_seek_t < 700000 && fabs(wfrac - ui_ms_seek_f) > 0.01)
+                wfrac = ui_ms_seek_f;                   /* a seek is on its way */
+            ui_qw_r = (SDL_Rect){ x0, mid - hh / 2, span, hh };
+            ui_vwave(q_items[q_pos], &ui_qw_r, wfrac, 4, 9, nal);
             if (lab_w) {                                /* the time played on the left, the time left on the right */
                 char t1[32], t2[32];
                 int e1 = (int)FFMAX(wpos, 0.0), e2 = (int)FFMAX(wdur - wpos, 0.0);

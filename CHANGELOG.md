@@ -1,5 +1,12 @@
 # Changelog
 
+## v101k
+
+- Music screen: the live pitch bars are replaced by a voice-note style waveform of the whole track (thin rounded bars; the played part is white, the rest dim). Click or drag on it to seek.
+- Queue view: the smooth waveform is now the same rounded-bar waveform, taller, with the time played on the left and the time left on the right. Click or drag on it to seek too.
+- Seeking from the waveform shows the target position straight away while the seek is on its way.
+- The seek area on the music screen is taller, so the bars are easier to hit.
+
 ## v101i
 
 - Equaliser: the response curve is now drawn as an anti-aliased line (~1.8 px thick with smooth edges), rendered once per set of gains and cached as a texture instead of sharpened or glowed per frame.
