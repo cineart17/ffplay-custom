@@ -1,5 +1,10 @@
 # Changelog
 
+## v101n
+- Music screen: the seek line is shorter and centred under the artwork, with its hit area matched to its width.
+- Waveforms: progress is filled in the seek bar's colour up to the playback position, with no extra position bump.
+- Waveforms: hover timestamps are removed from the music screen and queue view waveforms (kept on the seek bar).
+
 ## v101m
 - Music screen: the seek line is a fill-in bar without a knob.
 - Music screen: the dark card is now a soft, see-through panel with a shadow.

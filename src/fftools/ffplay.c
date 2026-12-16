@@ -18881,8 +18881,15 @@ static void ui_vwave(VideoState *is, const char *path, const SDL_Rect *r, double
         }
         h = bw * 2 + (int)(v * FFMAX(r->h - bw * 2, 0));
         t = (SDL_Rect){ x0 + i * pitch, r->y + (r->h - h) / 2, bw, h };
-        (void)frac;                             /* v101m: no position on the waveform */
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 215 * alpha / 255);
+        {   /* v101n: progress fill in the seek bar's colour, no position bump */
+            int wr, wg, wb;
+
+            ui_col_pick(cfg_seekc, &wr, &wg, &wb);
+            if ((i + 0.5) / n <= frac)
+                SDL_SetRenderDrawColor(renderer, wr, wg, wb, 240 * alpha / 255);
+            else
+                SDL_SetRenderDrawColor(renderer, 255, 255, 255, 195 * alpha / 255);
+        }
         if (round)
             ui_rr_fill(&t, bw / 2);
         else
@@ -19262,7 +19269,8 @@ static void ui_ms_draw(VideoState *is)
         static int64_t t_ang;
         static const char *kpath;
         SDL_Rect old, cut;
-        SDL_Rect line = { cx, sy - 3, side, 6 };
+        int sw = FFMAX(side * 68 / 100, 64);
+        SDL_Rect line = { cx + (side - sw) / 2, sy - 3, sw, 6 };
         int clipped = SDL_RenderIsClipEnabled(renderer), sr, sg, sb, s;
 
         if (!is->paused)
@@ -19300,9 +19308,9 @@ static void ui_ms_draw(VideoState *is)
             frac = ui_ms_seek_f;
         keep = frac;
 
+        ui_ms_sk = (SDL_Rect){ line.x, sy - 10, line.w, 20 };
         ui_col_pick(cfg_seekc, &sr, &sg, &sb);
         ui_bar_c(&line, frac, sr, sg, sb);      /* v101m: the same as the video seek bar */
-        ui_ms_sk = (SDL_Rect){ cx, sy - 10, side, 20 };
 
         ui_ms_wv = (SDL_Rect){ card.x, 0, card.w, hh };
         ui_ms_wv.y = tall ? H - hh - 24 : (card.y + card.h + H - hh) / 2;
@@ -19392,7 +19400,6 @@ static void ui_ms_draw(VideoState *is)
         }
     }
     ui_time_tip(&ui_ms_sk, ui_hov_x, ui_hov_y, dur);
-    ui_time_tip(&ui_ms_wv, ui_hov_x, ui_hov_y, dur);
 }
 
 /* v100f: one layer of the music screen as a picture (premultiplied). mx, my = the pointer in its coordinates. */
@@ -20098,7 +20105,6 @@ static void ui_flow_draw(VideoState *is)
                 wfrac = ui_ms_seek_f;                   /* a seek is on its way */
             ui_qw_r = (SDL_Rect){ x0, mid - hh / 2, span, hh };
             ui_vwave(is, q_items[q_pos], &ui_qw_r, wfrac, 4, 9, nal, 1);
-            ui_time_tip(&ui_qw_r, ui_hov_x, ui_hov_y, wdur);
             if (lab_w) {                                /* the time played on the left, the time left on the right */
                 char t1[32], t2[32];
                 int e1 = (int)FFMAX(wpos, 0.0), e2 = (int)FFMAX(wdur - wpos, 0.0);
