@@ -1,5 +1,9 @@
 # Changelog
 
+## v101p
+- Music screen: moved the speaker icon to the leftmost position with a shuffle glyph just before the previous button.
+- Music screen: made the short volume strip unfold rightward over the shuffle slot while hovered or adjusted, then retract when released.
+
 ## v101o
 - Music screen: raised the pointer hover timestamp higher above the seek bar so it is less cramped.
 - Music screen: centred the play/pause control on the seek bar and placed the compact volume strip on the left before the previous button without extending past the seek bar.
