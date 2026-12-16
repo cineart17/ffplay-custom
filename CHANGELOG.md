@@ -1,5 +1,12 @@
 # Changelog
 
+## v101m
+- Music screen: the seek line is a fill-in bar without a knob.
+- Music screen: the dark card is now a soft, see-through panel with a shadow.
+- Music screen: the volume bar is as tall as the speaker icon and shows the level inside.
+- Waveforms no longer mark the playback position (clicking them still seeks).
+- The time under the pointer has no dark background.
+
 ## v101l
 
 - Music screen card: cover artwork, flat seek line and transport controls now sit together in a dark card on the left, with the spinning vinyl disc peeking out from its right edge; the queue button gives way cleanly while the volume line unfolds.

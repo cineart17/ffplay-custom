@@ -18745,6 +18745,44 @@ static SDL_Rect ui_ms_sk, ui_ms_bt[5], ui_ms_vl;     /* previous, play, next, sp
 static SDL_Rect ui_ms_wv;                            /* v101l: the waveform under the card */
 static double ui_ms_u;                               /* how far the volume line is unfolded, 0 to 1 */
 
+static int ui_ms_vw = 88;                            /* v101m: length of the volume bar */
+
+/* v101m: the music screen volume: a bar as tall as the speaker, the level inside at the right. The part of the
+   number that lies on the fill turns dark (or light, on a dark fill). full = the length it is unfolding to. */
+static void ui_ms_volbar(int x, int cy, int len, int full, int h, double frac)
+{
+    SDL_Rect t = { x, cy - h / 2, len, h }, old, a, b, part;
+    int r, g, bl, dark, px = FFMAX(h * 13 / 20, 11), tx;
+    int clipped = SDL_RenderIsClipEnabled(renderer);
+    int fw = (int)(len * av_clipd(frac, 0.0, 1.0) + 0.5), al = 255 * len / FFMAX(full, 1);
+    char s[8];
+
+    ui_col_pick(cfg_volc, &r, &g, &bl);
+    dark = r * 299 + g * 587 + bl * 114 > 110000;
+    snprintf(s, sizeof(s), "%d", (int)(av_clipd(frac, 0.0, 1.0) * 100 + 0.5));
+    tx = x + len - 8 - ui_text_width(s, px);
+    SDL_RenderGetClipRect(renderer, &old);
+    a = (SDL_Rect){ x, cy - h, fw, h * 2 };                  /* over the fill */
+    b = (SDL_Rect){ x + fw, cy - h, len - fw, h * 2 };       /* over the empty track */
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45);
+    ui_pill(&t);
+    if (fw > 0 && (!clipped || SDL_IntersectRect(&a, &old, &part))) {
+        SDL_RenderSetClipRect(renderer, clipped ? &part : &a);
+        SDL_SetRenderDrawColor(renderer, r, g, bl, 235);
+        ui_pill(&t);
+        if (len >= 34)
+            ui_label(tx, cy, s, px, dark ? 20 : 255, dark ? 20 : 255, dark ? 20 : 255, al);
+        SDL_RenderSetClipRect(renderer, clipped ? &old : NULL);
+    }
+    if (len >= 34 && len > fw && (!clipped || SDL_IntersectRect(&b, &old, &part))) {
+        SDL_RenderSetClipRect(renderer, clipped ? &part : &b);
+        ui_label(tx, cy, s, px, 255, 255, 255, al);
+        SDL_RenderSetClipRect(renderer, clipped ? &old : NULL);
+    }
+}
+
 static int ui_ms_in(const SDL_Rect *r, int x, int y)
 {
     return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
@@ -18808,20 +18846,15 @@ static double ui_wave_level(VideoState *is)
 static void ui_time_tip(const SDL_Rect *r, int hx, int hy, double dur)
 {
     char s[32];
-    SDL_Rect p;
+    int tw;
 
     if (dur <= 0.0 || r->w <= 0 || hx < r->x || hx >= r->x + r->w || hy < r->y - 4 || hy >= r->y + r->h + 4 ||
         ui_menu_open || ui_prefs_open || ui_q_open || ui_info_open || ui_ctx_open)
         return;
     ui_fmt_clock(s, sizeof(s), (hx - r->x) / (double)r->w * dur, dur >= 3600);
-    p.w = ui_text_width(s, 13) + 16;
-    p.h = 22;
-    p.x = av_clip(hx - p.w / 2, r->x, r->x + FFMAX(r->w - p.w, 0));
-    p.y = r->y - p.h - 6;
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 205);
-    ui_rr_fill(&p, p.h / 2);
-    ui_label_c(p.x + p.w / 2, p.y + p.h / 2, s, 13, 255, 255, 255, 255);
+    tw = ui_text_width(s, 13);
+    ui_label(av_clip(hx - tw / 2, r->x, r->x + FFMAX(r->w - tw, 0)),
+             r->h <= 24 ? r->y - 4 : r->y - 10, s, 13, 255, 255, 255, 255);
 }
 
 static void ui_vwave(VideoState *is, const char *path, const SDL_Rect *r, double frac, int bw, int pitch, int alpha, int round)
@@ -18843,15 +18876,13 @@ static void ui_vwave(VideoState *is, const char *path, const SDL_Rect *r, double
             v = pow(av_clipd(v / (b - a), 0.0, 1.0), 1.6);      /* more difference between quiet and loud */
         }
         {   /* v101l: every bar dances with the loudness, most around the playing point */
-            double near = (i - frac * n) / 7.0, dance = 0.5 + 0.5 * sin(tm * 9.0 + i * 0.9) * sin(tm * 5.3 - i * 0.37);
-            v = av_clipd(v * (0.68 + lv * 0.45 * dance) + lv * (0.10 * dance + 0.35 * exp(-near * near)), 0.0, 1.0);
+            double dance = 0.5 + 0.5 * sin(tm * 9.0 + i * 0.9) * sin(tm * 5.3 - i * 0.37);
+            v = av_clipd(v * (0.68 + lv * 0.45 * dance) + lv * 0.10 * dance, 0.0, 1.0);
         }
         h = bw * 2 + (int)(v * FFMAX(r->h - bw * 2, 0));
         t = (SDL_Rect){ x0 + i * pitch, r->y + (r->h - h) / 2, bw, h };
-        if ((i + 0.5) / n <= frac)
-            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, alpha);
-        else
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 80 * alpha / 255);
+        (void)frac;                             /* v101m: no position on the waveform */
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 215 * alpha / 255);
         if (round)
             ui_rr_fill(&t, bw / 2);
         else
@@ -19230,9 +19261,9 @@ static void ui_ms_draw(VideoState *is)
         static double ang, keep;
         static int64_t t_ang;
         static const char *kpath;
-        SDL_Rect sh = { card.x + 4, card.y + 8, card.w, card.h }, old, cut;
-        SDL_Rect line = { cx, sy - 2, side, 4 }, fill;
-        int clipped = SDL_RenderIsClipEnabled(renderer), sr, sg, sb;
+        SDL_Rect old, cut;
+        SDL_Rect line = { cx, sy - 3, side, 6 };
+        int clipped = SDL_RenderIsClipEnabled(renderer), sr, sg, sb, s;
 
         if (!is->paused)
             ang = fmod(ang + av_clipd((now - t_ang) / 1e6, 0.0, 0.1) * 0.9, 6.28318531);
@@ -19248,11 +19279,13 @@ static void ui_ms_draw(VideoState *is)
             SDL_RenderSetClipRect(renderer, clipped ? &old : NULL);
         }
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 70);
-        ui_rr_fill(&sh, pad + 4);
-        SDL_SetRenderDrawColor(renderer, 34, 32, 30, 255);
-        ui_rr_fill(&card, pad + 4);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 12);
+        for (s = 7; s >= 1; s--) {              /* v101m: a soft shadow, then a light shade of the backdrop itself */
+            SDL_Rect e = { card.x - s * 2, card.y - s * 2 + 6, card.w + s * 4, card.h + s * 4 };
+
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 5);
+            ui_rr_fill(&e, pad + 4 + s * 2);
+        }
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 22);
         ui_rr_fill(&card, pad + 4);
 
         /* where the song is: never back to the start while the clock is still finding a seek */
@@ -19268,13 +19301,7 @@ static void ui_ms_draw(VideoState *is)
         keep = frac;
 
         ui_col_pick(cfg_seekc, &sr, &sg, &sb);
-        fill = line;
-        fill.w = (int)(line.w * frac + 0.5);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 60);
-        SDL_RenderFillRect(renderer, &line);
-        SDL_SetRenderDrawColor(renderer, sr, sg, sb, 255);
-        SDL_RenderFillRect(renderer, &fill);
-        ui_fan(line.x + fill.w, sy, 6 * k, 0, 6.28318531, 20, 255, 255, 255, 255);
+        ui_bar_c(&line, frac, sr, sg, sb);      /* v101m: the same as the video seek bar */
         ui_ms_sk = (SDL_Rect){ cx, sy - 10, side, 20 };
 
         ui_ms_wv = (SDL_Rect){ card.x, 0, card.w, hh };
@@ -19314,9 +19341,14 @@ static void ui_ms_draw(VideoState *is)
     ui_ms_tri(x, by, x + 15 * k, 9 * k);
     ui_ms_box(x + 15 * k, by - 9 * k, 3, 18 * k, 255);
     ui_vol_anim(spk, by, 1.1 * k, vol / (double)SDL_MIX_MAXVOLUME, 255);
-    ui_ms_vl = (SDL_Rect){ spk + 17 * k, by - 14, (int)(72 * ui_ms_u), 28 };    /* short: a 56 px line */
-    if (ui_ms_vl.w > 16)
-        ui_vol_line(ui_ms_vl.x + 8, by, ui_ms_vl.w - 16, vol / (double)SDL_MIX_MAXVOLUME, 255);
+    {
+        int vh = (int)(20 * k + 0.5), vx = spk + (int)(17 * k);      /* 20 * k: the height of the speaker */
+
+        ui_ms_vw = av_clip(card.x + card.w - 4 - vx - 16, 56, (int)(88 * k));    /* stays on the panel */
+        ui_ms_vl = (SDL_Rect){ vx, by - vh / 2 - 4, (int)((ui_ms_vw + 16) * ui_ms_u), vh + 8 };
+        if (ui_ms_vl.w > 16)
+            ui_ms_volbar(ui_ms_vl.x + 8, by, ui_ms_vl.w - 16, ui_ms_vw, vh, vol / (double)SDL_MIX_MAXVOLUME);
+    }
     x = bx + 4 * gap;
     ui_ms_bt[4] = (SDL_Rect){ x + 18 - FFMIN(gap, 44) / 2, by - 22, FFMIN(gap, 44), 44 };
     if (ui_ms_vl.w > 16 && ui_ms_vl.x + ui_ms_vl.w > ui_ms_bt[4].x)
@@ -19584,7 +19616,7 @@ static void ui_ms_set(VideoState *is, int x)
         ui_ms_seek_t = av_gettime_relative();
         stream_seek(is, start + (int64_t)(f * is->ic->duration), 0, 0);
     } else if (ui_ms_drag == 2) {
-        is->audio_volume = av_clip((x - ui_ms_vl.x - 8) * SDL_MIX_MAXVOLUME / 56, 0, SDL_MIX_MAXVOLUME);
+        is->audio_volume = av_clip((x - ui_ms_vl.x - 8) * SDL_MIX_MAXVOLUME / ui_ms_vw, 0, SDL_MIX_MAXVOLUME);
         is->muted = 0;
     }
 }
