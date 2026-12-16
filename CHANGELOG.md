@@ -1,5 +1,12 @@
 # Changelog
 
+## v101l
+
+- Music screen card: cover artwork, flat seek line and transport controls now sit together in a dark card on the left, with the spinning vinyl disc peeking out from its right edge; the queue button gives way cleanly while the volume line unfolds.
+- Live waveform: audio samples are kept for every song so the waveform under the card and in the queue view dances in real time with the loudness, coloured in the accent colour up to the playing point and interactive for click-and-drag seeking.
+- Hover time pills: resting the pointer over the music screen's seek line, its waveform or the queue view's waveform shows the exact timestamp in a small pill above it.
+- Music miniplayer: the PiP window gets its live waveform strip back above the seek bar and refreshes smoothly while playing.
+
 ## v101k
 
 - Music screen: the live pitch bars are replaced by a voice-note style waveform of the whole track (thin rounded bars; the played part is white, the rest dim). Click or drag on it to seek.
