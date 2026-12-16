@@ -1,5 +1,9 @@
 # Changelog
 
+## v101o
+- Music screen: raised the pointer hover timestamp higher above the seek bar so it is less cramped.
+- Music screen: centred the play/pause control on the seek bar and placed the compact volume strip on the left before the previous button without extending past the seek bar.
+
 ## v101n
 - Music screen: the seek line is shorter and centred under the artwork, with its hit area matched to its width.
 - Waveforms: progress is filled in the seek bar's colour up to the playback position, with no extra position bump.
