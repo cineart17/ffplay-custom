@@ -1,5 +1,9 @@
 # Changelog
 
+## v101u
+- Music screen: the album artwork's corners now have the same curve as the frame around it (the frames use a gentler squircle curve, the artwork used a plain circle arc, so it looked much rounder at the same radius). The view that draws the artwork alone does the same.
+- Spinning disc: drawn with smooth edges. Every ring has a thin soft edge, and the discs and the label have many more segments, so the concentric grooves no longer look stepped.
+
 ## v101t
 - Music screen: the artwork's corners now have the same radius as the frame holding the artwork and the controls (the view that draws the artwork alone uses the same rule).
 
