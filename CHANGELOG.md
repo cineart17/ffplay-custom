@@ -1,5 +1,10 @@
 # Changelog
 
+## v101q
+- Music screen: controls redone. The speaker sits at the far left with its volume bar growing to the right (no longer over the speaker, wide enough to show the number); previous, play and next stay centred under the artwork and the queue button sits at the far right.
+- Music screen: the shuffle glyph added in v101p is gone from the controls row (it had no button of its own).
+- Music screen: the volume bar's left edge no longer moves while it unfolds, so dragging it does not jump.
+
 ## v101p
 - Music screen: moved the speaker icon to the leftmost position with a shuffle glyph just before the previous button.
 - Music screen: made the short volume strip unfold rightward over the shuffle slot while hovered or adjusted, then retract when released.
