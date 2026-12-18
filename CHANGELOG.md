@@ -1,5 +1,8 @@
 # Changelog
 
+## v101t
+- Music screen: the artwork's corners now have the same radius as the frame holding the artwork and the controls (the view that draws the artwork alone uses the same rule).
+
 ## v101s
 - Shuffle icon is now sharp: it uses the smooth line-icon set (anti-aliased, any size) instead of jagged lines, so the music screen, the control bar, the queue view and the transport row all show the same crisp icon.
 - Music screen: the shuffle icon scales with the window, like previous, play and next.
