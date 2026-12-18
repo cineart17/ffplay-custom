@@ -1,5 +1,10 @@
 # Changelog
 
+## v101r
+- Music screen: every control now sits inside the seek line's width: the speaker at its left end, the queue button at its right end (still under the line), and shuffle, previous, play and next evenly spaced between, so nothing looks cramped.
+- Music screen: shuffle button added to the left of previous. It does what the other shuffle buttons do (shuffles the queue, restores the order when switched off), uses the same icon, and lights up in the bar colour while on.
+- Music screen: the volume bar is shorter and unfolds to the right over the shuffle button, which fades away under it and returns when the bar folds.
+
 ## v101q
 - Music screen: controls redone. The speaker sits at the far left with its volume bar growing to the right (no longer over the speaker, wide enough to show the number); previous, play and next stay centred under the artwork and the queue button sits at the far right.
 - Music screen: the shuffle glyph added in v101p is gone from the controls row (it had no button of its own).
