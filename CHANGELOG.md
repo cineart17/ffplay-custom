@@ -1,5 +1,11 @@
 # Changelog
 
+## v101s
+- Shuffle icon is now sharp: it uses the smooth line-icon set (anti-aliased, any size) instead of jagged lines, so the music screen, the control bar, the queue view and the transport row all show the same crisp icon.
+- Music screen: the shuffle icon scales with the window, like previous, play and next.
+- Music screen: repeat button added before the queue button (off, all, one with a small 1, the same states as the other repeat buttons), with the same sharp icon style. Shuffle and repeat sit at the same distance either side of the play button.
+- Music screen: the artwork's corners are only slightly rounded now (a 44th of its side, was an 18th).
+
 ## v101r
 - Music screen: every control now sits inside the seek line's width: the speaker at its left end, the queue button at its right end (still under the line), and shuffle, previous, play and next evenly spaced between, so nothing looks cramped.
 - Music screen: shuffle button added to the left of previous. It does what the other shuffle buttons do (shuffles the queue, restores the order when switched off), uses the same icon, and lights up in the bar colour while on.
