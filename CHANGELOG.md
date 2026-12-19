@@ -1,5 +1,9 @@
 # Changelog
 
+## v101z
+
+- The animated speaker icon (`ui_vol_anim`, drawn in 8 places) now has smooth edges: the stem and the cone are one outline with a one-pixel soft fringe, and the three waves and the mute cross are soft strokes, like the rounded panels and the other icons. Nothing about its shape or its animation changed.
+
 ## v101y
 - Control bar, the queue panel's transport row, the repeat button and the bar editor chips: previous, play, pause, next and repeat are drawn with the smooth icon set (the transport icons of v101x and the repeat icon of v101s) instead of plain rectangles, triangles and thick lines whose slanted edges showed steps. Removed two helpers nothing uses any more (ui_tri, ui_bezier), which also clears one compiler warning.
 
