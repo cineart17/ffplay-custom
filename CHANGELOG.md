@@ -1,5 +1,9 @@
 # Changelog
 
+## v101zb
+
+- The speaker icon is back to its vertical bars, folding into the cross when muted (the curved waves of v101za are gone). The bars keep the smooth edges from v101z. The rest of v101za stays: the bigger PiP button and speaker and the shorter volume bar in the Playback panel, no slash on the muted speaker in the video bar, and the soft slanted lines and tick marks.
+
 ## v101za
 
 - The speaker icon's waves are now curved arcs with round ends (like the line-icon set); when muted they give way to a small round-ended cross.
