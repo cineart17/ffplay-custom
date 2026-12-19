@@ -1414,7 +1414,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2546,18370 @@
+@@ -1341,19 +2546,18273 @@
      return 0;
  }
  
@@ -2378,7 +2378,7 @@
 +        stream_seek(is, ts, 0, 0);
 +    }
 +}
- 
++
 +
 +static void ui_apply(VideoState *is, int x, int final)
 +{
@@ -2770,7 +2770,7 @@
 +    q_home = 0;
 +    xf_name = NULL;
 +}
-+
+ 
 +/* Which item plays next? q_count means there is none. */
 +static const void *volatile ui_failed_is = NULL;    /* v47: the stream whose file could not be opened */
 +static const void *volatile ui_ended_is = NULL;     /* v63: the stream that reached the end of its file (that is not a failure) */
@@ -7046,7 +7046,7 @@
 +}
 +
 +static void ui_q_line(int x0, int y0, int x1, int y1);
-+static void ui_tri(int x, int cy, int w, int h, int dir);
++static void ui_repeat_icon_sz(int cx, int cy, int size, int mode, int r, int g, int b, int a);     /* v101y */
 +static void ui_shuffle_icon(int cx, int cy, int r, int g, int b, int a);
 +
 +/* a chip of the bar: the element as it looks in the player */
@@ -7060,31 +7060,20 @@
 +    ui_be_chip(r, t ? t : "", style, hot, alpha);
 +    SDL_SetRenderDrawColor(renderer, 245, 245, 245, alpha);
 +    switch (e->type) {
-+    case UB_PREV:
-+    case UB_NEXT: {
-+        int d = e->type == UB_PREV ? -1 : 1;
-+
-+        s.x = d < 0 ? c - 7 : c + 4;
-+        s.y = cy - 6;
-+        s.w = 2;
-+        s.h = 12;
-+        SDL_RenderFillRect(renderer, &s);
-+        ui_tri(d < 0 ? c - 3 : c - 5, cy, 9, 12, d);
++    case UB_PREV:                               /* v101y: the smooth transport icons */
++        ui_icon(UI_IC_T_PREV, c - 11, cy, 22, 245, 245, 245, alpha);
 +        break;
-+    }
++    case UB_NEXT:
++        ui_icon(UI_IC_T_NEXT, c - 11, cy, 22, 245, 245, 245, alpha);
++        break;
 +    case UB_PLAY:
-+        ui_tri(c - 4, cy, 10, 12, 1);
++        ui_icon(UI_IC_T_PLAY, c - 10, cy, 20, 245, 245, 245, alpha);
 +        break;
 +    case UB_SHUFFLE:
 +        ui_shuffle_icon(c, cy, 245, 245, 245, alpha);
 +        break;
 +    case UB_REPEAT:
-+        ui_q_line(c - 7, cy - 5, c + 7, cy - 5);
-+        ui_q_line(c - 7, cy + 5, c + 7, cy + 5);
-+        ui_q_line(c - 8, cy - 4, c - 8, cy + 4);
-+        ui_q_line(c + 8, cy - 4, c + 8, cy + 4);
-+        ui_tri(c + 2, cy - 5, 7, 8, 1);
-+        ui_tri(c - 9, cy + 5, 7, 8, -1);
++        ui_repeat_icon_sz(c, cy, 30, 0, 245, 245, 245, alpha);     /* v101y: the same size as the shuffle chip */
 +        break;
 +    case UB_MUTE:
 +        ui_icon(UI_IC_VOLUME, c - 8, cy, 16, 245, 245, 245, alpha);
@@ -8593,41 +8582,6 @@
 +    SDL_RenderDrawLine(renderer, x0, y0 + 1, x1, y1 + 1);
 +}
 +
-+/* A smooth curve, drawn as 16 short lines */
-+static void ui_bezier(double x0, double y0, double x1, double y1, double x2, double y2, double x3, double y3)
-+{
-+    double px = x0, py = y0;
-+    int i;
-+
-+    for (i = 1; i <= 16; i++) {
-+        double t = i / 16.0, u = 1.0 - t;
-+        double x = u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
-+        double y = u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
-+
-+        ui_q_line((int)(px + 0.5), (int)(py + 0.5), (int)(x + 0.5), (int)(y + 0.5));
-+        px = x;
-+        py = y;
-+    }
-+}
-+
-+/* A filled triangle with its flat side at x (pointing right, dir = 1) or at x + w (pointing left) */
-+static void ui_tri(int x, int cy, int w, int h, int dir)
-+{
-+    int row;
-+
-+    for (row = 0; row < h; row++) {
-+        double d = (row < h / 2.0 ? row + 0.5 : h - row - 0.5) / (h / 2.0);
-+        int len = (int)(w * d + 0.5);
-+        SDL_Rect line;
-+
-+        line.y = cy - h / 2 + row;
-+        line.h = 1;
-+        line.w = len;
-+        line.x = dir > 0 ? x : x + w - len;
-+        SDL_RenderFillRect(renderer, &line);
-+    }
-+}
-+
 +/* v101s: sharp shuffle and repeat icons (the smooth line-icon set), size = the square they are drawn in */
 +static void ui_shuffle_icon_sz(int cx, int cy, int size, int r, int g, int b, int a)
 +{
@@ -8648,26 +8602,15 @@
 +/* Previous (0), play (1), pause (2) and next (3) */
 +static void ui_transport_icon(int which, int cx, int cy, int a)
 +{
-+    SDL_Rect bar;
-+
-+    SDL_SetRenderDrawColor(renderer, 230, 230, 230, (int)(a * ui_fade));
-+    if (which == 0) {
-+        ui_tri(cx - 11, cy, 10, 14, -1);
-+        ui_tri(cx - 1, cy, 10, 14, -1);
-+    } else if (which == 3) {
-+        ui_tri(cx - 9, cy, 10, 14, 1);
-+        ui_tri(cx + 1, cy, 10, 14, 1);
-+    } else if (which == 1) {
-+        ui_tri(cx - 5, cy, 12, 14, 1);
-+    } else {
-+        bar.y = cy - 7;
-+        bar.w = 4;
-+        bar.h = 14;
-+        bar.x = cx - 6;
-+        SDL_RenderFillRect(renderer, &bar);
-+        bar.x = cx + 2;
-+        SDL_RenderFillRect(renderer, &bar);
-+    }
++    /* v101y: the smooth transport icons (ui_icon fades them with ui_fade itself) */
++    if (which == 0)
++        ui_icon(UI_IC_T_PREV, cx - 12, cy, 24, 230, 230, 230, a);
++    else if (which == 3)
++        ui_icon(UI_IC_T_NEXT, cx - 12, cy, 24, 230, 230, 230, a);
++    else if (which == 1)
++        ui_icon(UI_IC_T_PLAY, cx - 11, cy, 22, 230, 230, 230, a);
++    else
++        ui_icon(UI_IC_T_PAUSE, cx - 11, cy, 22, 230, 230, 230, a);
 +}
 +
 +/* The arrow at the end of a menu row that opens a panel */
@@ -10631,20 +10574,10 @@
 +    SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 46 : 22);
 +    ui_pill(&rep);
 +    c = rep.x + rep.w / 2;
-+    if (q_repeat)
-+        SDL_SetRenderDrawColor(renderer, vr, vg, vb, 255);
++    if (q_repeat)                                       /* v101y: the smooth repeat icon (all: lit; one: lit, with the small 1) */
++        ui_repeat_icon_sz(c, cy, 30, q_repeat, vr, vg, vb, 255);
 +    else
-+        SDL_SetRenderDrawColor(renderer, 235, 235, 235, hot ? 220 : 150);
-+    ui_q_line(c - 7, cy - 5, c + 7, cy - 5);
-+    ui_q_line(c - 7, cy + 5, c + 7, cy + 5);
-+    ui_q_line(c - 8, cy - 4, c - 8, cy + 4);
-+    ui_q_line(c + 8, cy - 4, c + 8, cy + 4);
-+    ui_tri(c + 2, cy - 5, 7, 8, 1);
-+    ui_tri(c - 9, cy + 5, 7, 8, -1);
-+    if (q_repeat == 2) {
-+        ui_q_line(c + 1, cy - 3, c + 1, cy + 3);
-+        ui_q_line(c - 1, cy - 2, c + 1, cy - 3);
-+    }
++        ui_repeat_icon_sz(c, cy, 30, 0, 235, 235, 235, hot ? 220 : 150);
 +
 +    hot = ui_pf_in(&shu, mx, my);                       /* Shuffle */
 +    SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 46 : 22);
@@ -19521,40 +19454,19 @@
 +        const SDL_Rect *r = &pl[i].r;
 +        int c = r->x + r->w / 2, hot = ui_bar_hot(r), a = hot ? 255 : 215;
 +        char text[32];
-+        SDL_Rect stop;
 +
 +        if (!pl[i].shown)
 +            continue;
 +        SDL_SetRenderDrawColor(renderer, 235, 235, 235, a);
 +        switch (pl[i].el.type) {
-+        case UB_PREV:                           /* the bar, then the arrowhead */
-+            stop.x = c - 8;
-+            stop.y = cy - 6;
-+            stop.w = 2;
-+            stop.h = 12;
-+            SDL_RenderFillRect(renderer, &stop);
-+            ui_tri(c - 4, cy, 9, 12, -1);
++        case UB_PREV:                           /* v101y: the smooth transport icons */
++            ui_icon(UI_IC_T_PREV, c - 12, cy, 24, 235, 235, 235, a);
 +            break;
-+        case UB_NEXT:                           /* the arrowhead, then the bar */
-+            ui_tri(c - 6, cy, 9, 12, 1);
-+            stop.x = c + 5;
-+            stop.y = cy - 6;
-+            stop.w = 2;
-+            stop.h = 12;
-+            SDL_RenderFillRect(renderer, &stop);
++        case UB_NEXT:
++            ui_icon(UI_IC_T_NEXT, c - 12, cy, 24, 235, 235, 235, a);
 +            break;
 +        case UB_PLAY:                           /* shows what a click does: pause while it plays, play while it is paused */
-+            if (is->paused) {
-+                ui_tri(c - 5, cy, 11, 14, 1);
-+            } else {
-+                stop.w = 4;
-+                stop.h = 14;
-+                stop.y = cy - 7;
-+                stop.x = c - 6;
-+                SDL_RenderFillRect(renderer, &stop);
-+                stop.x = c + 2;
-+                SDL_RenderFillRect(renderer, &stop);
-+            }
++            ui_icon(is->paused ? UI_IC_T_PLAY : UI_IC_T_PAUSE, c - 11, cy, 22, 235, 235, 235, a);
 +            break;
 +        case UB_SHUFFLE:
 +            if (q_shuffle)
@@ -19562,21 +19474,12 @@
 +            else
 +                ui_shuffle_icon(c, cy, 235, 235, 235, hot ? 220 : 150);
 +            break;
-+        case UB_REPEAT:
++        case UB_REPEAT:                         /* v101y: the smooth repeat icon, off / all (lit) / one (lit, with the small 1) */
 +            if (q_repeat)
-+                SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r + 60, 0, 255), av_clip(cfg_bar_g + 60, 0, 255), av_clip(cfg_bar_b + 60, 0, 255), 255);
++                ui_repeat_icon_sz(c, cy, 30, q_repeat, av_clip(cfg_bar_r + 60, 0, 255), av_clip(cfg_bar_g + 60, 0, 255),
++                                  av_clip(cfg_bar_b + 60, 0, 255), 255);
 +            else
-+                SDL_SetRenderDrawColor(renderer, 235, 235, 235, hot ? 220 : 150);
-+            ui_q_line(c - 7, cy - 5, c + 7, cy - 5);        /* the repeat loop */
-+            ui_q_line(c - 7, cy + 5, c + 7, cy + 5);
-+            ui_q_line(c - 8, cy - 4, c - 8, cy + 4);
-+            ui_q_line(c + 8, cy - 4, c + 8, cy + 4);
-+            ui_tri(c + 2, cy - 5, 7, 8, 1);
-+            ui_tri(c - 9, cy + 5, 7, 8, -1);
-+            if (q_repeat == 2) {                /* a small 1 drawn with lines (no extra text size needed) */
-+                ui_q_line(c + 1, cy - 3, c + 1, cy + 3);
-+                ui_q_line(c - 1, cy - 2, c + 1, cy - 3);
-+            }
++                ui_repeat_icon_sz(c, cy, 30, 0, 235, 235, 235, hot ? 220 : 150);
 +            break;
 +        case UB_ELAPSED:
 +            if (dur > 0.0)
@@ -19791,7 +19694,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +21012,14 @@
+@@ -1456,9 +20915,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -19806,7 +19709,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +21028,20 @@
+@@ -1467,6 +20931,20 @@
      }
  }
  
@@ -19827,7 +19730,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +21069,11 @@
+@@ -1494,9 +20972,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -19842,7 +19745,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +21158,7 @@
+@@ -1581,7 +21061,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -19851,7 +19754,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +21176,12 @@
+@@ -1599,9 +21079,12 @@
              if (is->paused)
                  goto display;
  
@@ -19865,7 +19768,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +21200,7 @@
+@@ -1620,7 +21103,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -19874,7 +19777,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1638,10 +21218,10 @@
+@@ -1638,10 +21121,10 @@
                          sp2 = NULL;
  
                      if (sp->serial != is->subtitleq.serial
@@ -19888,7 +19791,7 @@
                              int i;
                              for (i = 0; i < sp->sub.num_rects; i++) {
                                  AVSubtitleRect *sub_rect = sp->sub.rects[i];
-@@ -1757,6 +21337,30 @@
+@@ -1757,6 +21240,30 @@
      return 0;
  }
  
@@ -19919,7 +19822,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +21376,11 @@
+@@ -1772,6 +21279,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -19931,7 +19834,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +21650,11 @@
+@@ -2041,6 +21553,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -19943,7 +19846,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2049,7 +21663,10 @@
+@@ -2049,7 +21566,10 @@
                                     frame->format, frame->ch_layout.nb_channels)    ||
                      av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
                      is->audio_filter_src.freq           != frame->sample_rate ||
@@ -19955,7 +19858,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,10 +21684,40 @@
+@@ -2067,10 +21587,40 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -19998,7 +19901,7 @@
              if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
                  goto the_end;
  
-@@ -2081,6 +21728,12 @@
+@@ -2081,6 +21631,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -20011,7 +19914,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2231,7 +21884,7 @@
+@@ -2231,7 +21787,7 @@
  
          pts = 0;
  
@@ -20020,7 +19923,7 @@
              if (sp->sub.pts != AV_NOPTS_VALUE)
                  pts = sp->sub.pts / (double)AV_TIME_BASE;
              sp->pts = pts;
-@@ -2410,9 +22063,10 @@
+@@ -2410,9 +21966,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -20032,7 +19935,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +22084,7 @@
+@@ -2430,7 +21987,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -20041,7 +19944,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2442,8 +22096,7 @@
+@@ -2442,8 +21999,7 @@
                 is->audio_buf = NULL;
                 is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
             } else {
@@ -20051,7 +19954,7 @@
                 is->audio_buf_size = audio_size;
             }
             is->audio_buf_index = 0;
-@@ -2451,12 +22104,24 @@
+@@ -2451,12 +22007,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -20078,7 +19981,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +22130,8 @@
+@@ -2465,7 +22033,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -20088,7 +19991,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +22335,8 @@
+@@ -2669,7 +22238,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -20098,7 +20001,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +22401,48 @@
+@@ -2734,6 +22304,48 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -20147,7 +20050,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +22558,7 @@
+@@ -2849,6 +22461,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -20155,7 +20058,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +22656,10 @@
+@@ -2946,6 +22559,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -20166,7 +20069,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +22679,19 @@
+@@ -2965,6 +22582,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -20186,7 +20089,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +22727,14 @@
+@@ -3000,8 +22630,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -20203,7 +20106,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +22790,11 @@
+@@ -3057,6 +22693,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -20215,7 +20118,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +22849,17 @@
+@@ -3111,8 +22752,17 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -20234,7 +20137,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +22871,7 @@
+@@ -3124,7 +22774,7 @@
      return is;
  }
  
@@ -20243,7 +20146,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +22950,83 @@
+@@ -3203,13 +22853,83 @@
  }
  
  
@@ -20329,7 +20232,7 @@
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +23038,5182 @@
+@@ -3221,24 +22941,5182 @@
      }
  }
  
@@ -25515,7 +25418,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +28241,4339 @@
+@@ -3266,6 +28144,4339 @@
  }
  
  /* handle an event sent by the GUI */
@@ -29855,7 +29758,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +32582,110 @@
+@@ -3274,86 +32485,110 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -30016,7 +29919,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +32702,86 @@
+@@ -3370,40 +32605,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -30115,7 +30018,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +32818,23 @@
+@@ -3440,9 +32721,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -30139,7 +30042,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +32844,32 @@
+@@ -3452,9 +32747,32 @@
              }
              break;
          case SDL_QUIT:
@@ -30173,7 +30076,7 @@
          default:
              break;
          }
-@@ -3524,17 +32939,70 @@
+@@ -3524,17 +32842,70 @@
      return 0;
  }
  
@@ -30251,7 +30154,7 @@
  
      return 0;
  }
-@@ -3678,13 +33146,7 @@
+@@ -3678,13 +33049,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -30266,7 +30169,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +33162,35 @@
+@@ -3700,13 +33065,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -30303,7 +30206,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +33201,155 @@
+@@ -3717,40 +33104,155 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif

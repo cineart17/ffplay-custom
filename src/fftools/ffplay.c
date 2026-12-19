@@ -8169,7 +8169,7 @@ static int ui_be_chip_w(const UiBarEl *e, int tight)
 }
 
 static void ui_q_line(int x0, int y0, int x1, int y1);
-static void ui_tri(int x, int cy, int w, int h, int dir);
+static void ui_repeat_icon_sz(int cx, int cy, int size, int mode, int r, int g, int b, int a);     /* v101y */
 static void ui_shuffle_icon(int cx, int cy, int r, int g, int b, int a);
 
 /* a chip of the bar: the element as it looks in the player */
@@ -8183,31 +8183,20 @@ static void ui_be_face_chip(const SDL_Rect *r, const UiBarEl *e, int style, int 
     ui_be_chip(r, t ? t : "", style, hot, alpha);
     SDL_SetRenderDrawColor(renderer, 245, 245, 245, alpha);
     switch (e->type) {
-    case UB_PREV:
-    case UB_NEXT: {
-        int d = e->type == UB_PREV ? -1 : 1;
-
-        s.x = d < 0 ? c - 7 : c + 4;
-        s.y = cy - 6;
-        s.w = 2;
-        s.h = 12;
-        SDL_RenderFillRect(renderer, &s);
-        ui_tri(d < 0 ? c - 3 : c - 5, cy, 9, 12, d);
+    case UB_PREV:                               /* v101y: the smooth transport icons */
+        ui_icon(UI_IC_T_PREV, c - 11, cy, 22, 245, 245, 245, alpha);
         break;
-    }
+    case UB_NEXT:
+        ui_icon(UI_IC_T_NEXT, c - 11, cy, 22, 245, 245, 245, alpha);
+        break;
     case UB_PLAY:
-        ui_tri(c - 4, cy, 10, 12, 1);
+        ui_icon(UI_IC_T_PLAY, c - 10, cy, 20, 245, 245, 245, alpha);
         break;
     case UB_SHUFFLE:
         ui_shuffle_icon(c, cy, 245, 245, 245, alpha);
         break;
     case UB_REPEAT:
-        ui_q_line(c - 7, cy - 5, c + 7, cy - 5);
-        ui_q_line(c - 7, cy + 5, c + 7, cy + 5);
-        ui_q_line(c - 8, cy - 4, c - 8, cy + 4);
-        ui_q_line(c + 8, cy - 4, c + 8, cy + 4);
-        ui_tri(c + 2, cy - 5, 7, 8, 1);
-        ui_tri(c - 9, cy + 5, 7, 8, -1);
+        ui_repeat_icon_sz(c, cy, 30, 0, 245, 245, 245, alpha);     /* v101y: the same size as the shuffle chip */
         break;
     case UB_MUTE:
         ui_icon(UI_IC_VOLUME, c - 8, cy, 16, 245, 245, 245, alpha);
@@ -9715,41 +9704,6 @@ static void ui_q_line(int x0, int y0, int x1, int y1)
     SDL_RenderDrawLine(renderer, x0, y0 + 1, x1, y1 + 1);
 }
 
-/* A smooth curve, drawn as 16 short lines */
-static void ui_bezier(double x0, double y0, double x1, double y1, double x2, double y2, double x3, double y3)
-{
-    double px = x0, py = y0;
-    int i;
-
-    for (i = 1; i <= 16; i++) {
-        double t = i / 16.0, u = 1.0 - t;
-        double x = u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
-        double y = u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
-
-        ui_q_line((int)(px + 0.5), (int)(py + 0.5), (int)(x + 0.5), (int)(y + 0.5));
-        px = x;
-        py = y;
-    }
-}
-
-/* A filled triangle with its flat side at x (pointing right, dir = 1) or at x + w (pointing left) */
-static void ui_tri(int x, int cy, int w, int h, int dir)
-{
-    int row;
-
-    for (row = 0; row < h; row++) {
-        double d = (row < h / 2.0 ? row + 0.5 : h - row - 0.5) / (h / 2.0);
-        int len = (int)(w * d + 0.5);
-        SDL_Rect line;
-
-        line.y = cy - h / 2 + row;
-        line.h = 1;
-        line.w = len;
-        line.x = dir > 0 ? x : x + w - len;
-        SDL_RenderFillRect(renderer, &line);
-    }
-}
-
 /* v101s: sharp shuffle and repeat icons (the smooth line-icon set), size = the square they are drawn in */
 static void ui_shuffle_icon_sz(int cx, int cy, int size, int r, int g, int b, int a)
 {
@@ -9770,26 +9724,15 @@ static void ui_shuffle_icon(int cx, int cy, int r, int g, int b, int a)
 /* Previous (0), play (1), pause (2) and next (3) */
 static void ui_transport_icon(int which, int cx, int cy, int a)
 {
-    SDL_Rect bar;
-
-    SDL_SetRenderDrawColor(renderer, 230, 230, 230, (int)(a * ui_fade));
-    if (which == 0) {
-        ui_tri(cx - 11, cy, 10, 14, -1);
-        ui_tri(cx - 1, cy, 10, 14, -1);
-    } else if (which == 3) {
-        ui_tri(cx - 9, cy, 10, 14, 1);
-        ui_tri(cx + 1, cy, 10, 14, 1);
-    } else if (which == 1) {
-        ui_tri(cx - 5, cy, 12, 14, 1);
-    } else {
-        bar.y = cy - 7;
-        bar.w = 4;
-        bar.h = 14;
-        bar.x = cx - 6;
-        SDL_RenderFillRect(renderer, &bar);
-        bar.x = cx + 2;
-        SDL_RenderFillRect(renderer, &bar);
-    }
+    /* v101y: the smooth transport icons (ui_icon fades them with ui_fade itself) */
+    if (which == 0)
+        ui_icon(UI_IC_T_PREV, cx - 12, cy, 24, 230, 230, 230, a);
+    else if (which == 3)
+        ui_icon(UI_IC_T_NEXT, cx - 12, cy, 24, 230, 230, 230, a);
+    else if (which == 1)
+        ui_icon(UI_IC_T_PLAY, cx - 11, cy, 22, 230, 230, 230, a);
+    else
+        ui_icon(UI_IC_T_PAUSE, cx - 11, cy, 22, 230, 230, 230, a);
 }
 
 /* The arrow at the end of a menu row that opens a panel */
@@ -11753,20 +11696,10 @@ static void ui_pb_transport(const SDL_Rect *r, int mx, int my)
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 46 : 22);
     ui_pill(&rep);
     c = rep.x + rep.w / 2;
-    if (q_repeat)
-        SDL_SetRenderDrawColor(renderer, vr, vg, vb, 255);
+    if (q_repeat)                                       /* v101y: the smooth repeat icon (all: lit; one: lit, with the small 1) */
+        ui_repeat_icon_sz(c, cy, 30, q_repeat, vr, vg, vb, 255);
     else
-        SDL_SetRenderDrawColor(renderer, 235, 235, 235, hot ? 220 : 150);
-    ui_q_line(c - 7, cy - 5, c + 7, cy - 5);
-    ui_q_line(c - 7, cy + 5, c + 7, cy + 5);
-    ui_q_line(c - 8, cy - 4, c - 8, cy + 4);
-    ui_q_line(c + 8, cy - 4, c + 8, cy + 4);
-    ui_tri(c + 2, cy - 5, 7, 8, 1);
-    ui_tri(c - 9, cy + 5, 7, 8, -1);
-    if (q_repeat == 2) {
-        ui_q_line(c + 1, cy - 3, c + 1, cy + 3);
-        ui_q_line(c - 1, cy - 2, c + 1, cy - 3);
-    }
+        ui_repeat_icon_sz(c, cy, 30, 0, 235, 235, 235, hot ? 220 : 150);
 
     hot = ui_pf_in(&shu, mx, my);                       /* Shuffle */
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 46 : 22);
@@ -20643,40 +20576,19 @@ static void ui_ctrl_draw(VideoState *is, const SDL_Rect *sk, double frac, double
         const SDL_Rect *r = &pl[i].r;
         int c = r->x + r->w / 2, hot = ui_bar_hot(r), a = hot ? 255 : 215;
         char text[32];
-        SDL_Rect stop;
 
         if (!pl[i].shown)
             continue;
         SDL_SetRenderDrawColor(renderer, 235, 235, 235, a);
         switch (pl[i].el.type) {
-        case UB_PREV:                           /* the bar, then the arrowhead */
-            stop.x = c - 8;
-            stop.y = cy - 6;
-            stop.w = 2;
-            stop.h = 12;
-            SDL_RenderFillRect(renderer, &stop);
-            ui_tri(c - 4, cy, 9, 12, -1);
+        case UB_PREV:                           /* v101y: the smooth transport icons */
+            ui_icon(UI_IC_T_PREV, c - 12, cy, 24, 235, 235, 235, a);
             break;
-        case UB_NEXT:                           /* the arrowhead, then the bar */
-            ui_tri(c - 6, cy, 9, 12, 1);
-            stop.x = c + 5;
-            stop.y = cy - 6;
-            stop.w = 2;
-            stop.h = 12;
-            SDL_RenderFillRect(renderer, &stop);
+        case UB_NEXT:
+            ui_icon(UI_IC_T_NEXT, c - 12, cy, 24, 235, 235, 235, a);
             break;
         case UB_PLAY:                           /* shows what a click does: pause while it plays, play while it is paused */
-            if (is->paused) {
-                ui_tri(c - 5, cy, 11, 14, 1);
-            } else {
-                stop.w = 4;
-                stop.h = 14;
-                stop.y = cy - 7;
-                stop.x = c - 6;
-                SDL_RenderFillRect(renderer, &stop);
-                stop.x = c + 2;
-                SDL_RenderFillRect(renderer, &stop);
-            }
+            ui_icon(is->paused ? UI_IC_T_PLAY : UI_IC_T_PAUSE, c - 11, cy, 22, 235, 235, 235, a);
             break;
         case UB_SHUFFLE:
             if (q_shuffle)
@@ -20684,21 +20596,12 @@ static void ui_ctrl_draw(VideoState *is, const SDL_Rect *sk, double frac, double
             else
                 ui_shuffle_icon(c, cy, 235, 235, 235, hot ? 220 : 150);
             break;
-        case UB_REPEAT:
+        case UB_REPEAT:                         /* v101y: the smooth repeat icon, off / all (lit) / one (lit, with the small 1) */
             if (q_repeat)
-                SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r + 60, 0, 255), av_clip(cfg_bar_g + 60, 0, 255), av_clip(cfg_bar_b + 60, 0, 255), 255);
+                ui_repeat_icon_sz(c, cy, 30, q_repeat, av_clip(cfg_bar_r + 60, 0, 255), av_clip(cfg_bar_g + 60, 0, 255),
+                                  av_clip(cfg_bar_b + 60, 0, 255), 255);
             else
-                SDL_SetRenderDrawColor(renderer, 235, 235, 235, hot ? 220 : 150);
-            ui_q_line(c - 7, cy - 5, c + 7, cy - 5);        /* the repeat loop */
-            ui_q_line(c - 7, cy + 5, c + 7, cy + 5);
-            ui_q_line(c - 8, cy - 4, c - 8, cy + 4);
-            ui_q_line(c + 8, cy - 4, c + 8, cy + 4);
-            ui_tri(c + 2, cy - 5, 7, 8, 1);
-            ui_tri(c - 9, cy + 5, 7, 8, -1);
-            if (q_repeat == 2) {                /* a small 1 drawn with lines (no extra text size needed) */
-                ui_q_line(c + 1, cy - 3, c + 1, cy + 3);
-                ui_q_line(c - 1, cy - 2, c + 1, cy - 3);
-            }
+                ui_repeat_icon_sz(c, cy, 30, 0, 235, 235, 235, hot ? 220 : 150);
             break;
         case UB_ELAPSED:
             if (dur > 0.0)
