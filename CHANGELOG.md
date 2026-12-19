@@ -1,5 +1,8 @@
 # Changelog
 
+## v101v
+- Music screen: the album artwork's corners are now really the frame's. Every square cover had a rounded cut baked into its pixels (a circle of an 11th of its size, about 58 px here), which was always rounder than the frame whatever radius the drawing asked for. The artwork is now drawn from a copy of the picture with square corners, so only the drawing rounds it, with the frame's curve and radius. The other views keep the baked corners.
+
 ## v101u
 - Music screen: the album artwork's corners now have the same curve as the frame around it (the frames use a gentler squircle curve, the artwork used a plain circle arc, so it looked much rounder at the same radius). The view that draws the artwork alone does the same.
 - Spinning disc: drawn with smooth edges. Every ring has a thin soft edge, and the discs and the label have many more segments, so the concentric grooves no longer look stepped.

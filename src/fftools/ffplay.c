@@ -4874,6 +4874,7 @@ enum { UI_IC_OPEN, UI_IC_FOLDER, UI_IC_FILE, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR
        UI_IC_SPEED,                             /* v93 */
        UI_IC_HOME, UI_IC_PIP, UI_IC_PLUS,       /* v96 */
        UI_IC_EQ, UI_IC_SUBS, UI_IC_CLOCK, UI_IC_LYRICS,     /* v101i */
+       UI_IC_SHUFFLE, UI_IC_REPEAT, UI_IC_REPEAT1,          /* v101s */
        UI_IC_N };
 #define UI_IC_MAXS 80
 typedef struct { float a, b, c, d, e, f; int arc; } UiStroke;       /* a line (a,b to c,d) or an arc (centre a,b, radius c, angles e to f) */
@@ -4920,6 +4921,23 @@ static void ic_rrect(float x, float y, float w, float h, float r)
     ic_arc(x + w - r, y + r, r, 270, 360);
     ic_arc(x + w - r, y + h - r, r, 0, 90);
     ic_arc(x + r, y + h - r, r, 90, 180);
+}
+
+/* v101s: a smooth curve as 14 short strokes */
+static void ic_bez(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3)
+{
+    float px = x0, py = y0;
+    int i;
+
+    for (i = 1; i <= 14; i++) {
+        float t = i / 14.0f, u = 1.0f - t;
+        float x = u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
+        float y = u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
+
+        ic_seg(px, py, x, y);
+        px = x;
+        py = y;
+    }
 }
 
 /* v54: a solid triangle, made of thin lines one under the other (the drawing has no fill, only strokes) */
@@ -4973,6 +4991,22 @@ static void ui_icon_build(int id)
         ic_poly(fold, 3, 0);
         break;
     }
+    case UI_IC_SHUFFLE:                         /* v101s: two curves that cross, arrow heads on the right */
+        ic_bez(2.5f, 7, 10.5f, 7, 8.5f, 17, 16.5f, 17);
+        ic_bez(2.5f, 17, 10.5f, 17, 8.5f, 7, 16.5f, 7);
+        ic_tri_fill(16.5f, 13.8f, 21.5f, 17, 16.5f, 20.2f);
+        ic_tri_fill(16.5f, 3.8f, 21.5f, 7, 16.5f, 10.2f);
+        break;
+    case UI_IC_REPEAT:                          /* v101s: the loop of the other repeat buttons; REPEAT1 has the small 1 */
+    case UI_IC_REPEAT1:
+        ic_rrect(3.5f, 6, 17, 12, 1.5f);
+        ic_tri_fill(16.2f, 3.4f, 21, 6, 16.2f, 8.6f);
+        ic_tri_fill(7.8f, 15.4f, 3, 18, 7.8f, 20.6f);
+        if (id == UI_IC_REPEAT1) {
+            ic_seg(12.4f, 9.5f, 12.4f, 14.5f);
+            ic_seg(10.9f, 10.8f, 12.4f, 9.5f);
+        }
+        break;
     case UI_IC_QUEUE:
         ic_seg(9, 7, 20, 7);
         ic_seg(9, 12, 20, 12);
@@ -9611,14 +9645,21 @@ static void ui_tri(int x, int cy, int w, int h, int dir)
     }
 }
 
-/* The traditional shuffle icon: two curves that cross, with arrow heads on the right */
+/* v101s: sharp shuffle and repeat icons (the smooth line-icon set), size = the square they are drawn in */
+static void ui_shuffle_icon_sz(int cx, int cy, int size, int r, int g, int b, int a)
+{
+    ui_icon(UI_IC_SHUFFLE, cx - size / 2, cy, size, r, g, b, a);
+}
+
+static void ui_repeat_icon_sz(int cx, int cy, int size, int mode, int r, int g, int b, int a)
+{
+    ui_icon(mode == 2 ? UI_IC_REPEAT1 : UI_IC_REPEAT, cx - size / 2, cy, size, r, g, b, a);
+}
+
+/* The traditional shuffle icon: two curves that cross, with arrow heads on the right (v101s: smooth) */
 static void ui_shuffle_icon(int cx, int cy, int r, int g, int b, int a)
 {
-    SDL_SetRenderDrawColor(renderer, r, g, b, (int)(a * ui_fade));
-    ui_bezier(cx - 11, cy - 5, cx + 1, cy - 5, cx - 1, cy + 5, cx + 8, cy + 5);
-    ui_bezier(cx - 11, cy + 5, cx + 1, cy + 5, cx - 1, cy - 5, cx + 8, cy - 5);
-    ui_tri(cx + 6, cy + 5, 8, 9, 1);
-    ui_tri(cx + 6, cy - 5, 8, 9, 1);
+    ui_shuffle_icon_sz(cx, cy, 30, r, g, b, a);
 }
 
 /* Previous (0), play (1), pause (2) and next (3) */
@@ -13266,6 +13307,7 @@ typedef struct UiCov {
     int cw, ch;                 /* the size of the picture inside it (smaller on one side if it was a video frame) */
     int tr, tg, tb;             /* the average color of the picture, for the disc */
     SDL_Texture *tex;
+    SDL_Texture *sqtex;         /* v101v: a picture with square corners (tex has them rounded off), for the music screen's artwork */
     uint8_t *npx;               /* a video frame in its own shape (rounded corners), for the video tiles */
     int nw, nh;
     SDL_Texture *ntex;
@@ -13279,6 +13321,22 @@ static SDL_mutex *ui_cov_mu = NULL;
 static SDL_cond *ui_cov_cv = NULL;
 static int ui_cov_todo[1024];
 static unsigned ui_cov_head = 0, ui_cov_tail = 0;
+
+/* v101v: the transparent corners baked into a square picture (a circle of a 11th of its size), as the reader used to do */
+static void ui_cov_bake(uint8_t *out, int sz)
+{
+    int rr = sz / 11, x, y, k;
+
+    for (y = 0; y < rr; y++)
+        for (x = 0; x < rr; x++) {
+            double dxx = rr - x - 0.5, dyy = rr - y - 0.5;
+            double cov = av_clipd(rr - sqrt(dxx * dxx + dyy * dyy) + 0.5, 0.0, 1.0);
+            int at[4] = { y * sz + x, y * sz + sz - 1 - x, (sz - 1 - y) * sz + x, (sz - 1 - y) * sz + sz - 1 - x };
+
+            for (k = 0; k < 4; k++)
+                out[at[k] * 4 + 3] = (uint8_t)(out[at[k] * 4 + 3] * cov);
+        }
+}
 
 /* Read a picture for a file: RGBA pixels, at most 256 on the long side. NULL if there is none. */
 static uint8_t *ui_cov_decode(const char *path, int *ow, int *oh, int *cw, int *ch, uint8_t **nat, int *nw, int *nh)
@@ -13404,19 +13462,7 @@ static uint8_t *ui_cov_decode(const char *path, int *ow, int *oh, int *cw, int *
         *ow = 256;
         *oh = 256;
     }
-    if (*ow == *oh && *ow >= 64) {      /* round the corners: the transparent corners are baked into the picture */
-        int sz = *ow, rr = *ow / 11, k;
-
-        for (y = 0; y < rr; y++)
-            for (x = 0; x < rr; x++) {
-                double dxx = rr - x - 0.5, dyy = rr - y - 0.5;
-                double cov = av_clipd(rr - sqrt(dxx * dxx + dyy * dyy) + 0.5, 0.0, 1.0);
-                int at[4] = { y * sz + x, y * sz + sz - 1 - x, (sz - 1 - y) * sz + x, (sz - 1 - y) * sz + sz - 1 - x };
-
-                for (k = 0; k < 4; k++)
-                    out[at[k] * 4 + 3] = (uint8_t)(out[at[k] * 4 + 3] * cov);
-            }
-    }
+    /* v101v: the corners are rounded later (ui_cov_bake, when the texture is made), so a square copy can be kept too */
 end:
     if (out && nt) {
         *nat = nt;
@@ -13518,6 +13564,14 @@ static SDL_Texture *ui_cov_get(const char *path, int *w, int *h)
     if (found >= 0) {
         c = &ui_cov[found];
         if (c->state == 1) {                    /* the pixels are ready: make the texture here, in the drawing thread */
+            if (c->px && c->w == c->h && c->w >= 64) {      /* v101v: a picture with square corners, then the rounded one */
+                c->sqtex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, c->w, c->h);
+                if (c->sqtex) {
+                    SDL_UpdateTexture(c->sqtex, NULL, c->px, c->w * 4);
+                    SDL_SetTextureBlendMode(c->sqtex, SDL_BLENDMODE_BLEND);
+                }
+                ui_cov_bake(c->px, c->w);
+            }
             c->tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, c->w, c->h);
             if (c->tex) {
                 SDL_UpdateTexture(c->tex, NULL, c->px, c->w * 4);
@@ -13677,6 +13731,59 @@ static void ui_fan(double cx, double cy, double r, double a0, double a1, int seg
     SDL_RenderGeometry(renderer, NULL, v, seg + 2, idx, seg * 3);
 }
 
+/* v101u: the disc with soft edges. SDL draws a polygon's edge with no smoothing, so every ring of the disc showed steps.
+   A ring from r0 to r1 whose opacity goes from a0 (inside) to a1 (outside); with a thin ring of about 1 px fading out
+   along the edge of each shape, the edges blend into what is under them. */
+#define UI_DISC_SEG 240
+static void ui_disc_ring(double cx, double cy, double r0, double r1, int a0, int a1, int cr, int cg, int cb, int seg)
+{
+    SDL_Vertex v[(UI_DISC_SEG + 1) * 2];
+    int idx[UI_DISC_SEG * 6], k;
+    SDL_Color c0, c1;
+
+    seg = av_clip(seg, 8, UI_DISC_SEG);
+    r0 = FFMAX(r0, 0.0);
+    c0.r = c1.r = (Uint8)av_clip(cr, 0, 255);
+    c0.g = c1.g = (Uint8)av_clip(cg, 0, 255);
+    c0.b = c1.b = (Uint8)av_clip(cb, 0, 255);
+    c0.a = (Uint8)av_clip(a0, 0, 255);
+    c1.a = (Uint8)av_clip(a1, 0, 255);
+    for (k = 0; k <= seg; k++) {
+        double an = 6.28318531 * k / seg, cs = cos(an), sn = sin(an);
+
+        v[k * 2].position.x = (float)(cx + r0 * cs);
+        v[k * 2].position.y = (float)(cy + r0 * sn);
+        v[k * 2].color = c0;
+        v[k * 2].tex_coord.x = 0;
+        v[k * 2].tex_coord.y = 0;
+        v[k * 2 + 1].position.x = (float)(cx + r1 * cs);
+        v[k * 2 + 1].position.y = (float)(cy + r1 * sn);
+        v[k * 2 + 1].color = c1;
+        v[k * 2 + 1].tex_coord.x = 0;
+        v[k * 2 + 1].tex_coord.y = 0;
+    }
+    for (k = 0; k < seg; k++) {
+        idx[k * 6] = k * 2;
+        idx[k * 6 + 1] = k * 2 + 1;
+        idx[k * 6 + 2] = k * 2 + 2;
+        idx[k * 6 + 3] = k * 2 + 1;
+        idx[k * 6 + 4] = k * 2 + 3;
+        idx[k * 6 + 5] = k * 2 + 2;
+    }
+    SDL_RenderGeometry(renderer, NULL, v, (seg + 1) * 2, idx, seg * 6);
+}
+
+/* a whole disc in one color with a soft edge (many segments, so it is round at any size) */
+static void ui_disc_aa(double cx, double cy, double r, int cr, int cg, int cb, int a)
+{
+    int seg = av_clip((int)(r * 1.1), 48, UI_DISC_SEG);
+
+    if (r <= 1.0)
+        return;
+    ui_disc_ring(cx, cy, 0.0, r - 0.6, a, a, cr, cg, cb, seg);          /* the solid part */
+    ui_disc_ring(cx, cy, r - 0.6, r + 0.6, a, 0, cr, cg, cb, seg);      /* the edge, fading out over a pixel */
+}
+
 /* The spinning disc: solid, in a color from the cover, with a few grooves, light turning across it, and a big label that
    is a round piece of the cover turning with the disc (pic is NULL while the cover is not ready) */
 static void ui_flow_disc(double cx, double cy, double r, double ang, int a, SDL_Texture *pic, SDL_Color base)
@@ -13685,18 +13792,19 @@ static void ui_flow_disc(double cx, double cy, double r, double ang, int a, SDL_
     double k, f;
     int i;
 
-    ui_fan(cx, cy, r, 0, two_pi, 48, base.r, base.g, base.b, a);                /* the solid disc */
+    ui_disc_aa(cx, cy, r, base.r, base.g, base.b, a);                           /* the solid disc */
     for (k = 0.95, i = 0; k > lab + 0.03; k -= 0.05, i++) {                     /* grooves in the band around the label */
         f = i % 2 ? 0.84 : 1.08;
-        ui_fan(cx, cy, r * k, 0, two_pi, 48, FFMIN((int)(base.r * f), 255), FFMIN((int)(base.g * f), 255),
-               FFMIN((int)(base.b * f), 255), a);
+        ui_disc_aa(cx, cy, r * k, FFMIN((int)(base.r * f), 255), FFMIN((int)(base.g * f), 255),
+                   FFMIN((int)(base.b * f), 255), a);
     }
     ui_fan(cx, cy, r * 0.97, ang, ang + 0.55, 8, 255, 255, 255, a * 40 / 255);  /* light turning across the grooves */
     ui_fan(cx, cy, r * 0.97, ang + pi, ang + pi + 0.55, 8, 255, 255, 255, a * 40 / 255);
-    ui_fan(cx, cy, r * (lab + 0.025), 0, two_pi, 40, base.r * 6 / 10, base.g * 6 / 10, base.b * 6 / 10, a);   /* rim of the label */
+    ui_disc_aa(cx, cy, r * (lab + 0.025), base.r * 6 / 10, base.g * 6 / 10, base.b * 6 / 10, a);   /* rim of the label */
     if (pic) {                                  /* the label: a piece of the cover, turning with the disc */
-        SDL_Vertex v[34];
-        int idx[32 * 3];
+        enum { LSEG = 128 };
+        SDL_Vertex v[LSEG + 2];
+        int idx[LSEG * 3], seg = av_clip((int)(r * lab * 0.9), 32, LSEG);
         SDL_Color w;
 
         w.r = 255;
@@ -13710,8 +13818,8 @@ static void ui_flow_disc(double cx, double cy, double r, double ang, int a, SDL_
         v[0].color = w;
         v[0].tex_coord.x = 0.5f;
         v[0].tex_coord.y = 0.5f;
-        for (i = 0; i <= 32; i++) {
-            double an = i * two_pi / 32;
+        for (i = 0; i <= seg; i++) {
+            double an = i * two_pi / seg;
 
             v[i + 1].position.x = (float)(cx + r * lab * cos(an));
             v[i + 1].position.y = (float)(cy + r * lab * sin(an));
@@ -13719,14 +13827,17 @@ static void ui_flow_disc(double cx, double cy, double r, double ang, int a, SDL_
             v[i + 1].tex_coord.x = (float)(0.5 + 0.34 * cos(an - ang));
             v[i + 1].tex_coord.y = (float)(0.5 + 0.34 * sin(an - ang));
         }
-        for (i = 0; i < 32; i++) {
+        for (i = 0; i < seg; i++) {
             idx[i * 3] = 0;
             idx[i * 3 + 1] = i + 1;
             idx[i * 3 + 2] = i + 2;
         }
-        SDL_RenderGeometry(renderer, pic, v, 34, idx, 32 * 3);
+        SDL_RenderGeometry(renderer, pic, v, seg + 2, idx, seg * 3);
+        /* the label's edge against its rim: a thin ring in the rim's color fading in over the last pixel of the label */
+        ui_disc_ring(cx, cy, r * lab - 0.7, r * lab + 0.3, 0, a, base.r * 6 / 10, base.g * 6 / 10, base.b * 6 / 10,
+                     av_clip((int)(r * lab * 1.1), 48, UI_DISC_SEG));
     } else {
-        ui_fan(cx, cy, r * lab, 0, two_pi, 40, cfg_bar_r, cfg_bar_g, cfg_bar_b, a);
+        ui_disc_aa(cx, cy, r * lab, cfg_bar_r, cfg_bar_g, cfg_bar_b, a);
     }
 }
 
@@ -13759,6 +13870,25 @@ static int ui_vflow = 0;                /* 1 = the queue view is shown over vide
 static int ui_vflow_by_audio = 0;       /* v98b: 1 = it is on only because a song is drawn (not because the person chose it): a video that follows does not keep it */
 static int ui_flow_vmode = 0;           /* 1 while the queue view is drawn over a video: own-shape tiles, no disc */
 static double ui_flow_gap = 1.0;        /* v70: 0 to 1: how much room the row leaves for the disc (only where the playing item is in focus) */
+
+/* v101v: the cover with square corners (NULL if there is none, or it is still being read) */
+static SDL_Texture *ui_cov_sq(const char *path)
+{
+    SDL_Texture *t = NULL;
+    int i;
+
+    if (!path || !ui_cov_mu)
+        return NULL;
+    SDL_LockMutex(ui_cov_mu);
+    for (i = 0; i < ui_cov_n; i++)
+        if (!strcmp(ui_cov[i].path, path)) {
+            if (ui_cov[i].state == 2)
+                t = ui_cov[i].sqtex;
+            break;
+        }
+    SDL_UnlockMutex(ui_cov_mu);
+    return t;
+}
 
 /* The picture of a video file in its own shape (rounded corners), or NULL if it is not a video or is still being read */
 static SDL_Texture *ui_cov_native(const char *path, int *w, int *h)
@@ -14160,13 +14290,16 @@ static double ui_flow_slot(int i, double B, double W, double H)
 
 /* Like ui_flow_quad, but with rounded corners (radius rr): the columns are crowded near the left and right edges, where the
    corners are, and each column's top and bottom are moved in by how far the corner cuts in there */
+static int ui_quad_sq;                          /* v101u: 1 = corners with the frame's squircle curve instead of a circle arc */
+
 static void ui_flow_quad_rpx(SDL_Texture *tex, const SDL_Rect *t, int al, int md, double tilt, int rr)
 {
-    enum { NA = 14, NSTR = 4, NC = NA * 2 + NSTR };     /* columns: the left corner, the straight part, the right corner */
+    enum { NA = 22, NSTR = 4, NC = NA * 2 + NSTR };     /* columns: the left corner, the straight part, the right corner */
     SDL_Vertex v[(NC + 1) * 2];
     int idx[NC * 6], k;
     double cyt = t->y + t->h / 2.0, kin = 1.0 - 0.16 * fabs(tilt);
     SDL_Color c;
+    double pe = ui_quad_sq ? 2.0 / 3.0 : 1.0;       /* v101u: the frame's corner is a^3 + b^3 = r^3, a circle is 1.0 */
 
     rr = av_clip(rr, 0, FFMIN(t->w, t->h) / 2);       /* v47: the radius is in pixels here; ui_flow_quad_round applies the roundness */
     c.r = (Uint8)md;
@@ -14179,15 +14312,15 @@ static void ui_flow_quad_rpx(SDL_Texture *tex, const SDL_Rect *t, int al, int md
         if (k <= NA) {                          /* the left corner: even steps along the arc */
             double th = 1.57079632679 * k / NA;
 
-            x = rr * (1.0 - cos(th));
-            inset = rr * (1.0 - sin(th));
+            x = rr * (1.0 - pow(fabs(cos(th)), pe));
+            inset = rr * (1.0 - pow(fabs(sin(th)), pe));
         } else if (k <= NA + NSTR) {            /* the straight part */
             x = rr + (t->w - 2.0 * rr) * (k - NA) / NSTR;
         } else {                                /* the right corner */
             double th = 1.57079632679 * (k - NA - NSTR) / NA;
 
-            x = t->w - rr + rr * sin(th);
-            inset = rr * (1.0 - cos(th));
+            x = t->w - rr + rr * pow(fabs(sin(th)), pe);
+            inset = rr * (1.0 - pow(fabs(cos(th)), pe));
         }
         dx = 0.0;
         (void)dx;
@@ -14221,6 +14354,14 @@ static void ui_flow_quad_rpx(SDL_Texture *tex, const SDL_Rect *t, int al, int md
 static void ui_flow_quad_round(SDL_Texture *tex, const SDL_Rect *t, int al, int md, double tilt, int rr)
 {
     ui_flow_quad_rpx(tex, t, al, md, tilt, (int)(av_clip(rr, 0, FFMIN(t->w, t->h) / 2) * ui_round_k() + 0.5));      /* v46 */
+}
+
+/* v101u: the same, with the corner curve of the frames and panels (ui_rr_fill), for the album artwork on the music screen */
+static void ui_flow_quad_sq(SDL_Texture *tex, const SDL_Rect *t, int al, int md, double tilt, int rr)
+{
+    ui_quad_sq = 1;
+    ui_flow_quad_round(tex, t, al, md, tilt, rr);
+    ui_quad_sq = 0;
 }
 
 /* v47: the soft shadow of a tile has the tile's rounded corners (it was a plain rectangle that showed past them) */
@@ -18741,7 +18882,7 @@ static void ui_vol_line(int x, int cy, int len, double frac, int a)
 }
 
 /* v99: the music screen: cover and seek wave on the left, title and controls on the right */
-static SDL_Rect ui_ms_sk, ui_ms_bt[5], ui_ms_vl;     /* previous, play, next, speaker, queue; volume line */
+static SDL_Rect ui_ms_sk, ui_ms_bt[7], ui_ms_vl;     /* previous, play, next, speaker, queue, shuffle, repeat; volume line */
 static SDL_Rect ui_ms_wv;                            /* v101l: the waveform under the card */
 static double ui_ms_u;                               /* how far the volume line is unfolded, 0 to 1 */
 
@@ -19317,32 +19458,40 @@ static void ui_ms_draw(VideoState *is)
         ui_vwave(is, path, &ui_ms_wv, frac, 4, 8, 255, 1);
     }
 
-    {   /* v101p: speaker leftmost, shuffle before previous, volume strip extends over shuffle when active */
-        int mid_x = ui_ms_sk.x + ui_ms_sk.w / 2;
-        int cgap = av_clip(ui_ms_sk.w / 4, 24, 64);
-        int bw_hit = FFMIN(cgap, 40);
-        int prev_x = mid_x - cgap;
-        int next_x = mid_x + cgap;
-        int queue_x = next_x + cgap;
-        int shuf_x = prev_x - cgap;
-        int v_left = FFMAX(ui_ms_sk.x, card.x + 10);
+    {   /* v101r: everything inside the seek line's width: speaker at its left end, queue at its right end, shuffle /
+           previous / play / next evenly between. The short volume bar unfolds to the right over the shuffle button. */
+        int lx0 = ui_ms_sk.x, lx1 = ui_ms_sk.x + ui_ms_sk.w;     /* the seek line's two ends */
+        int mid_x = lx0 + ui_ms_sk.w / 2;
+        int cgap, bw_hit, prev_x, next_x, shuf_x, rep_x, queue_x, isz;   /* v101s: sharp shuffle, repeat */
         int vh = (int)(20 * k + 0.5);
-        int vx, max_span;
+        int vl_x, cur_len, strip_end, sa;
 
-        spk = v_left;
-        if (spk + (int)(22 * k) > shuf_x - bw_hit / 2)
-            spk = FFMAX(card.x + 6, shuf_x - bw_hit / 2 - (int)(22 * k));
+        spk = lx0 + (int)(12 * k);                      /* the speaker's centre (its left edge sits on the line's start) */
+        cgap = av_clip(ui_ms_sk.w / 8, 24, 56);
+        cgap = FFMAX(FFMIN(FFMIN(cgap, (mid_x - spk - (int)(30 * k)) / 2),
+                           (lx1 - (int)(10 * k) - mid_x - (int)(30 * k)) / 2), 18);   /* shuffle and repeat keep clear of the speaker and queue */
+        bw_hit = FFMIN(cgap, 40);
+        prev_x = mid_x - cgap;
+        next_x = mid_x + cgap;
+        shuf_x = mid_x - 2 * cgap;
+        rep_x = mid_x + 2 * cgap;                       /* the mirror of shuffle, just before the queue button */
+        isz = av_clip((int)(22 * k + 0.5), 14, 64);     /* the icons scale with the window like the other glyphs */
+        queue_x = lx1 - (int)(10 * k);                  /* its right edge sits on the line's end */
+        vl_x = spk + (int)(14 * k);                     /* the bar's left edge (with its 8 px margin): it never moves */
+        ui_ms_vw = FFMAX(FFMIN(prev_x - bw_hit / 2 - 4 - vl_x - 16, (int)(50 * k)), 24);   /* short */
 
         ui_ms_bt[0] = (SDL_Rect){ prev_x - bw_hit / 2, by - 22, bw_hit, 44 };
         ui_ms_bt[1] = (SDL_Rect){ mid_x - bw_hit / 2, by - 22, bw_hit, 44 };
         ui_ms_bt[2] = (SDL_Rect){ next_x - bw_hit / 2, by - 22, bw_hit, 44 };
-        ui_ms_bt[3] = (SDL_Rect){ spk - 4, by - 22, (int)(26 * k) + 8, 44 };
+        ui_ms_bt[3] = (SDL_Rect){ spk - (int)(12 * k), by - 22, (int)(26 * k), 44 };
         ui_ms_bt[4] = (SDL_Rect){ queue_x - bw_hit / 2, by - 22, bw_hit, 44 };
+        ui_ms_bt[5] = (SDL_Rect){ shuf_x - bw_hit / 2, by - 22, bw_hit, 44 };
+        ui_ms_bt[6] = (SDL_Rect){ rep_x - bw_hit / 2, by - 22, bw_hit, 44 };
 
         hov = ui_hov_x >= 0 && (ui_ms_in(&ui_ms_bt[3], ui_hov_x, ui_hov_y) ||
-                                (ui_ms_u > 0.2 && ui_ms_in(&ui_ms_vl, ui_hov_x, ui_hov_y)));
+                                (ui_ms_u > 0.5 && ui_ms_in(&ui_ms_vl, ui_hov_x, ui_hov_y)));
         if (last_vol >= 0 && vol != last_vol)
-            vol_until = now + 1200000;
+            vol_until = now + 1200000;                  /* the volume changed (keys, wheel): show the bar for a moment */
         last_vol = vol;
         if (hov || ui_ms_drag == 2)
             vol_until = now + 900000;
@@ -19353,17 +19502,31 @@ static void ui_ms_draw(VideoState *is)
         t_prev = now;
         ui_ms_anim = want > 0 || ui_ms_u > 0;
 
-        /* shuffle glyph just before previous; yields smoothly while volume strip is unfolded over it */
-        if (ui_ms_u < 0.25) {
-            int sa = (int)(255 * (1.0 - ui_ms_u / 0.25));
-            int sx0 = shuf_x - (int)(9 * k), sx1 = shuf_x + (int)(9 * k);
-            int sy0 = by - (int)(5 * k), sy1 = by + (int)(5 * k);
+        cur_len = (int)((ui_ms_vw + 16) * ui_ms_u);     /* unfolds to the right, the left edge stays put */
+        ui_ms_vl = (SDL_Rect){ vl_x, by - vh / 2 - 4, cur_len, vh + 8 };
+        strip_end = ui_ms_vl.x + ui_ms_vl.w;
 
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, sa);
-            SDL_RenderDrawLine(renderer, sx0, sy0, sx1, sy1);
-            SDL_RenderDrawLine(renderer, sx0, sy1, sx1, sy0);
-            ui_ms_tri(sx1 - (int)(4 * k), sy1, sx1 + (int)(2 * k), (int)(5 * k));
+        /* shuffle: the same icon and colors as the control bar's shuffle button; it fades out as the volume bar
+           reaches it and comes back when the bar folds away */
+        sa = (int)(255 * av_clipd(1.0 - (strip_end - (shuf_x - 14 * k)) / (14.0 * k), 0.0, 1.0));
+        if (sa > 0) {
+            int hot = ui_hov_x >= 0 && ui_ms_in(&ui_ms_bt[5], ui_hov_x, ui_hov_y);
+
+            if (q_shuffle)
+                ui_shuffle_icon_sz(shuf_x, by, isz, av_clip(cfg_bar_r + 60, 0, 255), av_clip(cfg_bar_g + 60, 0, 255),
+                                   av_clip(cfg_bar_b + 60, 0, 255), sa);   /* v101s: sharp shuffle, scaled */
+            else
+                ui_shuffle_icon_sz(shuf_x, by, isz, 235, 235, 235, sa * (hot ? 220 : 150) / 255);
+        }
+
+        {                                               /* repeat: off, all (lit), one (lit, with the small 1) */
+            int hot = ui_hov_x >= 0 && ui_ms_in(&ui_ms_bt[6], ui_hov_x, ui_hov_y);
+
+            if (q_repeat)
+                ui_repeat_icon_sz(rep_x, by, isz, q_repeat, av_clip(cfg_bar_r + 60, 0, 255),
+                                  av_clip(cfg_bar_g + 60, 0, 255), av_clip(cfg_bar_b + 60, 0, 255), 255);
+            else
+                ui_repeat_icon_sz(rep_x, by, isz, 0, 235, 235, 235, hot ? 220 : 150);
         }
 
         ui_ms_box(prev_x - (int)(9 * k), by - 9 * k, 3, 18 * k, 255);
@@ -19381,10 +19544,6 @@ static void ui_ms_draw(VideoState *is)
 
         ui_vol_anim(spk, by, 1.1 * k, vol / (double)SDL_MIX_MAXVOLUME, 255);
 
-        vx = spk + (int)(22 * k);
-        max_span = FFMAX((prev_x - bw_hit / 2 - 4) - vx - 16, 28);
-        ui_ms_vw = FFMIN(max_span, (int)(54 * k));
-        ui_ms_vl = (SDL_Rect){ vx, by - vh / 2 - 4, (int)((ui_ms_vw + 16) * ui_ms_u), vh + 8 };
         if (ui_ms_vl.w > 16)
             ui_ms_volbar(ui_ms_vl.x + 8, by, ui_ms_vl.w - 16, ui_ms_vw, vh, vol / (double)SDL_MIX_MAXVOLUME);
 
@@ -19394,7 +19553,7 @@ static void ui_ms_draw(VideoState *is)
 
     {
         SDL_Rect r = { cx, cy, side, side };
-        int rad = side / 18;
+        int rad = pad + 4;                              /* v101t: the same radius as the frame (card) around it */
 
         ui_ms_cov = r;
         if (ui_pip_music_now(is) != ui_ms_was_pip) {
@@ -19414,7 +19573,7 @@ static void ui_ms_draw(VideoState *is)
                 SDL_Rect c2 = { r.x + (int)(r.w * (1.0 - sc) / 2), r.y + (int)(r.h * (1.0 - sc) / 2), (int)(r.w * sc), (int)(r.h * sc) };
 
                 if (cov && cw > 0 && ch > 0) {
-                    ui_flow_quad_round(cov, &c2, (int)(255 * ge), 255, 0.0, rad);
+                    ui_flow_quad_sq(ui_cov_sq(path) ? ui_cov_sq(path) : cov, &c2, (int)(255 * ge), 255, 0.0, rad);   /* v101v: square corners in, the frame's curve out */
                 } else {
                     SDL_SetRenderDrawColor(renderer, 255, 255, 255, (int)(28 * ge));
                     ui_rr_fill(&c2, rad);
@@ -19607,7 +19766,7 @@ static void ui_ms_big(VideoState *is, double ep, int64_t now)
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     al = have ? 255 : (int)(255 * (1.0 - k));
     box = (SDL_Rect){ (int)(r.x + 0.5f), (int)(r.y + 0.5f), (int)(r.w + 0.5f), (int)(r.h + 0.5f) };
-    rad = FFMIN(box.w, box.h) / 18;
+    rad = av_clip(FFMIN(box.w, box.h) / 16, 10, 28) + 4;   /* v101t: the same radius as the frame, worked out the same way */
     cov = ui_cov_get(path, &cw, &ch);
     {
         /* v100l: as on the music screen: a song in PiP shows its note card here; leaving PiP, the artwork grows out of it */
@@ -19623,7 +19782,7 @@ static void ui_ms_big(VideoState *is, double ep, int64_t now)
             if (g < 1.0)
                 ui_vi_until = now + 120000;     /* keep drawing while it grows */
             if (cov && cw > 0 && ch > 0) {
-                ui_flow_quad_round(cov, &ab, aa, 255, 0.0, rad);
+                ui_flow_quad_sq(ui_cov_sq(path) ? ui_cov_sq(path) : cov, &ab, aa, 255, 0.0, rad);   /* v101v: square corners in, the frame's curve out */
             } else {                            /* no artwork: a solid card, so nothing shows through it */
                 SDL_Rect dot = { ab.x + ab.w * 3 / 8, ab.y + ab.h * 3 / 8, ab.w / 4, ab.h / 4 };
 
@@ -19684,15 +19843,19 @@ static int ui_ms_mouse1(VideoState *is, SDL_Event *ev)
         ui_ms_set(is, x);
         return 1;
     }
-    for (i = 0; i < 5; i++)
+    for (i = 0; i < 7; i++)
         if (ui_ms_in(&ui_ms_bt[i], x, y))
             break;
-    if (i == 5)
+    if (i == 7)
         return 0;
     if (i == 1) {
         toggle_pause(is);
     } else if (i == 3) {
         is->muted = !is->muted;
+    } else if (i == 5) {                             /* v101r: shuffle, the same call as every other shuffle button */
+        queue_set_shuffle(!q_shuffle);
+    } else if (i == 6) {                             /* v101s: repeat: off, all, one (as the other repeat buttons) */
+        q_repeat = (q_repeat + 1) % 3;
     } else if (i == 4) {                             /* the queue: the same as Tab */
         if (ui_sf_active(is))
             ui_sf_level(is, 2);                      /* v100f: on from the strip */
