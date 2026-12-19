@@ -4951,6 +4951,7 @@ enum { UI_IC_OPEN, UI_IC_FOLDER, UI_IC_FILE, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR
        UI_IC_HOME, UI_IC_PIP, UI_IC_PLUS,       /* v96 */
        UI_IC_EQ, UI_IC_SUBS, UI_IC_CLOCK, UI_IC_LYRICS,     /* v101i */
        UI_IC_SHUFFLE, UI_IC_REPEAT, UI_IC_REPEAT1,          /* v101s */
+       UI_IC_T_PREV, UI_IC_T_NEXT, UI_IC_T_PLAY, UI_IC_T_PAUSE,     /* v101x: previous, next, play, pause (solid) */
        UI_IC_N };
 #define UI_IC_MAXS 80
 typedef struct { float a, b, c, d, e, f; int arc; } UiStroke;       /* a line (a,b to c,d) or an arc (centre a,b, radius c, angles e to f) */
@@ -5040,6 +5041,17 @@ static void ic_tri_fill(float x0, float y0, float x1, float y1, float x2, float 
     }
 }
 
+/* v101x: a solid box, made of thin lines one under the other (the drawing has no fill, only strokes). Like every stroke it grows
+   by the stroke's half width on each side, with soft rounded corners. */
+static void ic_box_fill(float x0, float y0, float x1, float y1)
+{
+    float y;
+
+    for (y = y0; y < y1; y += 0.7f)
+        ic_seg(x0, y, x1, y);
+    ic_seg(x0, y1, x1, y1);
+}
+
 static void ui_icon_build(int id)
 {
     ui_is_n = 0;
@@ -5082,6 +5094,21 @@ static void ui_icon_build(int id)
             ic_seg(12.4f, 9.5f, 12.4f, 14.5f);
             ic_seg(10.9f, 10.8f, 12.4f, 9.5f);
         }
+        break;
+    case UI_IC_T_PREV:                          /* v101x: previous: a bar and a triangle pointing left */
+        ic_box_fill(4.4f, 6, 5.6f, 18);
+        ic_tri_fill(19.2f, 6, 9.2f, 12, 19.2f, 18);
+        break;
+    case UI_IC_T_NEXT:                          /* v101x: next: the mirror of previous */
+        ic_box_fill(18.4f, 6, 19.6f, 18);
+        ic_tri_fill(4.8f, 6, 14.8f, 12, 4.8f, 18);
+        break;
+    case UI_IC_T_PLAY:                          /* v101x: play: a triangle pointing right, a little right of the middle (it looks centred) */
+        ic_tri_fill(6.4f, 4.6f, 19.4f, 12, 6.4f, 19.4f);
+        break;
+    case UI_IC_T_PAUSE:                         /* v101x: pause: two bars */
+        ic_box_fill(6.2f, 5, 8.6f, 19);
+        ic_box_fill(15.4f, 5, 17.8f, 19);
         break;
     case UI_IC_QUEUE:
         ic_seg(9, 7, 20, 7);
@@ -19007,19 +19034,7 @@ static int ui_ms_in(const SDL_Rect *r, int x, int y)
     return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
 }
 
-static void ui_ms_box(int x, int y, int w, int h, int a)
-{
-    SDL_Rect r = { x, y, w, h };
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, a);
-    SDL_RenderFillRect(renderer, &r);
-}
-
-static void ui_ms_tri(int bx, int cy, int tx, int h)  /* upright base at bx, point at tx */
-{
-    SDL_Vertex v[3] = { { { bx, cy - h }, { 255, 255, 255, 255 } }, { { tx, cy }, { 255, 255, 255, 255 } },
-                        { { bx, cy + h }, { 255, 255, 255, 255 } } };
-    SDL_RenderGeometry(renderer, NULL, v, 3, NULL, 0);
-}
+/* v101x: previous, next, play and pause are icons now (UI_IC_T_*); the plain box and triangle helpers are gone */
 
 static double ui_ms_seek_f;
 static int64_t ui_ms_seek_t;
@@ -19540,7 +19555,7 @@ static void ui_ms_draw(VideoState *is)
            previous / play / next evenly between. The short volume bar unfolds to the right over the shuffle button. */
         int lx0 = ui_ms_sk.x, lx1 = ui_ms_sk.x + ui_ms_sk.w;     /* the seek line's two ends */
         int mid_x = lx0 + ui_ms_sk.w / 2;
-        int cgap, bw_hit, prev_x, next_x, shuf_x, rep_x, queue_x, isz;   /* v101s: sharp shuffle, repeat */
+        int cgap, bw_hit, prev_x, next_x, shuf_x, rep_x, queue_x, isz, tsz, psz;   /* v101s: sharp shuffle, repeat; v101x: transport */
         int vh = (int)(20 * k + 0.5);
         int vl_x, cur_len, strip_end, sa;
 
@@ -19554,6 +19569,8 @@ static void ui_ms_draw(VideoState *is)
         shuf_x = mid_x - 2 * cgap;
         rep_x = mid_x + 2 * cgap;                       /* the mirror of shuffle, just before the queue button */
         isz = av_clip((int)(22 * k + 0.5), 14, 64);     /* the icons scale with the window like the other glyphs */
+        tsz = av_clip((int)(30 * k + 0.5), 14, 64);     /* v101x: previous and next */
+        psz = av_clip((int)(34 * k + 0.5), 14, 64);     /* v101x: play and pause, a little larger */
         queue_x = lx1 - (int)(10 * k);                  /* its right edge sits on the line's end */
         vl_x = spk + (int)(14 * k);                     /* the bar's left edge (with its 8 px margin): it never moves */
         ui_ms_vw = FFMAX(FFMIN(prev_x - bw_hit / 2 - 4 - vl_x - 16, (int)(50 * k)), 24);   /* short */
@@ -19607,26 +19624,17 @@ static void ui_ms_draw(VideoState *is)
                 ui_repeat_icon_sz(rep_x, by, isz, 0, 235, 235, 235, hot ? 220 : 150);
         }
 
-        ui_ms_box(prev_x - (int)(9 * k), by - 9 * k, 3, 18 * k, 255);
-        ui_ms_tri(prev_x + (int)(9 * k), by, prev_x - (int)(6 * k), 9 * k);
-
-        if (is->paused) {
-            ui_ms_tri(mid_x - (int)(7 * k), by, mid_x + (int)(11 * k), 12 * k);
-        } else {
-            ui_ms_box(mid_x - (int)(9 * k), by - 11 * k, 6 * k, 22 * k, 255);
-            ui_ms_box(mid_x + (int)(3 * k), by - 11 * k, 6 * k, 22 * k, 255);
-        }
-
-        ui_ms_tri(next_x - (int)(8 * k), by, next_x + (int)(7 * k), 9 * k);
-        ui_ms_box(next_x + (int)(7 * k), by - 9 * k, 3, 18 * k, 255);
+        /* v101x: previous, play / pause and next, with the smooth icons (white, as before) */
+        ui_icon(UI_IC_T_PREV, prev_x - tsz / 2, by, tsz, 255, 255, 255, 255);
+        ui_icon(is->paused ? UI_IC_T_PLAY : UI_IC_T_PAUSE, mid_x - psz / 2, by, psz, 255, 255, 255, 255);
+        ui_icon(UI_IC_T_NEXT, next_x - tsz / 2, by, tsz, 255, 255, 255, 255);
 
         ui_vol_anim(spk, by, 1.1 * k, vol / (double)SDL_MIX_MAXVOLUME, 255);
 
         if (ui_ms_vl.w > 16)
             ui_ms_volbar(ui_ms_vl.x + 8, by, ui_ms_vl.w - 16, ui_ms_vw, vh, vol / (double)SDL_MIX_MAXVOLUME);
 
-        for (i = 0; i < 3; i++)
-            ui_ms_box(queue_x - (int)(10 * k), by - 7 * k + i * 7 * k, (i < 2 ? 20 : 12) * k, 2, 255);
+        ui_icon(UI_IC_QUEUE, queue_x - isz / 2, by, isz, 255, 255, 255, 255);     /* v101x: the list icon of the menus */
     }
 
     {

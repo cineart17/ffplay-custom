@@ -1,5 +1,8 @@
 # Changelog
 
+## v101x
+- Music screen: the previous, play, pause, next and queue buttons are drawn with the smooth icon set, like shuffle and repeat, instead of plain rectangles and triangles whose slanted edges showed steps. The four transport icons are new and can be reused by the control bar later.
+
 ## v101w
 - Soft edges on every rounded shape: panels, pills, slider tracks and fills, dots, discs, the artwork frame and the shadows. Corners were built from 1 px strips with whole-pixel insets, so every curve was a staircase. They are now drawn with a 1 px fade along the outline, like the tilted covers already had. Straight edges on whole pixels stay as crisp as before, and tiny shapes keep the old drawing.
 
