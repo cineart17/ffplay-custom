@@ -1,5 +1,12 @@
 # Changelog
 
+## v101za
+
+- The speaker icon's waves are now curved arcs with round ends (like the line-icon set); when muted they give way to a small round-ended cross.
+- The video bar no longer draws a slanted slash across the muted speaker (its own cross is enough).
+- The remaining slanted hand-drawn lines (`ui_q_line`, the tick marks in the file picker) get round ends and a soft edge.
+- Playback panel, transport row: the PiP button is as wide as Repeat and Shuffle (same chip, 30 px icon), the speaker is as big as they are, and the volume bar stops at 96 px instead of running to the panel's edge (room for A-B repeat and screenshot buttons later).
+
 ## v101z
 
 - The animated speaker icon (`ui_vol_anim`, drawn in 8 places) now has smooth edges: the stem and the cone are one outline with a one-pixel soft fringe, and the three waves and the mute cross are soft strokes, like the rounded panels and the other icons. Nothing about its shape or its animation changed.
