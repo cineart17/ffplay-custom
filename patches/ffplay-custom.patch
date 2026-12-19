@@ -1369,7 +1369,12 @@
          window_title = input_filename;
 -    SDL_SetWindowTitle(window, window_title);
 +    ui_set_title(window_title);
-+
+ 
+-    SDL_SetWindowSize(window, w, h);
+-    SDL_SetWindowPosition(window, screen_left, screen_top);
+-    if (is_full_screen)
+-        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+-    SDL_ShowWindow(window);
 +    {
 +        int tiled = 0, cw = 0, ch = 0;
 +        SDL_Rect ub;
@@ -1380,12 +1385,7 @@
 +        }
 +        if (!ui_shown_once && !screen_width && SDL_GetDisplayUsableBounds(0, &ub) == 0) {
 +            double k = FFMIN((ub.w * 0.7) / FFMAX(w, 1), (ub.h * 0.7) / FFMAX(h, 1));      /* v40: not almost the whole screen */
- 
--    SDL_SetWindowSize(window, w, h);
--    SDL_SetWindowPosition(window, screen_left, screen_top);
--    if (is_full_screen)
--        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
--    SDL_ShowWindow(window);
++
 +            if (k < 1.0) {
 +                w = (int)(w * k) & ~1;
 +                h = (int)(h * k) & ~1;
@@ -1414,7 +1414,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2546,18284 @@
+@@ -1341,19 +2546,18362 @@
      return 0;
  }
  
@@ -1727,6 +1727,80 @@
 +    }
 +}
 +
++/* v101w: fill a rounded rectangle with a soft edge, using the current draw color.
++   The old way drew each corner as 1 px tall strips with whole pixel insets, so a curve was a staircase. Here the shape is
++   drawn as triangles: a solid middle that stops half a pixel inside the outline, and a ring around it that fades from the
++   full color to nothing over one pixel (half inside the outline, half outside), like the fringe on the tilted covers.
++   Straight edges that sit on whole pixels stay as crisp as before. rad = the corner radius, pw = how the corner curves
++   (2 = a circle, 3 = the squarer curve the panels use). Returns 0 when it did nothing (the caller then draws the old way):
++   when the shape is tiny or square, or the blend mode is not the plain "blend" one (the fade needs it). */
++static int ui_aa_round(const SDL_Rect *t, double rad, double pw)
++{
++    enum { SEG = 12 };                          /* most points on one corner */
++    SDL_Vertex v[1 + 2 * 4 * (SEG + 1)];
++    int idx[4 * (SEG + 1) * 9];
++    SDL_BlendMode bm;
++    Uint8 cr, cg, cb, ca;
++    double cx[4], cy[4];                        /* the centers of the four corner curves, clockwise from the top left */
++    int seg, np, c, i, n = 0, ni = 0;
++
++    if (t->w < 3 || t->h < 3 || rad < 1.0)
++        return 0;
++    SDL_GetRenderDrawBlendMode(renderer, &bm);
++    if (bm != SDL_BLENDMODE_BLEND)
++        return 0;
++    SDL_GetRenderDrawColor(renderer, &cr, &cg, &cb, &ca);
++    if (ca == 0)
++        return 1;                               /* invisible: nothing to draw */
++    rad = FFMIN(rad, FFMIN(t->w, t->h) / 2.0);
++    seg = av_clip((int)(rad * 0.9) + 2, 3, SEG);
++    np = 4 * (seg + 1);                         /* points on one outline */
++    cx[0] = cx[3] = t->x + rad;
++    cx[1] = cx[2] = t->x + t->w - rad;
++    cy[0] = cy[1] = t->y + rad;
++    cy[2] = cy[3] = t->y + t->h - rad;
++
++    /* v[0] = the middle; v[1 .. np] = the inner outline (half a pixel in, full color);
++       v[1 + np .. 2 * np] = the outer outline (half a pixel out, no color) */
++    v[0].position.x = (float)(t->x + t->w / 2.0);
++    v[0].position.y = (float)(t->y + t->h / 2.0);
++    v[0].color.r = cr; v[0].color.g = cg; v[0].color.b = cb; v[0].color.a = ca;
++    v[0].tex_coord.x = v[0].tex_coord.y = 0.0f;
++    for (c = 0; c < 4; c++)
++        for (i = 0; i <= seg; i++, n++) {
++            double ph = i * (M_PI / 2) / seg;
++            double u = pow(cos(ph), 2.0 / pw), w = pow(sin(ph), 2.0 / pw);     /* a quarter of the curve, 1 to 0 and 0 to 1 */
++            double dx, dy;
++            int k;
++
++            switch (c) {                        /* the direction out of the corner center, going clockwise */
++            case 0:  dx = -u; dy = -w; break;
++            case 1:  dx =  w; dy = -u; break;
++            case 2:  dx =  u; dy =  w; break;
++            default: dx = -w; dy =  u; break;
++            }
++            for (k = 0; k < 2; k++) {
++                SDL_Vertex *p = &v[1 + k * np + n];
++                double rr = rad + (k ? 0.5 : -0.5);
++
++                p->position.x = (float)(cx[c] + dx * rr);
++                p->position.y = (float)(cy[c] + dy * rr);
++                p->color.r = cr; p->color.g = cg; p->color.b = cb;
++                p->color.a = k ? 0 : ca;
++                p->tex_coord.x = p->tex_coord.y = 0.0f;
++            }
++        }
++    for (i = 0; i < np; i++) {                  /* the middle: a fan out to the inner outline */
++        int a = 1 + i, b = 1 + (i + 1) % np;
++
++        idx[ni++] = 0;  idx[ni++] = a;  idx[ni++] = b;
++        idx[ni++] = a;  idx[ni++] = a + np;  idx[ni++] = b;             /* the fade: a strip between the two outlines */
++        idx[ni++] = b;  idx[ni++] = a + np;  idx[ni++] = b + np;
++    }
++    SDL_RenderGeometry(renderer, NULL, v, 1 + 2 * np, idx, ni);
++    return 1;
++}
++
 +/* Fill a rectangle with fully rounded ends, using the current draw color.
 +   Each row is a 1px tall rectangle, shortened at the ends to follow a circle. */
 +static void ui_pill(const SDL_Rect *t)
@@ -1734,6 +1808,8 @@
 +    double rad = FFMIN(t->h, t->w) / 2.0 * ui_round_k();    /* v46: a full pill at 100%, a plain rectangle at 0 */
 +    int row;
 +
++    if (ui_aa_round(t, rad, 2.0))                           /* v101w: soft edge; 0 = it did nothing, draw the old way */
++        return;
 +    for (row = 0; row < t->h; row++) {
 +        double e = FFMIN(row + 0.5, t->h - row - 0.5);    /* row center to the nearest top or bottom edge */
 +        int inset = e < rad ? (int)(rad - sqrt(rad * rad - (rad - e) * (rad - e)) + 0.5) : 0;
@@ -2303,7 +2379,7 @@
 +    }
 +}
 +
-+
+ 
 +static void ui_apply(VideoState *is, int x, int final)
 +{
 +    SDL_Rect sk, vo;
@@ -4000,7 +4076,7 @@
 +
 +        for (k = 0; k < 12; k++) {
 +            float x = 8.0f + k, y0 = 5.0f + k * 7.0f / 11.0f, y1 = 19.0f - k * 7.0f / 11.0f;
- 
++
 +            ic_seg(x, y0, x, y1);
 +        }
 +        break;
@@ -4328,6 +4404,8 @@
 +    int row, inset;
 +
 +    r = FFMIN(r, FFMIN(t->w, t->h) / 2);
++    if (ui_aa_round(t, r, 3.0))                             /* v101w: soft edge; 0 = it did nothing, draw the old way */
++        return;
 +    for (row = 0; row < t->h; row++) {
 +        inset = ui_rr_inset(row, t->h, r);
 +        line.x = t->x + inset;
@@ -19705,7 +19783,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +20926,14 @@
+@@ -1456,9 +21004,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -19720,7 +19798,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +20942,20 @@
+@@ -1467,6 +21020,20 @@
      }
  }
  
@@ -19741,7 +19819,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +20983,11 @@
+@@ -1494,9 +21061,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -19756,7 +19834,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +21072,7 @@
+@@ -1581,7 +21150,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -19765,7 +19843,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +21090,12 @@
+@@ -1599,9 +21168,12 @@
              if (is->paused)
                  goto display;
  
@@ -19779,7 +19857,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +21114,7 @@
+@@ -1620,7 +21192,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -19788,7 +19866,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1638,10 +21132,10 @@
+@@ -1638,10 +21210,10 @@
                          sp2 = NULL;
  
                      if (sp->serial != is->subtitleq.serial
@@ -19802,7 +19880,7 @@
                              int i;
                              for (i = 0; i < sp->sub.num_rects; i++) {
                                  AVSubtitleRect *sub_rect = sp->sub.rects[i];
-@@ -1757,6 +21251,30 @@
+@@ -1757,6 +21329,30 @@
      return 0;
  }
  
@@ -19833,7 +19911,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +21290,11 @@
+@@ -1772,6 +21368,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -19845,7 +19923,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +21564,11 @@
+@@ -2041,6 +21642,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -19857,7 +19935,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2049,7 +21577,10 @@
+@@ -2049,7 +21655,10 @@
                                     frame->format, frame->ch_layout.nb_channels)    ||
                      av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
                      is->audio_filter_src.freq           != frame->sample_rate ||
@@ -19869,7 +19947,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,10 +21598,40 @@
+@@ -2067,10 +21676,40 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -19912,7 +19990,7 @@
              if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
                  goto the_end;
  
-@@ -2081,6 +21642,12 @@
+@@ -2081,6 +21720,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -19925,7 +20003,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2231,7 +21798,7 @@
+@@ -2231,7 +21876,7 @@
  
          pts = 0;
  
@@ -19934,7 +20012,7 @@
              if (sp->sub.pts != AV_NOPTS_VALUE)
                  pts = sp->sub.pts / (double)AV_TIME_BASE;
              sp->pts = pts;
-@@ -2410,9 +21977,10 @@
+@@ -2410,9 +22055,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -19946,7 +20024,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +21998,7 @@
+@@ -2430,7 +22076,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -19955,7 +20033,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2442,8 +22010,7 @@
+@@ -2442,8 +22088,7 @@
                 is->audio_buf = NULL;
                 is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
             } else {
@@ -19965,7 +20043,7 @@
                 is->audio_buf_size = audio_size;
             }
             is->audio_buf_index = 0;
-@@ -2451,12 +22018,24 @@
+@@ -2451,12 +22096,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -19992,7 +20070,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +22044,8 @@
+@@ -2465,7 +22122,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -20002,7 +20080,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +22249,8 @@
+@@ -2669,7 +22327,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -20012,7 +20090,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +22315,48 @@
+@@ -2734,6 +22393,48 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -20061,7 +20139,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +22472,7 @@
+@@ -2849,6 +22550,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -20069,7 +20147,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +22570,10 @@
+@@ -2946,6 +22648,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -20080,7 +20158,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +22593,19 @@
+@@ -2965,6 +22671,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -20100,7 +20178,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +22641,14 @@
+@@ -3000,8 +22719,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -20117,7 +20195,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +22704,11 @@
+@@ -3057,6 +22782,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -20129,7 +20207,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +22763,17 @@
+@@ -3111,8 +22841,17 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -20148,7 +20226,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +22785,7 @@
+@@ -3124,7 +22863,7 @@
      return is;
  }
  
@@ -20157,7 +20235,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +22864,83 @@
+@@ -3203,13 +22942,83 @@
  }
  
  
@@ -20243,7 +20321,7 @@
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +22952,5182 @@
+@@ -3221,24 +23030,5182 @@
      }
  }
  
@@ -25429,7 +25507,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +28155,4339 @@
+@@ -3266,6 +28233,4339 @@
  }
  
  /* handle an event sent by the GUI */
@@ -29769,7 +29847,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +32496,110 @@
+@@ -3274,86 +32574,110 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -29930,7 +30008,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +32616,86 @@
+@@ -3370,40 +32694,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -30029,7 +30107,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +32732,23 @@
+@@ -3440,9 +32810,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -30053,7 +30131,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +32758,32 @@
+@@ -3452,9 +32836,32 @@
              }
              break;
          case SDL_QUIT:
@@ -30087,7 +30165,7 @@
          default:
              break;
          }
-@@ -3524,17 +32853,70 @@
+@@ -3524,17 +32931,70 @@
      return 0;
  }
  
@@ -30165,7 +30243,7 @@
  
      return 0;
  }
-@@ -3678,13 +33060,7 @@
+@@ -3678,13 +33138,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -30180,7 +30258,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +33076,35 @@
+@@ -3700,13 +33154,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -30217,7 +30295,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +33115,155 @@
+@@ -3717,40 +33193,155 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif

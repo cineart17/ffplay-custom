@@ -1,5 +1,8 @@
 # Changelog
 
+## v101w
+- Soft edges on every rounded shape: panels, pills, slider tracks and fills, dots, discs, the artwork frame and the shadows. Corners were built from 1 px strips with whole-pixel insets, so every curve was a staircase. They are now drawn with a 1 px fade along the outline, like the tilted covers already had. Straight edges on whole pixels stay as crisp as before, and tiny shapes keep the old drawing.
+
 ## v101v
 - Music screen: the album artwork's corners are now really the frame's. Every square cover had a rounded cut baked into its pixels (a circle of an 11th of its size, about 58 px here), which was always rounder than the frame whatever radius the drawing asked for. The artwork is now drawn from a copy of the picture with square corners, so only the drawing rounds it, with the frame's curve and radius. The other views keep the baked corners.
 
