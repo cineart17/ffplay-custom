@@ -1,5 +1,11 @@
 # Changelog
 
+## v102d
+
+- File picker: its right-click menus get icons (play, next, add, playlist, ...) and its sidebar rows, file rows and menus nudge under the mouse like the other lists.
+- The "Add to playlist" chooser rows and the Preferences category sidebar nudge too.
+- Queue panel: the sleep marker is the moon icon of the Sleep menu instead of the letters Zz.
+
 ## v102c
 
 - Every list row now nudges under the mouse, as Preferences and the sliders already did: the popup menu, the queue panel (items, Add to queue, the Queue options strip and its rows), the menu of a queue item, the rows of the Playback panel, the tile menu, the View popup and the tab menu.

@@ -6467,6 +6467,7 @@ static void ui_apl_for_queue(int x, int y);                     /* v102b */
 static int ui_prefs_hover = -1;     /* row under the mouse */
 static double ui_pref_open[UI_PREF_ROWS];   /* 0 to 1: how far each row has changed into its list of choices */
 static double ui_pref_hv[UI_PREF_ROWS];     /* v47: 0 to 1: how far the title of each row has moved for the mouse on it */
+static double ui_cat_nud[16];                  /* v102d: the same for the categories of the sidebar */
 static double ui_pref_pop[UI_PREF_ROWS][10];    /* 0 to 1: how far each choice has risen under the mouse */
 #define UI_PREF_ICW 28                  /* room for the icon before the name of a row */
 static int ui_prefs_mx = -1, ui_prefs_my = -1;      /* the mouse in the panel (for the choice under it) */
@@ -8687,7 +8688,8 @@ static void ui_prefs_draw(void)
     }
     for (c = 0; c < SC_N; c++) {                /* the categories */
         SDL_Rect r = ui_cat_rect(&p, c);
-        int on = c == ui_prefs_cat && !ui_ps_q[0], hot = c == ui_prefs_cat_hover, cpx = ui_pr_cw >= 170 ? FFMAX(ui_pr_px - 4, 14) : 13;
+        int on = c == ui_prefs_cat && !ui_ps_q[0], hot = c == ui_prefs_cat_hover, cpx = ui_pr_cw >= 170 ? FFMAX(ui_pr_px - 4, 14) : 13,
+            nud = ui_nudge(&ui_cat_nud[c & 15], hot, dt);       /* v102d */
 
         if (on) {
             SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 70);
@@ -8701,10 +8703,10 @@ static void ui_prefs_draw(void)
                 cb = on ? av_clip(cfg_bar_b + 40, 0, 255) : hot ? 255 : 215;
             char cn[32];
 
-            ui_icon(ui_cat_ic[c], r.x + 12, r.y + r.h / 2, cpx + 2, cr, cg, cb, on || hot ? 255 : 205);
+            ui_icon(ui_cat_ic[c], r.x + 12 + nud, r.y + r.h / 2, cpx + 2, cr, cg, cb, on || hot ? 255 : 205);
             snprintf(cn, sizeof(cn), "%s", ui_cat_name[c]);
             ui_fit_text(cn, cpx, FFMAX(r.w - 12 - (cpx + 2) - 10 - 8, 30));
-            ui_label(r.x + 12 + cpx + 2 + 10, r.y + r.h / 2, cn, cpx, cr, cg, cb, 255);
+            ui_label(r.x + 12 + cpx + 2 + 10 + nud, r.y + r.h / 2, cn, cpx, cr, cg, cb, 255);
         }
     }
 
@@ -10154,9 +10156,9 @@ static void ui_q_draw(int ww, int wh)
                     240, 240, 240, lit ? 230 : 150);
             ui_label(p.x + 20 + UI_Q_ICON + nud + (int)((1.0 - ui_fade) * 12), cy, name, 18, 240, 240, 240, lit ? 255 : 205);
         }
-        if (marker)                 /* playback stops after this item */
-            ui_label(right - 120, cy, "Zz", 15, av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255),
-                     av_clip(cfg_bar_b + 40, 0, 255), 230);
+        if (marker)                 /* playback stops after this item (v102d: the moon of the Sleep menu, not the letters Zz) */
+            ui_icon(UI_IC_MOON, right - 124, cy, 16, av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255),
+                    av_clip(cfg_bar_b + 40, 0, 255), 230);
 
         /* the x that removes the item: only on the row the mouse is on (v45) */
         if (lit)
@@ -24460,6 +24462,10 @@ static void ui_apl_draw(void)
     SDL_Rect r;
     int i, ww, wh, ar = av_clip(cfg_bar_r + 40, 0, 255), ag = av_clip(cfg_bar_g + 40, 0, 255), ab = av_clip(cfg_bar_b + 40, 0, 255);
     int64_t now = av_gettime_relative();
+    static double nud_v[UI_APL_VIS + 1];        /* v102d: the nudge of the rows */
+    static int64_t nud_t = 0;
+    double dt = ui_nud_dt(&nud_t);
+    int nud;
 
     if (ui_apl_open) {
         r = ui_apl_rect();
@@ -24496,8 +24502,9 @@ static void ui_apl_draw(void)
 
                 snprintf(t, sizeof(t), "%s", row == 0 ? "New playlist..." : ui_apl_names[row - 1]);
                 ui_fit_text(t, 18, r.w - 92);
-                ui_icon(row == 0 ? UI_IC_PLNEW : UI_IC_PLAYLIST, r.x + 30, ry + UI_APL_ROW / 2, 18, 240, 240, 240, hot ? 255 : 190);
-                ui_label(r.x + 58, ry + UI_APL_ROW / 2, t, 18, 240, 240, 240, hot ? 255 : 210);
+                nud = ui_nudge(&nud_v[i], hot, dt);             /* v102d */
+                ui_icon(row == 0 ? UI_IC_PLNEW : UI_IC_PLAYLIST, r.x + 30 + nud, ry + UI_APL_ROW / 2, 18, 240, 240, 240, hot ? 255 : 190);
+                ui_label(r.x + 58 + nud, ry + UI_APL_ROW / 2, t, 18, 240, 240, 240, hot ? 255 : 210);
                 if (hot) {
                     SDL_Rect dot = { r.x + 13, ry + UI_APL_ROW / 2 - 3, 6, 6 };
 
@@ -27072,7 +27079,7 @@ static void ui_pk_cm_start_pl(const char *name, int x, int y)   /* v54: right cl
     snprintf(ui_pk_cm_nm, sizeof(ui_pk_cm_nm), "%s", name);
     ui_pk_cm_path[0] = 0;
     ui_pk_cm_kind = 2;
-    ui_pk_cm_w = 250;
+    ui_pk_cm_w = 300;                           /* v102d: room for the icons */
     ui_pk_cm_x = x;
     ui_pk_cm_y = y;
     ui_pk_cm_n = 0;
@@ -27094,7 +27101,7 @@ static void ui_pk_cm_start(int row, int x, int y)
     ui_pk_path_of(e, ui_pk_cm_path, sizeof(ui_pk_cm_path));
     snprintf(ui_pk_cm_nm, sizeof(ui_pk_cm_nm), "%s", e->name);
     ui_pk_cm_kind = 0;
-    ui_pk_cm_w = 250;
+    ui_pk_cm_w = 280;                           /* v102d: room for the icons */
     ui_pk_cm_x = x;
     ui_pk_cm_y = y;
     ui_pk_cm_n = 0;
@@ -27208,10 +27215,40 @@ static void ui_pk_cm_do(VideoState *is, int act)
     }
 }
 
+/* v102d: the icon of a row of the picker menus (the Sort choices have none: the one that is on has its arrow) */
+static int ui_pk_cm_icon(int act)
+{
+    switch (act) {
+    case UI_PK_A_PLAY:
+    case UI_PK_A_PLPLAY:
+        return UI_IC_T_PLAY;
+    case UI_PK_A_NEXT:
+        return UI_IC_T_NEXT;
+    case UI_PK_A_ADD:
+    case UI_PK_A_PLADD:
+        return UI_IC_PLUS;
+    case UI_PK_A_NEWTAB:
+        return UI_IC_OPEN;
+    case UI_PK_A_PL:
+        return UI_IC_PLAYLIST;
+    case UI_PK_A_RMPL:
+        return UI_IC_X;
+    case UI_PK_A_PLREN:
+        return UI_IC_TSIZE;
+    case UI_PK_A_PLDEL:
+        return UI_IC_TRASH;
+    default:
+        return -1;
+    }
+}
+
 static void ui_pk_cm_draw(void)
 {
     SDL_Rect r;
     int i;
+    static double nud_v[6];                     /* v102d: the nudge of the rows */
+    static int64_t nud_t = 0;
+    double dt = ui_nud_dt(&nud_t);
 
     if (!ui_pk_cm_open)
         return;
@@ -27226,7 +27263,14 @@ static void ui_pk_cm_draw(void)
             SDL_SetRenderDrawColor(renderer, 255, 255, 255, 34);
             ui_pill(&row);
         }
-        ui_label(row.x + 14, row.y + row.h / 2, ui_pk_cm_lab[i], 16, 245, 245, 245, i == ui_pk_cm_hot || on ? 255 : 215);
+        {                                       /* v102d: an icon before the name, and the nudge */
+            int nud = ui_nudge(&nud_v[i], i == ui_pk_cm_hot, dt), ic = ui_pk_cm_icon(ui_pk_cm_act[i]);
+
+            if (ic >= 0)
+                ui_icon(ic, row.x + 14 + nud, row.y + row.h / 2, 18, 245, 245, 245, i == ui_pk_cm_hot ? 255 : 200);
+            ui_label(row.x + 14 + (ic >= 0 ? UI_Q_ICW : 0) + nud, row.y + row.h / 2, ui_pk_cm_lab[i], 16, 245, 245, 245,
+                     i == ui_pk_cm_hot || on ? 255 : 215);
+        }
         if (on)
             ui_icon(ui_pk_desc ? UI_IC_ARW_D : UI_IC_ARW_U, row.x + row.w - 28, row.y + row.h / 2, 16, av_clip(cfg_bar_r + 70, 0, 255),
                     av_clip(cfg_bar_g + 70, 0, 255), av_clip(cfg_bar_b + 70, 0, 255), 255);
@@ -27363,9 +27407,14 @@ static void ui_pk_draw(void)
     int ww, wh, i, mx = 0, my = 0, x, cy, cols_size, cols_mod, cols_loc, ar, ag, ab, selecting;
     int64_t cbud;
     time_t now = time(NULL);
+    static double nud_tree[64], nud_row[64];    /* v102d: the nudge of the sidebar and of the list rows */
+    static int64_t nud_t = 0;
+    double pdt;
+    int nud;
 
     if (!ui_pk_open)
         return;
+    pdt = ui_nud_dt(&nud_t);
     SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     {                                           /* v90c: the search pill grows out of its button (and goes back into it) */
         static int64_t sl = 0;
@@ -27440,6 +27489,8 @@ static void ui_pk_draw(void)
                 continue;
             }
             on = mounted && nd->path[0] && !strcmp(nd->path, ui_pk_loc_now());
+            nud = ui_nudge(&nud_tree[i & 63], i == ui_pk_hnode, pdt);       /* v102d: the arrow, icon and name nudge */
+            ix += nud;
             r.x = L.side.x + 6;
             r.y = ry + 1;
             r.w = L.side.w - 12;
@@ -27562,6 +27613,8 @@ static void ui_pk_draw(void)
         cy = sy + UI_PK_ROW / 2;
         tx = sx + 16;
         right = sx + w->r.w - 22;
+        nud = ui_nudge(&nud_row[i & 63], i == ui_pk_hrow, pdt);     /* v102d: the tick box, icon and name nudge */
+        tx += nud;
         if (i == ui_pk_cur && ui_pk_touched) {
             SDL_SetRenderDrawColor(renderer, ar, ag, ab, 85);
             ui_pill(&r);
