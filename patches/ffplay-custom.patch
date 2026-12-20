@@ -1414,7 +1414,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2546,18470 @@
+@@ -1341,19 +2546,18459 @@
      return 0;
  }
  
@@ -2378,7 +2378,7 @@
 +        stream_seek(is, ts, 0, 0);
 +    }
 +}
- 
++
 +
 +static void ui_apply(VideoState *is, int x, int final)
 +{
@@ -2718,8 +2718,7 @@
 +
 +static void queue_add(const char *path)
 +{
-+    unsigned char tmp_played;
-+    int tmp_seq, lo, j;
++    int tmp_seq, lo, j, tries;
 +    char *name, *tmp_item;
 +
 +    if (!queue_reserve(q_count + 1))
@@ -2736,19 +2735,22 @@
 +    if (q_shuffle && q_count > 1) {     /* shuffle is on: the new item lands among the ones still to play */
 +        queue_seed();
 +        lo = FFMAX(q_pos + 1, 0);
-+        j = lo + rand() % (q_count - lo);
-+        tmp_item = q_items[j];
-+        tmp_played = q_played[j];
-+        tmp_seq = q_seq[j];
-+        q_items[j] = q_items[q_count - 1];
-+        q_played[j] = q_played[q_count - 1];
-+        q_seq[j] = q_seq[q_count - 1];
-+        q_items[q_count - 1] = tmp_item;
-+        q_played[q_count - 1] = tmp_played;
-+        q_seq[q_count - 1] = tmp_seq;
++        for (tries = 0; tries < 8; tries++) {
++            j = lo + rand() % (q_count - lo);
++            if (j == q_count - 1)
++                break;                  /* it stays at the end */
++            if (q_played[j] || j == q_forced || (j == q_pos + 1 && xf_stream))
++                continue;               /* v102: not in the place of an item that played, was clicked, or is open for the crossfade */
++            tmp_item = q_items[j];
++            tmp_seq = q_seq[j];
++            q_items[j] = q_items[q_count - 1];
++            q_seq[j] = q_seq[q_count - 1];
++            q_items[q_count - 1] = tmp_item;
++            q_seq[q_count - 1] = tmp_seq;
++            break;
++        }
 +    }
 +}
-+
 +/* Empty the queue. The next item played will be the first one added after this. */
 +static void queue_clear(void)
 +{
@@ -2807,51 +2809,39 @@
 +
 +/* Put the items that have not played yet in a new order: shuffle = at random (always different
 +   from the order before), otherwise the order they were added in (the original order).
-+   Items before the playing one stay where they are. Items that already played are kept out of the
-+   reordered part: they sit just above the playing item, so they do not come back. */
++   v102: only the slots of the items still to play AFTER the playing one are filled again. Every other slot stays
++   exactly where it is, so the playing item never changes its place or its number, the items that already played
++   (before or after it) do not move, the item the user clicked to play next (q_forced) keeps its slot, and the next
++   item stays put while it is already open for the crossfade (changing it would stop that crossfade and start another one,
++   which is heard as the song changing the moment Shuffle is pressed). Nothing here ends or starts a stream. */
 +static void queue_reorder(int shuffle)
 +{
-+    char **items = NULL;
-+    unsigned char *flags = NULL;
-+    int *seqs = NULL;
++    int *slot = NULL;                           /* the queue places that may change */
 +    struct QPair *pairs = NULL, *orig = NULL, t;
-+    int pos = (q_pos >= 0 && q_pos < q_count) ? q_pos : -1;
-+    int i, j, n = 0, m = 0, new_pos = -1, tries;
++    int i, j, m = 0, first, tries;
 +
 +    if (q_count < 2)
 +        return;
-+    items = av_malloc_array(q_count, sizeof(*items));
-+    flags = av_malloc(q_count);
-+    seqs = av_malloc_array(q_count, sizeof(*seqs));
++    first = (q_pos >= 0 && q_pos < q_count) ? q_pos + 1 : 0;
++    slot = av_malloc_array(q_count, sizeof(*slot));
 +    pairs = av_malloc_array(q_count, sizeof(*pairs));
-+    if (!items || !flags || !seqs || !pairs)
++    if (!slot || !pairs)
 +        goto end;
 +
-+    for (i = 0; i < pos; i++) {                 /* before the playing item: unchanged */
-+        items[n] = q_items[i];
-+        flags[n] = q_played[i];
-+        seqs[n++] = q_seq[i];
-+    }
-+    for (i = pos + 1; i < q_count; i++) {       /* after it, but already played */
-+        if (!q_played[i])
-+            continue;
-+        items[n] = q_items[i];
-+        flags[n] = 1;
-+        seqs[n++] = q_seq[i];
-+    }
-+    if (pos >= 0) {                             /* the playing item */
-+        new_pos = n;
-+        items[n] = q_items[pos];
-+        flags[n] = q_played[pos];
-+        seqs[n++] = q_seq[pos];
-+    }
-+    for (i = pos + 1; i < q_count; i++) {       /* the rest: still to play */
++    for (i = first; i < q_count; i++) {
 +        if (q_played[i])
-+            continue;
++            continue;                           /* it played already: it stays where it is */
++        if (i == q_forced)
++            continue;                           /* the user clicked it to play next: it keeps its place */
++        if (i == q_pos + 1 && xf_stream)
++            continue;                           /* already open for the crossfade: it stays the next one */
++        slot[m] = i;
 +        pairs[m].item = q_items[i];
 +        pairs[m].seq = q_seq[i];
 +        m++;
 +    }
++    if (m < 2)
++        goto end;                               /* nothing to put in a different order */
 +
 +    if (shuffle && m >= 3) {
 +        queue_seed();
@@ -2872,25 +2862,15 @@
 +        t = pairs[0];                           /* two items: swap them */
 +        pairs[0] = pairs[1];
 +        pairs[1] = t;
-+    } else if (!shuffle && m > 1) {
++    } else if (!shuffle) {
 +        qsort(pairs, m, sizeof(*pairs), queue_pair_cmp);
 +    }
-+    for (i = 0; i < m; i++) {
-+        items[n] = pairs[i].item;
-+        flags[n] = 0;
-+        seqs[n++] = pairs[i].seq;
++    for (i = 0; i < m; i++) {                   /* back into the same slots (their played flag is 0 already) */
++        q_items[slot[i]] = pairs[i].item;
++        q_seq[slot[i]] = pairs[i].seq;
 +    }
-+
-+    memcpy(q_items, items, n * sizeof(*items));
-+    memcpy(q_played, flags, n);
-+    memcpy(q_seq, seqs, n * sizeof(*seqs));
-+    if (new_pos >= 0)
-+        q_pos = new_pos;
-+    q_forced = -1;
 +end:
-+    av_free(items);
-+    av_free(flags);
-+    av_free(seqs);
++    av_free(slot);
 +    av_free(pairs);
 +    av_free(orig);
 +}
@@ -4322,7 +4302,7 @@
 +        return FFMIN(d0, d1);
 +    }
 +}
-+
+ 
 +/* The icon id at a pixel size, drawn the first time it is asked for */
 +static SDL_Texture *ui_icon_tex(int id, int size)
 +{
@@ -8831,6 +8811,10 @@
 +    return 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k);
 +}
 +
++/* v102: a small icon before each item: a note for a song, a screen for a video (by the ending of the file) */
++#define UI_Q_ICON 26                    /* room the icon takes before the name */
++static int ui_tv_path_is_audio(const char *path);
++
 +static void ui_q_draw(int ww, int wh)
 +{
 +    static int64_t stats_at = 0;
@@ -8907,12 +8891,17 @@
 +              (hk == UI_Q_ITEM || hk == UI_Q_DOT || hk == UI_Q_DEL);
 +        marker = q_items[item] == q_sleep_item;
 +        ui_q_name(item, name, 290);
-+        ui_fit_text(name, 18, max_w - (marker ? 28 : 0));
-+        if (item == q_pos || item == ui_q_drag)
-+            ui_label(p.x + 20 + (int)((1.0 - ui_fade) * 12), cy, name, 18, av_clip(cfg_bar_r + 40, 0, 255),
++        ui_fit_text(name, 18, max_w - UI_Q_ICON - (marker ? 28 : 0));
++        if (item == q_pos || item == ui_q_drag) {
++            ui_icon(ui_tv_path_is_audio(q_items[item]) ? UI_IC_MUSIC : UI_IC_VIDEO, p.x + 20 + (int)((1.0 - ui_fade) * 12), cy, 16,
++                    av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255), av_clip(cfg_bar_b + 40, 0, 255), 255);
++            ui_label(p.x + 20 + UI_Q_ICON + (int)((1.0 - ui_fade) * 12), cy, name, 18, av_clip(cfg_bar_r + 40, 0, 255),
 +                     av_clip(cfg_bar_g + 40, 0, 255), av_clip(cfg_bar_b + 40, 0, 255), 255);
-+        else
-+            ui_label(p.x + 20 + (int)((1.0 - ui_fade) * 12), cy, name, 18, 240, 240, 240, lit ? 255 : 205);
++        } else {
++            ui_icon(ui_tv_path_is_audio(q_items[item]) ? UI_IC_MUSIC : UI_IC_VIDEO, p.x + 20 + (int)((1.0 - ui_fade) * 12), cy, 16,
++                    240, 240, 240, lit ? 230 : 150);
++            ui_label(p.x + 20 + UI_Q_ICON + (int)((1.0 - ui_fade) * 12), cy, name, 18, 240, 240, 240, lit ? 255 : 205);
++        }
 +        if (marker)                 /* playback stops after this item */
 +            ui_label(right - 120, cy, "Zz", 15, av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255),
 +                     av_clip(cfg_bar_b + 40, 0, 255), 230);
@@ -19891,7 +19880,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +21112,14 @@
+@@ -1456,9 +21101,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -19906,7 +19895,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +21128,20 @@
+@@ -1467,6 +21117,20 @@
      }
  }
  
@@ -19927,7 +19916,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +21169,11 @@
+@@ -1494,9 +21158,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -19942,7 +19931,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +21258,7 @@
+@@ -1581,7 +21247,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -19951,7 +19940,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +21276,12 @@
+@@ -1599,9 +21265,12 @@
              if (is->paused)
                  goto display;
  
@@ -19965,7 +19954,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +21300,7 @@
+@@ -1620,7 +21289,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -19974,7 +19963,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1638,10 +21318,10 @@
+@@ -1638,10 +21307,10 @@
                          sp2 = NULL;
  
                      if (sp->serial != is->subtitleq.serial
@@ -19988,7 +19977,7 @@
                              int i;
                              for (i = 0; i < sp->sub.num_rects; i++) {
                                  AVSubtitleRect *sub_rect = sp->sub.rects[i];
-@@ -1757,6 +21437,30 @@
+@@ -1757,6 +21426,30 @@
      return 0;
  }
  
@@ -20019,7 +20008,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +21476,11 @@
+@@ -1772,6 +21465,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -20031,7 +20020,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +21750,11 @@
+@@ -2041,6 +21739,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -20043,7 +20032,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2049,7 +21763,10 @@
+@@ -2049,7 +21752,10 @@
                                     frame->format, frame->ch_layout.nb_channels)    ||
                      av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
                      is->audio_filter_src.freq           != frame->sample_rate ||
@@ -20055,7 +20044,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,10 +21784,40 @@
+@@ -2067,10 +21773,40 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -20098,7 +20087,7 @@
              if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
                  goto the_end;
  
-@@ -2081,6 +21828,12 @@
+@@ -2081,6 +21817,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -20111,7 +20100,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2231,7 +21984,7 @@
+@@ -2231,7 +21973,7 @@
  
          pts = 0;
  
@@ -20120,7 +20109,7 @@
              if (sp->sub.pts != AV_NOPTS_VALUE)
                  pts = sp->sub.pts / (double)AV_TIME_BASE;
              sp->pts = pts;
-@@ -2410,9 +22163,10 @@
+@@ -2410,9 +22152,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -20132,7 +20121,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +22184,7 @@
+@@ -2430,7 +22173,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -20141,7 +20130,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2442,8 +22196,7 @@
+@@ -2442,8 +22185,7 @@
                 is->audio_buf = NULL;
                 is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
             } else {
@@ -20151,7 +20140,7 @@
                 is->audio_buf_size = audio_size;
             }
             is->audio_buf_index = 0;
-@@ -2451,12 +22204,24 @@
+@@ -2451,12 +22193,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -20178,7 +20167,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +22230,8 @@
+@@ -2465,7 +22219,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -20188,7 +20177,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +22435,8 @@
+@@ -2669,7 +22424,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -20198,7 +20187,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +22501,48 @@
+@@ -2734,6 +22490,48 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -20247,7 +20236,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +22658,7 @@
+@@ -2849,6 +22647,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -20255,7 +20244,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +22756,10 @@
+@@ -2946,6 +22745,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -20266,7 +20255,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +22779,19 @@
+@@ -2965,6 +22768,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -20286,7 +20275,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +22827,14 @@
+@@ -3000,8 +22816,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -20303,7 +20292,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +22890,11 @@
+@@ -3057,6 +22879,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -20315,7 +20304,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +22949,17 @@
+@@ -3111,8 +22938,17 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -20334,7 +20323,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +22971,7 @@
+@@ -3124,7 +22960,7 @@
      return is;
  }
  
@@ -20343,7 +20332,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +23050,83 @@
+@@ -3203,13 +23039,83 @@
  }
  
  
@@ -20429,7 +20418,7 @@
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +23138,5186 @@
+@@ -3221,24 +23127,5186 @@
      }
  }
  
@@ -25619,7 +25608,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +28345,4339 @@
+@@ -3266,6 +28334,4339 @@
  }
  
  /* handle an event sent by the GUI */
@@ -29959,7 +29948,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +32686,110 @@
+@@ -3274,86 +32675,110 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -30120,7 +30109,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +32806,86 @@
+@@ -3370,40 +32795,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -30219,7 +30208,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +32922,23 @@
+@@ -3440,9 +32911,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -30243,7 +30232,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +32948,32 @@
+@@ -3452,9 +32937,32 @@
              }
              break;
          case SDL_QUIT:
@@ -30277,7 +30266,7 @@
          default:
              break;
          }
-@@ -3524,17 +33043,70 @@
+@@ -3524,17 +33032,70 @@
      return 0;
  }
  
@@ -30355,7 +30344,7 @@
  
      return 0;
  }
-@@ -3678,13 +33250,7 @@
+@@ -3678,13 +33239,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -30370,7 +30359,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +33266,35 @@
+@@ -3700,13 +33255,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -30407,7 +30396,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +33305,155 @@
+@@ -3717,40 +33294,155 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif

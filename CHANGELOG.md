@@ -1,5 +1,10 @@
 # Changelog
 
+## v102
+
+- Shuffle no longer changes what plays. Only the items still to play after the playing one are put in a new order: the playing item, the items that already played, an item clicked to play next and a next item already open for the crossfade keep their places. A song added while Shuffle is on respects the same places.
+- Queue panel: a note (song) or a screen (video) icon before each item, so audio and video items can be told apart.
+
 ## v101zb
 
 - The speaker icon is back to its vertical bars, folding into the cross when muted (the curved waves of v101za are gone). The bars keep the smooth edges from v101z. The rest of v101za stays: the bigger PiP button and speaker and the shorter volume bar in the Playback panel, no slash on the muted speaker in the video bar, and the soft slanted lines and tick marks.
