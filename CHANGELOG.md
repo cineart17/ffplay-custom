@@ -1,5 +1,10 @@
 # Changelog
 
+## v102b
+
+- Queue panel: a "Queue options" strip under the top row opens five options in place of the queue (the strip becomes "Back to queue"): Clear upcoming, Clear played, Save queue as playlist, Remove missing files and Remove duplicates. Each one says how many items it took out, and the playing item is never touched.
+- Menu of a queue item (right-click): Play next (right after the playing item) and Move to end.
+
 ## v102
 
 - Shuffle no longer changes what plays. Only the items still to play after the playing one are put in a new order: the playing item, the items that already played, an item clicked to play next and a next item already open for the crossfade keep their places. A song added while Shuffle is on respects the same places.
