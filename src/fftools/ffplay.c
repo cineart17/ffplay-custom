@@ -6424,6 +6424,29 @@ static int ui_be_height(int qw);
 #define UI_ROW_PICKER 12                /* v83: the row that is the colour picker */
 #define UI_ARR_W 16                     /* v83: room for the arrow hint at each end of a scrolling choice row */
 #define UI_PREF_NUDGE 6                 /* v47: how far the title of the row under the mouse moves from its margin */
+
+/* v102c: the nudge every list row has under the mouse: its icon and name move UI_PREF_NUDGE px to the right and back, eased
+   (Preferences and the sliders of the Playback panel have had it since v47). Each list keeps one number (0 to 1) for each row. */
+static int ui_nud_anim = 0;                     /* 1 = a row is still moving: the picture is drawn again (see ui_menu_tick) */
+
+static double ui_nud_dt(int64_t *last)          /* seconds since this list was drawn before (every list keeps its own time) */
+{
+    int64_t now = av_gettime_relative();
+    double dt = (*last && now - *last <= 100000) ? (now - *last) / 1000000.0 : 0.016;
+
+    *last = now;
+    return dt;
+}
+
+static int ui_nudge(double *v, int hot, double dt)      /* how many pixels this row has moved now */
+{
+    int moving = 0;
+    double e = ui_pop_step(v, hot, dt, &moving);
+
+    if (moving)
+        ui_nud_anim = 1;
+    return (int)(UI_PREF_NUDGE * e + 0.5);
+}
 #define UI_PREF_ROW ui_pr_row   /* height of one row (smaller in a small window) */
 #define UI_PREF_HEAD ui_pr_head /* space for the title */
 #define UI_PREF_FOOT ui_pr_foot /* space for the hint at the bottom (none in a small window) */
@@ -10037,6 +10060,10 @@ static void ui_q_draw(int ww, int wh)
     int paused = ui_menu_stream && ui_menu_stream->paused;
     int64_t now = av_gettime_relative();
     double cur = 0, c;
+    static double nud_v[24], nud_s = 0.0, nud_a = 0.0;  /* v102c: the nudge of the rows, of the strip and of "Add to queue..." */
+    static int64_t nud_t = 0;
+    double dt = ui_nud_dt(&nud_t);
+    int nud;
 
     if (ui_q_reveal) {              /* just opened: show the playing item with two items above it */
         ui_q_scroll = q_pos - 2;
@@ -10065,7 +10092,9 @@ static void ui_q_draw(int ww, int wh)
     ui_fade = ui_cascade(0);
     /* top row: "Add to queue...", previous, play/pause, next and shuffle */
     cy = p.y + UI_Q_PAD + UI_Q_HEAD1 / 2;
-    ui_label(p.x + 20, cy, "Add to queue...", 20, 240, 240, 240, hk == UI_Q_ADD ? 255 : 210);
+    nud = ui_nudge(&nud_a, hk == UI_Q_ADD, dt);                 /* v102c: a plus before it, and the nudge */
+    ui_icon(UI_IC_PLUS, p.x + 20 + nud, cy, 18, 240, 240, 240, hk == UI_Q_ADD ? 255 : 190);
+    ui_label(p.x + 20 + UI_Q_ICON + nud, cy, "Add to queue...", 20, 240, 240, 240, hk == UI_Q_ADD ? 255 : 210);
     ui_transport_icon(0, right - 156, cy, hk == UI_Q_PREV ? 255 : 175);
     ui_transport_icon(paused ? 1 : 2, right - 116, cy, hk == UI_Q_PLAY ? 255 : 175);
     ui_transport_icon(3, right - 76, cy, hk == UI_Q_NEXT ? 255 : 175);
@@ -10081,8 +10110,9 @@ static void ui_q_draw(int ww, int wh)
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, 40);
     SDL_RenderFillRect(renderer, &sep);
     cy = p.y + UI_Q_PAD + UI_Q_HEAD1 + UI_Q_OPTH / 2;
-    ui_icon(ui_q_opts ? UI_IC_CHEV_L : UI_IC_GEAR, p.x + 20, cy, 16, 240, 240, 240, hk == UI_Q_OPENOPT ? 255 : 175);
-    ui_label(p.x + 20 + UI_Q_ICON, cy, ui_q_opts ? "Back to queue" : "Queue options", 18, 240, 240, 240,
+    nud = ui_nudge(&nud_s, hk == UI_Q_OPENOPT, dt);             /* v102c */
+    ui_icon(ui_q_opts ? UI_IC_CHEV_L : UI_IC_GEAR, p.x + 20 + nud, cy, 16, 240, 240, 240, hk == UI_Q_OPENOPT ? 255 : 175);
+    ui_label(p.x + 20 + UI_Q_ICON + nud, cy, ui_q_opts ? "Back to queue" : "Queue options", 18, 240, 240, 240,
              hk == UI_Q_OPENOPT ? 255 : 205);
     if (!ui_q_opts)
         ui_chevron(right - 22, cy, hk == UI_Q_OPENOPT ? 255 : 170);
@@ -10112,16 +10142,17 @@ static void ui_q_draw(int ww, int wh)
               (hk == UI_Q_ITEM || hk == UI_Q_DOT || hk == UI_Q_DEL);
         marker = q_items[item] == q_sleep_item;
         ui_q_name(item, name, 290);
+        nud = ui_nudge(&nud_v[i + 1], lit, dt);                 /* v102c: the row under the mouse nudges */
         ui_fit_text(name, 18, max_w - UI_Q_ICON - (marker ? 28 : 0));
         if (item == q_pos || item == ui_q_drag) {
-            ui_icon(ui_tv_path_is_audio(q_items[item]) ? UI_IC_MUSIC : UI_IC_VIDEO, p.x + 20 + (int)((1.0 - ui_fade) * 12), cy, 16,
+            ui_icon(ui_tv_path_is_audio(q_items[item]) ? UI_IC_MUSIC : UI_IC_VIDEO, p.x + 20 + nud + (int)((1.0 - ui_fade) * 12), cy, 16,
                     av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255), av_clip(cfg_bar_b + 40, 0, 255), 255);
-            ui_label(p.x + 20 + UI_Q_ICON + (int)((1.0 - ui_fade) * 12), cy, name, 18, av_clip(cfg_bar_r + 40, 0, 255),
+            ui_label(p.x + 20 + UI_Q_ICON + nud + (int)((1.0 - ui_fade) * 12), cy, name, 18, av_clip(cfg_bar_r + 40, 0, 255),
                      av_clip(cfg_bar_g + 40, 0, 255), av_clip(cfg_bar_b + 40, 0, 255), 255);
         } else {
-            ui_icon(ui_tv_path_is_audio(q_items[item]) ? UI_IC_MUSIC : UI_IC_VIDEO, p.x + 20 + (int)((1.0 - ui_fade) * 12), cy, 16,
+            ui_icon(ui_tv_path_is_audio(q_items[item]) ? UI_IC_MUSIC : UI_IC_VIDEO, p.x + 20 + nud + (int)((1.0 - ui_fade) * 12), cy, 16,
                     240, 240, 240, lit ? 230 : 150);
-            ui_label(p.x + 20 + UI_Q_ICON + (int)((1.0 - ui_fade) * 12), cy, name, 18, 240, 240, 240, lit ? 255 : 205);
+            ui_label(p.x + 20 + UI_Q_ICON + nud + (int)((1.0 - ui_fade) * 12), cy, name, 18, 240, 240, 240, lit ? 255 : 205);
         }
         if (marker)                 /* playback stops after this item */
             ui_label(right - 120, cy, "Zz", 15, av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255),
@@ -10150,8 +10181,9 @@ static void ui_q_draw(int ww, int wh)
             ui_fade = ui_cascade(i + 1);
             cy = top + i * UI_Q_ROW + UI_Q_ROW / 2;
             lit = hk == UI_Q_OPT && ui_q_hover_idx == i;
-            ui_icon(ui_q_opt_icon[i], p.x + 20 + (int)((1.0 - ui_fade) * 12), cy, 18, 240, 240, 240, lit ? 255 : 190);
-            ui_label(p.x + 20 + UI_Q_ICON + (int)((1.0 - ui_fade) * 12), cy, ui_q_opt_name[i], 18, 240, 240, 240, lit ? 255 : 205);
+            nud = ui_nudge(&nud_v[i + 1], lit, dt);             /* v102c */
+            ui_icon(ui_q_opt_icon[i], p.x + 20 + nud + (int)((1.0 - ui_fade) * 12), cy, 18, 240, 240, 240, lit ? 255 : 190);
+            ui_label(p.x + 20 + UI_Q_ICON + nud + (int)((1.0 - ui_fade) * 12), cy, ui_q_opt_name[i], 18, 240, 240, 240, lit ? 255 : 205);
         }
     }
 
@@ -12419,7 +12451,8 @@ static void ui_pb_draw(int ww, int wh)
     SDL_Rect p = ui_info_rect(ww, wh, 1), r, sep;
     UiPbRow rows[UI_PB_MAXR];
     static int64_t last = 0;
-    int n = ui_pb_rows(rows), i, mx, my, hot;
+    static double nud_v[UI_PB_MAXR];            /* v102c: the nudge of the rows */
+    int n = ui_pb_rows(rows), i, mx, my, hot, nud;
     int64_t now = av_gettime_relative();
     double dt = now - last > 100000 ? 0.016 : (now - last) / 1000000.0;
 
@@ -12432,6 +12465,23 @@ static void ui_pb_draw(int ww, int wh)
     for (i = 0; i < n; i++) {
         r = ui_pb_rect(&p, rows, i);
         hot = mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h;
+        nud = 0;                                /* v102c: the name of the row under the mouse nudges, as everywhere */
+        switch (rows[i].type) {
+        case UI_PB_SPEED:                       /* (the sliders do it themselves) */
+        case UI_PB_XF:
+        case UI_PB_SLEEP:
+        case UI_PB_STSIZE:
+        case UI_PB_TRANSPORT:
+        case UI_PB_TABHEAD:
+        case UI_PB_EQPRE:
+        case UI_PB_EQBANDS:
+            break;
+        default:
+            nud = ui_nudge(&nud_v[i], hot, dt);
+            break;
+        }
+        r.x += nud;                             /* what starts at the left edge moves, what sits at the right edge stays */
+        r.w -= nud;
         switch (rows[i].type) {
         case UI_PB_SPEED:
         case UI_PB_XF:
@@ -12726,16 +12776,20 @@ static void ui_ctx_draw(int ww, int wh)
 {
     SDL_Rect r = ui_ctx_rect(ww, wh);
     int i, row_y;
+    static double nud_v[UI_CTX_N];              /* v102c: the nudge of the rows */
+    static int64_t nud_t = 0;
+    double dt = ui_nud_dt(&nud_t);
 
     ui_glass(&r, 18);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     for (i = 0; i < UI_CTX_N; i++) {
         int act = ui_ctx_order[i];              /* v102b: which action this row is (ui_ctx_hover holds an action) */
+        int nud = ui_nudge(&nud_v[i], act == ui_ctx_hover, dt);         /* v102c */
 
         row_y = r.y + 8 + i * UI_CTX_ROW;
         ui_icon(act == 2 ? UI_IC_PLAYLIST : act == 3 ? UI_IC_T_NEXT : act == 4 ? UI_IC_ARW_D : act ? UI_IC_MOON : UI_IC_TRASH,
-                r.x + 28, row_y + UI_CTX_ROW / 2, 18, 240, 240, 240, act == ui_ctx_hover ? 255 : 190);
-        ui_label(r.x + 28 + UI_MENU_ICW, row_y + UI_CTX_ROW / 2, ui_ctx_label(act), 20, 240, 240, 240,
+                r.x + 28 + nud, row_y + UI_CTX_ROW / 2, 18, 240, 240, 240, act == ui_ctx_hover ? 255 : 190);
+        ui_label(r.x + 28 + UI_MENU_ICW + nud, row_y + UI_CTX_ROW / 2, ui_ctx_label(act), 20, 240, 240, 240,
                  act == ui_ctx_hover ? 255 : 205);
         if (act == ui_ctx_hover) {
             SDL_Rect dot = { r.x + 11, row_y + UI_CTX_ROW / 2 - 3, 6, 6 };
@@ -12796,8 +12850,10 @@ static void ui_menu_draw(void)
 {
     SDL_Rect r, card, row, dot;
     static int was_shown = 0;
+    static int64_t nud_t = 0;                   /* v102c: the nudge of the rows */
+    static double nud_v[UI_MENU_ITEMS];
     int ww, wh, i, pad, cy, lit, shown = ui_menu_open && !ui_idle;
-    double k;
+    double k, dt;
 
     if (shown && !was_shown)
         ui_menu_anim_t0 = av_gettime_relative();     /* the rows fade in from this moment */
@@ -12809,6 +12865,7 @@ static void ui_menu_draw(void)
     SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     r = ui_menu_rect(ww, wh);
 
+    dt = ui_nud_dt(&nud_t);
     /* The popup gets a glass card around its rows. The idle screen has no card at all. */
     if (!ui_idle) {
         pad = 8;
@@ -12823,6 +12880,7 @@ static void ui_menu_draw(void)
     ui_ink_dark = ui_idle ? 0 : ui_solid_ink(); /* white text on the card (v83: dark on a light Solid card) */
     for (i = 0; i < ui_menu_n; i++) {
         int id = ui_menu_id[i];                 /* v87: which row this position is */
+        int nud = ui_nudge(&nud_v[id], id == ui_menu_hover, dt);        /* v102c */
 
         row.x = r.x;
         row.y = r.y + i * UI_MENU_ROW;
@@ -12837,9 +12895,9 @@ static void ui_menu_draw(void)
         {
             static const int icons[UI_MENU_ITEMS] = { UI_IC_OPEN, UI_IC_QUEUE, UI_IC_INFO, UI_IC_POWER, UI_IC_PLAY };
 
-            ui_icon(icons[id], row.x + 28 + (int)((1.0 - k) * 10), cy, 20, 240, 240, 240, (int)((lit ? 255 : 190) * k));
+            ui_icon(icons[id], row.x + 28 + nud + (int)((1.0 - k) * 10), cy, 20, 240, 240, 240, (int)((lit ? 255 : 190) * k));
         }
-        ui_label(row.x + 28 + UI_MENU_ICW + (int)((1.0 - k) * 10), cy, ui_menu_text(id), 22, 240, 240, 240,
+        ui_label(row.x + 28 + UI_MENU_ICW + nud + (int)((1.0 - k) * 10), cy, ui_menu_text(id), 22, 240, 240, 240,
                  (int)((lit ? 255 : 205) * k));
         if (id == UI_ROW_QUEUE || id == UI_ROW_INFO || id == UI_ROW_PLAY)
             ui_chevron(row.x + r.w - 22, cy, (int)((lit ? 255 : 170) * k));
@@ -13280,6 +13338,10 @@ static void ui_menu_tick(VideoState *is)
         is->force_refresh = 1;                  /* the disc turns, the bars move, the covers glide */
     if (ui_q_open && ui_q_off != 0.0)
         is->force_refresh = 1;                  /* the queue list is still gliding */
+    if (ui_nud_anim) {
+        ui_nud_anim = 0;
+        is->force_refresh = 1;                  /* v102c: a row is still nudging (the drawing sets it again if so) */
+    }
     if ((ui_info_open && ui_info_mode && (ui_chip_anim || ui_xf_anim)) || (ui_prefs_open && ui_prefs_anim))
         is->force_refresh = 1;                  /* a row is changing into its choices, or back */
     if (ui_q_open && av_gettime_relative() - ui_q_anim_t0 < 700000)
@@ -17695,7 +17757,10 @@ static int ui_tvp_hit(const SDL_Rect *r, int x, int y)
 static void ui_tvp_draw(VideoState *is)
 {
     SDL_Rect r = ui_tvp_rect(is->width, is->height);
-    int i, ry, tr, tg, tb;
+    int i, ry, tr, tg, tb, nud;
+    static double nud_v[2];                     /* v102c: the nudge of the rows */
+    static int64_t nud_t = 0;
+    double dt = ui_nud_dt(&nud_t);
 
     ui_tv_theme(&tr, &tg, &tb);
     ui_glass_scene(&r, 16);                     /* v97 */
@@ -17705,8 +17770,9 @@ static void ui_tvp_draw(VideoState *is)
         int on = (i == 1) == (cfg_tv_list != 0), hot = i == ui_tvp_hover;
 
         ry = r.y + UI_TVP_HEAD + i * UI_TVP_ROW;
-        ui_icon(i ? UI_IC_LIST : UI_IC_GRID, r.x + 30, ry + UI_TVP_ROW / 2, 18, 240, 240, 240, hot || on ? 255 : 190);
-        ui_label(r.x + 58, ry + UI_TVP_ROW / 2, ui_tvp_label[i], 18, 240, 240, 240, hot ? 255 : on ? 235 : 190);
+        nud = ui_nudge(&nud_v[i], hot, dt);
+        ui_icon(i ? UI_IC_LIST : UI_IC_GRID, r.x + 30 + nud, ry + UI_TVP_ROW / 2, 18, 240, 240, 240, hot || on ? 255 : 190);
+        ui_label(r.x + 58 + nud, ry + UI_TVP_ROW / 2, ui_tvp_label[i], 18, 240, 240, 240, hot ? 255 : on ? 235 : 190);
         if (on) {                               /* the choice that is on: a dot in the bar color */
             SDL_Rect dot = { r.x + 13, ry + UI_TVP_ROW / 2 - 3, 6, 6 };
 
@@ -18808,6 +18874,7 @@ static void ui_tv_hover_preview(int hs, int hi, int64_t now)
 static int ui_tvc_x = 0, ui_tvc_y = 0, ui_tvc_hover = -1, ui_tvc_n = 0, ui_tvc_act[5];
 static char ui_tvc_path[4096];
 static const char * const ui_tvc_label[5] = { "Play", "Play next", "Add to queue", "Remove from queue", "Add to playlist" };
+static const int ui_tvc_icon[5] = { UI_IC_T_PLAY, UI_IC_T_NEXT, UI_IC_PLUS, UI_IC_TRASH, UI_IC_PLAYLIST };    /* v102c */
 
 static int ui_tv_qindex(const char *path)       /* the place of a file in the queue (the same file under another name counts), or -1 */
 {
@@ -18838,7 +18905,7 @@ static SDL_Rect ui_tvc_rect(int ww, int wh)
 
     for (i = 0; i < ui_tvc_n; i++)
         w = FFMAX(w, ui_text_width(ui_tvc_label[ui_tvc_act[i]], 18));
-    r.w = w + 56;
+    r.w = w + 56 + UI_Q_ICW + UI_PREF_NUDGE;      /* v102c: room for the icon and the nudge */
     r.h = ui_tvc_n * UI_TVC_ROW + 16;
     r.x = av_clip(ui_tvc_x, 8, FFMAX(ww - r.w - 8, 8));
     r.y = av_clip(ui_tvc_y, 8, FFMAX(wh - r.h - 8, 8));
@@ -18855,13 +18922,18 @@ static int ui_tvc_hit(const SDL_Rect *r, int x, int y)
 static void ui_tvc_draw(VideoState *is)
 {
     SDL_Rect r = ui_tvc_rect(is->width, is->height);
-    int i, ry;
+    int i, ry, nud;
+    static double nud_v[5];                     /* v102c: the nudge of the rows */
+    static int64_t nud_t = 0;
+    double dt = ui_nud_dt(&nud_t);
 
     ui_glass_scene(&r, 16);                     /* v97 */
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     for (i = 0; i < ui_tvc_n; i++) {
         ry = r.y + 8 + i * UI_TVC_ROW;
-        ui_label(r.x + 30, ry + UI_TVC_ROW / 2, ui_tvc_label[ui_tvc_act[i]], 18, 240, 240, 240, i == ui_tvc_hover ? 255 : 205);
+        nud = ui_nudge(&nud_v[i], i == ui_tvc_hover, dt);
+        ui_icon(ui_tvc_icon[ui_tvc_act[i]], r.x + 30 + nud, ry + UI_TVC_ROW / 2, 18, 240, 240, 240, i == ui_tvc_hover ? 255 : 190);
+        ui_label(r.x + 30 + UI_Q_ICW + nud, ry + UI_TVC_ROW / 2, ui_tvc_label[ui_tvc_act[i]], 18, 240, 240, 240, i == ui_tvc_hover ? 255 : 205);
         if (i == ui_tvc_hover) {
             SDL_Rect dot = { r.x + 13, ry + UI_TVC_ROW / 2 - 3, 6, 6 };
 
@@ -31789,7 +31861,9 @@ static double ui_tcm_vis(const SDL_Rect *r, int mx, int my)
 static void ui_tcm_draw(int w)
 {
     int id[8], n, i, mx, my;
-    double f;
+    double f, dt;
+    static double nud_v[8];                     /* v102c: the nudge of the rows */
+    static int64_t nud_t = 0;
     SDL_Rect r;
     Tab *t;
 
@@ -31803,6 +31877,7 @@ static void ui_tcm_draw(int w)
     n = ui_tcm_rows(ui_tcm_pos, id);
     r = ui_tcm_rect(w, id, n);
     SDL_GetMouseState(&mx, &my);
+    dt = ui_nud_dt(&nud_t);
     ui_tcm_hover = ui_tcm_row_at(&r, id, n, mx, my);
     f = ui_tcm_vis(&r, mx, my);
     if (f <= 0.0) {                             /* faded out: closed, and the bars hide after their usual time */
@@ -31815,7 +31890,7 @@ static void ui_tcm_draw(int w)
     SDL_SetRenderDrawColor(renderer, 18, 18, 22, (int)(238 * f));
     ui_tab_card(&r);
     for (i = 0; i < n; i++) {
-        int on = i == ui_tcm_hover, ry = r.y + ui_tcm_ry(id, i), cy = ry + UI_TCM_ROW / 2, ic, x0 = r.x + 20 + (on ? 2 : 0);
+        int on = i == ui_tcm_hover, ry = r.y + ui_tcm_ry(id, i), cy = ry + UI_TCM_ROW / 2, ic, nud = ui_nudge(&nud_v[i], on, dt), x0 = r.x + 20 + nud;       /* v102c: the same nudge as the other lists */
 
         if (i > 0 && ui_tcm_grp(id[i]) != ui_tcm_grp(id[i - 1])) {      /* a thin line between the groups */
             SDL_Rect ln = { r.x + 14, ry - UI_TCM_GAP / 2, r.w - 28, 1 };
@@ -31835,7 +31910,7 @@ static void ui_tcm_draw(int w)
             SDL_SetRenderDrawColor(renderer, 245, 245, 245, (int)((on ? 255 : 205) * f));
             ui_q_line(x0 + 3, cy + 8, x0 + 17, cy - 8);
         }
-        ui_label(r.x + 54 + (on ? 2 : 0), cy, ui_tcm_label(ui_tcm_pos, id[i]), 16, 240, 240, 240, (int)((on ? 255 : 215) * f));
+        ui_label(r.x + 54 + nud, cy, ui_tcm_label(ui_tcm_pos, id[i]), 16, 240, 240, 240, (int)((on ? 255 : 215) * f));
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 }

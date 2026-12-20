@@ -1,5 +1,10 @@
 # Changelog
 
+## v102c
+
+- Every list row now nudges under the mouse, as Preferences and the sliders already did: the popup menu, the queue panel (items, Add to queue, the Queue options strip and its rows), the menu of a queue item, the rows of the Playback panel, the tile menu, the View popup and the tab menu.
+- New icons: a plus before "Add to queue..." and an icon before each row of the tile menu.
+
 ## v102b
 
 - Queue panel: a "Queue options" strip under the top row opens five options in place of the queue (the strip becomes "Back to queue"): Clear upcoming, Clear played, Save queue as playlist, Remove missing files and Remove duplicates. Each one says how many items it took out, and the playing item is never touched.
