@@ -1,5 +1,11 @@
 # Changelog
 
+## v103c
+
+- Colour picker: added a Dots | Smooth toggle (dot grid with lightness strip vs. classic square) and a copy button for the hex value.
+- Backdrops: added flower backdrops (petal drift, night garden, and bloom pulse) dispatched with aurora and bubbles behind audio without cover art.
+- Theme panel: added a Backdrop row (Bubbles, Petals, Garden, Bloom, Aurora) and wired preset defaults to backdrops.
+
 ## v103b
 
 - Theme panel: each preset has a dot in its accent colour beside its name.
