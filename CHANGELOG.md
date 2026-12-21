@@ -1,5 +1,17 @@
 # Changelog
 
+## v103
+
+### Theme panel
+- New Theme icon (a palette) in the top bar, left of the gear.
+- It opens a drop-down under the top bar, on the right, holding the Appearance and Colours settings.
+- Four presets across the top: Sakura, Mono Garden, Midnight and Aurora. The one matching your current values is highlighted.
+- A preset sets the accent, glass colour, tint and roundness, turns Solid off, and resets the separate seek and volume colours. It is saved at once.
+- The Theme and gear icons switch straight from one panel to the other.
+
+### Preferences
+- Appearance and Colours are no longer listed in the sidebar.
+
 ## v102d
 
 - File picker: its right-click menus get icons (play, next, add, playlist, ...) and its sidebar rows, file rows and menus nudge under the mouse like the other lists.
