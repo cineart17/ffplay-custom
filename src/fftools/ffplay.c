@@ -8159,6 +8159,42 @@ static void ui_theme_apply(int i)
     settings_save();
 }
 
+#define UI_TH_DOT   5.0f                /* v103b: the preset's dot: radius */
+#define UI_TH_DOTX  11                  /* its centre, from the chip's left edge */
+#define UI_TH_DOTGAP 8                  /* the name moves right by this */
+#define UI_TH_SEG   24
+
+static void ui_theme_dot(float cx, float cy, float rad, int rgb)
+{
+    SDL_Vertex v[1 + 2 * UI_TH_SEG];
+    int idx[9 * UI_TH_SEG], k = 0, s;
+    SDL_Color in = { (Uint8)(rgb >> 16), (Uint8)(rgb >> 8), (Uint8)rgb, 255 };
+    SDL_Color out = in;
+
+    out.a = 0;                          /* a 1 px fade gives a smooth edge */
+    memset(v, 0, sizeof(v));
+    v[0].position.x = cx;
+    v[0].position.y = cy;
+    v[0].color = in;
+    for (s = 0; s < UI_TH_SEG; s++) {
+        float a = s * 6.2831853f / UI_TH_SEG, co = cosf(a), si = sinf(a);
+        int i0 = 1 + s, i1 = 1 + (s + 1) % UI_TH_SEG;
+        int o0 = i0 + UI_TH_SEG, o1 = i1 + UI_TH_SEG;
+
+        v[i0].position.x = cx + co * (rad - 0.5f);
+        v[i0].position.y = cy + si * (rad - 0.5f);
+        v[i0].color = in;
+        v[o0].position.x = cx + co * (rad + 0.5f);
+        v[o0].position.y = cy + si * (rad + 0.5f);
+        v[o0].color = out;
+        idx[k++] = 0;  idx[k++] = i0; idx[k++] = i1;
+        idx[k++] = i0; idx[k++] = o0; idx[k++] = o1;
+        idx[k++] = i0; idx[k++] = o1; idx[k++] = i1;
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_RenderGeometry(renderer, NULL, v, 1 + 2 * UI_TH_SEG, idx, k);
+}
+
 static SDL_Rect ui_theme_chip(const SDL_Rect *p, int i)
 {
     SDL_Rect r;
@@ -8944,7 +8980,8 @@ static void ui_prefs_draw(void)
 
             if (mv)
                 ui_prefs_anim = 1;
-            ui_label_cs(r.x + r.w / 2, r.y + r.h / 2, ui_themes[i].name, px,
+            ui_theme_dot(r.x + UI_TH_DOTX, r.y + r.h / 2.0f, UI_TH_DOT + (float)pe, ui_themes[i].accent);
+            ui_label_cs(r.x + r.w / 2 + UI_TH_DOTGAP, r.y + r.h / 2, ui_themes[i].name, px,
                         on ? av_clip(cfg_bar_r + 40, 0, 255) : w, on ? av_clip(cfg_bar_g + 40, 0, 255) : w,
                         on ? av_clip(cfg_bar_b + 40, 0, 255) : w, on ? 255 : 165 + (int)(90 * pe), 1.0 + 0.15 * pe);
         }

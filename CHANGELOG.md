@@ -1,5 +1,9 @@
 # Changelog
 
+## v103b
+
+- Theme panel: each preset has a dot in its accent colour beside its name.
+
 ## v103
 
 ### Theme panel
