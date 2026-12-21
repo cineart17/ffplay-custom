@@ -1,5 +1,11 @@
 # Changelog
 
+## v103d
+
+- Flower backdrops repainted: shaded and veined petals with notched tips, blossoms with stamens, depth blur, and blossom boughs.
+- A flower backdrop now also shows on the idle screen and on the music screen for songs with cover art.
+- Petals is the default backdrop for a new settings file.
+
 ## v103c
 
 - Colour picker: added a Dots | Smooth toggle (dot grid with lightness strip vs. classic square) and a copy button for the hex value.
