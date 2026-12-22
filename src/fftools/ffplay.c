@@ -531,6 +531,9 @@ static void ui_rp_draw(VideoState *is);        /* v94b: the resume prompt */
 static int  ui_rp_mouse(VideoState *is, SDL_Event *ev);
 static int  ui_rp_key(VideoState *is, SDL_Event *ev);
 static void ui_rp_tick(VideoState *is);
+static void ui_un_draw(void);
+static int  ui_un_key(VideoState *is, SDL_Event *ev);
+static int  ui_un_mouse(VideoState *is, SDL_Event *ev);
 static void ui_resume_save(VideoState *is);     /* v94: resume per file */
 static void ui_pip_render(Tab *t, int force);   /* v95: picture in picture, one window per tab (the code is in the tab section) */
 static void ui_pip_tick(void);
@@ -4226,6 +4229,8 @@ static int is_media_file(const char *name)
 static char *ui_undo_path = NULL;
 static int ui_undo_idx = 0;
 static Tab *ui_undo_tab = NULL;
+static int64_t ui_un_until = 0;
+#define UI_UN_SECS 5
 
 static void ui_undo_note(int idx)
 {
@@ -4235,12 +4240,14 @@ static void ui_undo_note(int idx)
     ui_undo_path = av_strdup(q_items[idx]);
     ui_undo_idx = idx;
     ui_undo_tab = cur_tab;
+    ui_un_until = av_gettime_relative() + UI_UN_SECS * INT64_C(1000000);
 }
 
 static void ui_undo_do(void)
 {
     int before = q_count;
 
+    ui_un_until = 0;
     if (!ui_undo_path || ui_undo_tab != cur_tab) {
         ui_apl_say("Nothing to undo");
         return;
@@ -10137,6 +10144,7 @@ static void ui_glass_frame(VideoState *is)
     ui_apl_draw();                              /* v54: over everything, the picker included */
     ui_ink_dark = 0;
     ui_rp_draw(is);                             /* v94b: the resume prompt */
+    ui_un_draw();                               /* v103p: the undo card */
     ui_ink_dark = 0;
     if (!is)
         ui_drop_draw(ww, wh);                   /* v96b: only on the idle window */
@@ -17479,8 +17487,8 @@ static int ui_tv_key(VideoState *is, SDL_Event *ev)
         return 1;
     }
     case SDLK_DELETE:                           /* v100h */
-        if (ui_sf_active(is))
-            return 0;
+        if (ui_sf_active(is) || (!ui_tv_q[0] && !ui_tv_searching))
+            return 0;                           /* v103p: no search: Delete removes the tile (ui_std_key) */
         if (ui_tv_q[0]) {
             ui_tv_cur = ui_ed_del(ui_tv_q, ui_tv_cur, 1);
             ui_tv_search();
@@ -20016,8 +20024,10 @@ static void ui_tvc_do(VideoState *is, int act)
         break;
     default:                                    /* Remove from queue */
         idx = ui_tv_qindex(path);
-        if (idx >= 0 && idx != q_pos)
+        if (idx >= 0 && idx != q_pos) {
+            ui_undo_note(idx);
             queue_remove(idx);
+        }
         break;
     }
     if (ui_tv_q[0] && act != 0) {               /* "In this queue" follows what changed; the rest of the view stays as it is (v64) */
@@ -22344,6 +22354,7 @@ static void video_display(VideoState *is)
     ui_menu_stream = is;
     ui_menu_draw();
     ui_rp_draw(is);                             /* v94b: the resume prompt */
+    ui_un_draw();                               /* v103p: the undo card */
     ui_present();
 }
 
@@ -25396,7 +25407,7 @@ static void ui_apl_close(void)
 
 static int ui_apl_busy(void)
 {
-    return ui_apl_open || av_gettime_relative() < ui_apl_toast_until;
+    return ui_apl_open || av_gettime_relative() < ui_apl_toast_until || av_gettime_relative() < ui_un_until + 100000;
 }
 
 static int ui_apl_rows(void)                            /* rows on show: "New playlist..." and the playlists, at most UI_APL_VIS */
@@ -34361,12 +34372,107 @@ static void ui_paste_open(VideoState *is)
     SDL_free(clip);
 }
 
+static int ui_un_on(void)
+{
+    return ui_undo_path && ui_undo_tab == cur_tab && av_gettime_relative() < ui_un_until &&
+           cur_tab->window && !ui_too_small() && !ui_menu_open && !ui_prefs_open && !ui_pk_open && !ui_apl_open;
+}
+
+static void ui_un_draw(void)
+{
+    SDL_Rect card, yes, no, ln;
+    char line[512];
+    const char *name;
+    int ww, wh, mx, my, hn, ar, ag, ab, ink, ink_keep = ui_ink_dark;
+    double fade_keep = ui_fade, frac;
+
+    if (!ui_un_on())
+        return;
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
+    ui_rp_geom(ww, wh, &card, &yes, &no);
+    SDL_GetMouseState(&mx, &my);
+    hn = ui_rp_in(&no, mx, my);
+    ar = av_clip(cfg_bar_r + 40, 0, 255);
+    ag = av_clip(cfg_bar_g + 40, 0, 255);
+    ab = av_clip(cfg_bar_b + 40, 0, 255);
+    ink = (299 * ar + 587 * ag + 114 * ab) / 1000 > 150 ? 20 : 250;
+    ui_ink_dark = 0;
+    ui_fade = 1.0;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    ui_shadow(&card, 26);
+    SDL_SetRenderDrawColor(renderer, 12, 14, 18, 225);
+    ui_rr_fill(&card, (int)(26 * ui_round_k() + 0.5));
+    name = strrchr(ui_undo_path, '/');
+    snprintf(line, sizeof(line), "Removed %s", name ? name + 1 : ui_undo_path);
+    ui_fit_text(line, 17, FFMAX(yes.x - card.x - 36, 40));
+    ui_label(card.x + 22, card.y + card.h / 2 - 1, line, 17, 245, 245, 245, 255);
+    SDL_SetRenderDrawColor(renderer, ar, ag, ab, ui_rp_in(&yes, mx, my) ? 255 : 225);
+    ui_pill(&yes);
+    ui_label_c(yes.x + yes.w / 2, yes.y + yes.h / 2, "Undo", 16, ink, ink, ink, 255);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, hn ? 70 : 28);
+    ui_pill(&no);
+    ui_icon(UI_IC_X, no.x + (no.w - 14) / 2, no.y + no.h / 2, 14, 245, 245, 245, hn ? 255 : 210);
+    frac = av_clipd((ui_un_until - av_gettime_relative()) / (UI_UN_SECS * 1000000.0), 0.0, 1.0);
+    ln.x = card.x + 22;
+    ln.w = (int)((card.w - 44) * frac);
+    ln.y = card.y + card.h - 5;
+    ln.h = 2;
+    if (ln.w > 0) {
+        SDL_SetRenderDrawColor(renderer, ar, ag, ab, 220);
+        SDL_RenderFillRect(renderer, &ln);
+    }
+    ui_fade = fade_keep;
+    ui_ink_dark = ink_keep;
+}
+
+static void ui_un_answer(VideoState *is, int undo)
+{
+    if (undo)
+        ui_undo_do();
+    ui_un_until = 0;
+    ui_wake();
+    if (is)
+        is->force_refresh = 1;
+}
+
+/* Enter undoes, Esc hides the card */
+static int ui_un_key(VideoState *is, SDL_Event *ev)
+{
+    SDL_Keycode k = ev->key.keysym.sym;
+
+    if (ev->key.repeat || !ui_un_on() || ui_tx_focused() >= 0 ||
+        (k != SDLK_RETURN && k != SDLK_KP_ENTER && k != SDLK_ESCAPE))
+        return 0;
+    ui_un_answer(is, k != SDLK_ESCAPE);
+    return 1;
+}
+
+static int ui_un_mouse(VideoState *is, SDL_Event *ev)
+{
+    SDL_Rect card, yes, no;
+    int ww, wh;
+
+    if (ev->type != SDL_MOUSEBUTTONDOWN || ev->button.button != SDL_BUTTON_LEFT || !ui_un_on())
+        return 0;
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
+    ui_rp_geom(ww, wh, &card, &yes, &no);
+    if (!ui_rp_in(&card, ev->button.x, ev->button.y))
+        return 0;
+    if (ui_rp_in(&yes, ev->button.x, ev->button.y))
+        ui_un_answer(is, 1);
+    else if (ui_rp_in(&no, ev->button.x, ev->button.y))
+        ui_un_answer(is, 0);
+    return 1;
+}
+
 static int ui_std_key(VideoState *is, SDL_Event *ev)
 {
     SDL_Keycode k = ev->key.keysym.sym;
     int mod = ev->key.keysym.mod, ctrl = !!(mod & KMOD_CTRL), shift = !!(mod & KMOD_SHIFT);
     int ww, wh, x, y;
 
+    if (!is && ui_un_key(is, ev))              /* the idle screen; the player asks earlier */
+        return 1;
     if (ui_tx_focused() >= 0 || (mod & (KMOD_ALT | KMOD_GUI)))
         return 0;
     SDL_GetWindowSize(cur_tab->window, &ww, &wh);
@@ -34386,6 +34492,21 @@ static int ui_std_key(VideoState *is, SDL_Event *ev)
             if (was_playing && is)
                 ui_end_current(is);
         }
+    } else if (k == SDLK_DELETE && !ctrl && !shift && ui_tv_cap(is) && !ui_menu_open && !ui_prefs_open &&
+               !ui_info_open && !ui_ctx_open) {         /* the highlighted tile, the one Enter would play */
+        int item = ui_sf_active(is) ? av_clip((int)floor(ui_sf_target + 0.5), 0, q_count - 1) :
+                                      av_clip(ui_tv_focus, 0, q_count - 1);
+        int was_playing = (item == q_pos);
+
+        ui_undo_note(item);
+        queue_remove(item);
+        if (q_count > 0) {
+            ui_tv_focus = av_clip(ui_tv_focus, 0, q_count - 1);
+            ui_sf_target = av_clip(ui_sf_target, 0, q_count - 1);
+        }
+        ui_tv_moving = 1;
+        if (was_playing)
+            ui_end_current(is);
     } else if (ctrl && !shift && k == SDLK_z) {
         ui_undo_do();
     } else if (ctrl && !shift && k == SDLK_o) {
@@ -34507,6 +34628,8 @@ static void ui_idle_loop(void)
             case SDL_MOUSEMOTION:
             case SDL_MOUSEBUTTONUP:
                 if (ev.type == SDL_MOUSEBUTTONUP && ui_queue_release(&ev))
+                    break;
+                if (ui_un_mouse(NULL, &ev))
                     break;
                 if (ev.type != SDL_MOUSEBUTTONUP && ui_titlebar_mouse(NULL, &ev))
                     break;
@@ -34711,6 +34834,8 @@ static void event_loop(VideoState *cur_stream)
                 cur_stream->force_refresh = 1;
             break;
         case SDL_KEYDOWN:
+            if (ui_un_key(cur_stream, &event))
+                break;
             if (ui_rp_key(cur_stream, &event))      /* v94c: the resume card takes Enter and Esc while it is up */
                 break;
             if (ui_tv_key(cur_stream, &event)) {    /* v37: the tiled view uses the keys (the letters are the search) */
@@ -34848,7 +34973,7 @@ static void event_loop(VideoState *cur_stream)
             ui_mouse(cur_stream, &event);
             break;
         case SDL_MOUSEBUTTONDOWN:
-            if (ui_rp_mouse(cur_stream, &event) || ui_titlebar_mouse(cur_stream, &event) || ui_menu_mouse(cur_stream, &event) ||
+            if (ui_un_mouse(cur_stream, &event) || ui_rp_mouse(cur_stream, &event) || ui_titlebar_mouse(cur_stream, &event) || ui_menu_mouse(cur_stream, &event) ||
                 ui_window_mouse(cur_stream, &event) || ui_mouse(cur_stream, &event))
                 break;
             if (exit_on_mousedown) {

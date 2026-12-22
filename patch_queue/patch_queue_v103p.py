@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-# v103p: standard keys (Delete, Ctrl+Z, Ctrl+O, Ctrl+V, F11, Menu / Shift+F10). Run from ~/build/ffmpeg-6.1.1
+# v103p (rev 2): Delete in queue and tiles with an Undo card, standard keys ( Ctrl+Z, Ctrl+O, Ctrl+V, F11, Menu / Shift+F10). Run from ~/build/ffmpeg-6.1.1
 import sys
 F = "fftools/ffplay.c"
 src = open(F, encoding="utf-8").read()
-if "ui_std_key" in src:
+if "ui_un_draw" in src:
     sys.exit("Already applied")
+if "ui_std_key" in src:
+    sys.exit("The first v103p is applied: copy back ffplay.c.before-keys-v103p, then run this")
 n = 0
 
 def patch(name, old, new, count=1):
@@ -19,6 +21,8 @@ patch("undo store", "static void queue_add_path(const char *path)\n{", r'''/* v1
 static char *ui_undo_path = NULL;
 static int ui_undo_idx = 0;
 static Tab *ui_undo_tab = NULL;
+static int64_t ui_un_until = 0;
+#define UI_UN_SECS 5
 
 static void ui_undo_note(int idx)
 {
@@ -28,12 +32,14 @@ static void ui_undo_note(int idx)
     ui_undo_path = av_strdup(q_items[idx]);
     ui_undo_idx = idx;
     ui_undo_tab = cur_tab;
+    ui_un_until = av_gettime_relative() + UI_UN_SECS * INT64_C(1000000);
 }
 
 static void ui_undo_do(void)
 {
     int before = q_count;
 
+    ui_un_until = 0;
     if (!ui_undo_path || ui_undo_tab != cur_tab) {
         ui_apl_say("Nothing to undo");
         return;
@@ -93,12 +99,107 @@ static void ui_paste_open(VideoState *is)
     SDL_free(clip);
 }
 
+static int ui_un_on(void)
+{
+    return ui_undo_path && ui_undo_tab == cur_tab && av_gettime_relative() < ui_un_until &&
+           cur_tab->window && !ui_too_small() && !ui_menu_open && !ui_prefs_open && !ui_pk_open && !ui_apl_open;
+}
+
+static void ui_un_draw(void)
+{
+    SDL_Rect card, yes, no, ln;
+    char line[512];
+    const char *name;
+    int ww, wh, mx, my, hn, ar, ag, ab, ink, ink_keep = ui_ink_dark;
+    double fade_keep = ui_fade, frac;
+
+    if (!ui_un_on())
+        return;
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
+    ui_rp_geom(ww, wh, &card, &yes, &no);
+    SDL_GetMouseState(&mx, &my);
+    hn = ui_rp_in(&no, mx, my);
+    ar = av_clip(cfg_bar_r + 40, 0, 255);
+    ag = av_clip(cfg_bar_g + 40, 0, 255);
+    ab = av_clip(cfg_bar_b + 40, 0, 255);
+    ink = (299 * ar + 587 * ag + 114 * ab) / 1000 > 150 ? 20 : 250;
+    ui_ink_dark = 0;
+    ui_fade = 1.0;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    ui_shadow(&card, 26);
+    SDL_SetRenderDrawColor(renderer, 12, 14, 18, 225);
+    ui_rr_fill(&card, (int)(26 * ui_round_k() + 0.5));
+    name = strrchr(ui_undo_path, '/');
+    snprintf(line, sizeof(line), "Removed %s", name ? name + 1 : ui_undo_path);
+    ui_fit_text(line, 17, FFMAX(yes.x - card.x - 36, 40));
+    ui_label(card.x + 22, card.y + card.h / 2 - 1, line, 17, 245, 245, 245, 255);
+    SDL_SetRenderDrawColor(renderer, ar, ag, ab, ui_rp_in(&yes, mx, my) ? 255 : 225);
+    ui_pill(&yes);
+    ui_label_c(yes.x + yes.w / 2, yes.y + yes.h / 2, "Undo", 16, ink, ink, ink, 255);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, hn ? 70 : 28);
+    ui_pill(&no);
+    ui_icon(UI_IC_X, no.x + (no.w - 14) / 2, no.y + no.h / 2, 14, 245, 245, 245, hn ? 255 : 210);
+    frac = av_clipd((ui_un_until - av_gettime_relative()) / (UI_UN_SECS * 1000000.0), 0.0, 1.0);
+    ln.x = card.x + 22;
+    ln.w = (int)((card.w - 44) * frac);
+    ln.y = card.y + card.h - 5;
+    ln.h = 2;
+    if (ln.w > 0) {
+        SDL_SetRenderDrawColor(renderer, ar, ag, ab, 220);
+        SDL_RenderFillRect(renderer, &ln);
+    }
+    ui_fade = fade_keep;
+    ui_ink_dark = ink_keep;
+}
+
+static void ui_un_answer(VideoState *is, int undo)
+{
+    if (undo)
+        ui_undo_do();
+    ui_un_until = 0;
+    ui_wake();
+    if (is)
+        is->force_refresh = 1;
+}
+
+/* Enter undoes, Esc hides the card */
+static int ui_un_key(VideoState *is, SDL_Event *ev)
+{
+    SDL_Keycode k = ev->key.keysym.sym;
+
+    if (ev->key.repeat || !ui_un_on() || ui_tx_focused() >= 0 ||
+        (k != SDLK_RETURN && k != SDLK_KP_ENTER && k != SDLK_ESCAPE))
+        return 0;
+    ui_un_answer(is, k != SDLK_ESCAPE);
+    return 1;
+}
+
+static int ui_un_mouse(VideoState *is, SDL_Event *ev)
+{
+    SDL_Rect card, yes, no;
+    int ww, wh;
+
+    if (ev->type != SDL_MOUSEBUTTONDOWN || ev->button.button != SDL_BUTTON_LEFT || !ui_un_on())
+        return 0;
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
+    ui_rp_geom(ww, wh, &card, &yes, &no);
+    if (!ui_rp_in(&card, ev->button.x, ev->button.y))
+        return 0;
+    if (ui_rp_in(&yes, ev->button.x, ev->button.y))
+        ui_un_answer(is, 1);
+    else if (ui_rp_in(&no, ev->button.x, ev->button.y))
+        ui_un_answer(is, 0);
+    return 1;
+}
+
 static int ui_std_key(VideoState *is, SDL_Event *ev)
 {
     SDL_Keycode k = ev->key.keysym.sym;
     int mod = ev->key.keysym.mod, ctrl = !!(mod & KMOD_CTRL), shift = !!(mod & KMOD_SHIFT);
     int ww, wh, x, y;
 
+    if (!is && ui_un_key(is, ev))              /* the idle screen; the player asks earlier */
+        return 1;
     if (ui_tx_focused() >= 0 || (mod & (KMOD_ALT | KMOD_GUI)))
         return 0;
     SDL_GetWindowSize(cur_tab->window, &ww, &wh);
@@ -118,6 +219,21 @@ static int ui_std_key(VideoState *is, SDL_Event *ev)
             if (was_playing && is)
                 ui_end_current(is);
         }
+    } else if (k == SDLK_DELETE && !ctrl && !shift && ui_tv_cap(is) && !ui_menu_open && !ui_prefs_open &&
+               !ui_info_open && !ui_ctx_open) {         /* the highlighted tile, the one Enter would play */
+        int item = ui_sf_active(is) ? av_clip((int)floor(ui_sf_target + 0.5), 0, q_count - 1) :
+                                      av_clip(ui_tv_focus, 0, q_count - 1);
+        int was_playing = (item == q_pos);
+
+        ui_undo_note(item);
+        queue_remove(item);
+        if (q_count > 0) {
+            ui_tv_focus = av_clip(ui_tv_focus, 0, q_count - 1);
+            ui_sf_target = av_clip(ui_sf_target, 0, q_count - 1);
+        }
+        ui_tv_moving = 1;
+        if (was_playing)
+            ui_end_current(is);
     } else if (ctrl && !shift && k == SDLK_z) {
         ui_undo_do();
     } else if (ctrl && !shift && k == SDLK_o) {
@@ -148,5 +264,13 @@ static void ui_idle_loop(void)
 patch("idle keys", "            case SDL_KEYDOWN:\n                ev.key.keysym.sym = ui_key_translate(", "            case SDL_KEYDOWN:\n                if (ui_std_key(NULL, &ev))\n                    break;\n                ev.key.keysym.sym = ui_key_translate(")
 patch("player keys", "            event.key.keysym.sym = ui_key_translate(", "            if (ui_std_key(cur_stream, &event))     /* v103p */\n                break;\n            event.key.keysym.sym = ui_key_translate(")
 
+patch("declare card", "static void ui_rp_tick(VideoState *is);\n", "static void ui_rp_tick(VideoState *is);\nstatic void ui_un_draw(void);\nstatic int  ui_un_key(VideoState *is, SDL_Event *ev);\nstatic int  ui_un_mouse(VideoState *is, SDL_Event *ev);\n")
+patch("draw card", "    ui_rp_draw(is);                             /* v94b: the resume prompt */\n", "    ui_rp_draw(is);                             /* v94b: the resume prompt */\n    ui_un_draw();                               /* v103p: the undo card */\n", 2)
+patch("card keeps drawing", "return ui_apl_open || av_gettime_relative() < ui_apl_toast_until;", "return ui_apl_open || av_gettime_relative() < ui_apl_toast_until || av_gettime_relative() < ui_un_until + 100000;")
+patch("card keys", "            if (ui_rp_key(cur_stream, &event))", "            if (ui_un_key(cur_stream, &event))\n                break;\n            if (ui_rp_key(cur_stream, &event))")
+patch("card clicks", "if (ui_rp_mouse(cur_stream, &event) ||", "if (ui_un_mouse(cur_stream, &event) || ui_rp_mouse(cur_stream, &event) ||")
+patch("card clicks idle", "                if (ev.type != SDL_MOUSEBUTTONUP && ui_titlebar_mouse(NULL, &ev))", "                if (ui_un_mouse(NULL, &ev))\n                    break;\n                if (ev.type != SDL_MOUSEBUTTONUP && ui_titlebar_mouse(NULL, &ev))")
+patch("tiles Delete", "        if (ui_sf_active(is))\n            return 0;\n        if (ui_tv_q[0]) {\n            ui_tv_cur = ui_ed_del(ui_tv_q, ui_tv_cur, 1);", "        if (ui_sf_active(is) || (!ui_tv_q[0] && !ui_tv_searching))\n            return 0;                           /* v103p: no search: Delete removes the tile (ui_std_key) */\n        if (ui_tv_q[0]) {\n            ui_tv_cur = ui_ed_del(ui_tv_q, ui_tv_cur, 1);")
+patch("note tile menu removal", "        if (idx >= 0 && idx != q_pos)\n            queue_remove(idx);", "        if (idx >= 0 && idx != q_pos) {\n            ui_undo_note(idx);\n            queue_remove(idx);\n        }")
 open(F, "w", encoding="utf-8").write(src)
 print("Done: %d edits" % n)
