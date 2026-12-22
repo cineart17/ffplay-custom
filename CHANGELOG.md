@@ -3,6 +3,8 @@
 ## v103p
 
 - Delete removes the queue row under the mouse, Ctrl+Z puts it back.
+- Removing an item shows a 5-second Undo card: Enter undoes, Esc hides it.
+- In the tiled view, Delete removes the highlighted tile.
 - Ctrl+O opens Open Media, Ctrl+V opens a copied path, F11 toggles full screen.
 - Menu key and Shift+F10 open the right-click menu.
 
