@@ -1441,7 +1441,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2573,19579 @@
+@@ -1341,19 +2573,19618 @@
      return 0;
  }
  
@@ -4452,13 +4452,13 @@
 +    SDL_SetTextureBlendMode(tex[id][free_slot], SDL_BLENDMODE_BLEND);
 +    return tex[id][free_slot];
 +}
- 
++
 +/* An icon with its left edge at x and its middle at cy */
 +static void ui_icon(int id, int x, int cy, int size, int r, int g, int b, int a)
 +{
 +    SDL_Texture *tex = ui_icon_tex(id, size);
 +    SDL_Rect dst;
-+
+ 
 +    if (!tex)
 +        return;
 +    dst.x = x;
@@ -4848,86 +4848,125 @@
 +    SDL_RenderGeometry(renderer, NULL, v, GW * GH, idx, k);
 +}
 +
-+/* v103l: Ripples on water. Drops fall at random spots and send out rings, seen at an angle (so they are ellipses). The heights
-+   are added up over a fine mesh, then each point is lit by its slope: a bright face and a dark face on every wave. */
-+#define UI_RP_N    6            /* drops alive at once */
-+#define UI_RP_LIFE 12.0         /* seconds each one lasts */
-+#define UI_RP_TILT 0.5          /* 1 = seen from straight above */
++/* v103m: Ripples on water, seen from straight above. A few slow drops send out long trains of waves; their heights are added
++   up pixel by pixel in a texture (up to 1280 wide), so crossing waves build up and cancel gradually. */
++#define UI_RP_N    5            /* drops alive at once */
++#define UI_RP_LIFE 32.0         /* seconds each one lasts */
++#define UI_RP_R    2048         /* longest radius, in texture pixels */
 +static void ui_fl_ripples(int W, int H, double t, SDL_Color pale, SDL_Color deep, double lvl)
 +{
-+    enum { GW = 257, GH = 161 };
-+    static SDL_Vertex v[GW * GH];
-+    static float h[GW * GH];
-+    static int idx[(GW - 1) * (GH - 1) * 6];
-+    static int made = 0;
-+    double m = FFMIN(W, H), wl = m * 0.065, len = 4.0 * wl, speed = m * 0.07;
-+    double cw = W / (double)(GW - 1), ch = H / (double)(GH - 1), norm = wl * UI_RP_TILT / 6.2831853;
-+    double sx[UI_RP_N], sy[UI_RP_N], front[UI_RP_N], amp[UI_RP_N];
-+    int i, j, k;
++    static const double ax[UI_RP_N] = { 0.20, 0.76, 0.50, 0.14, 0.86 }, ay[UI_RP_N] = { 0.30, 0.24, 0.68, 0.80, 0.74 };
++    static float prof[UI_RP_N][UI_RP_R];
++    static SDL_Texture *tex;
++    static SDL_Renderer *owner;
++    static float *h;
++    static int tw, th;
++    int nw = FFMIN(W, 1280), nh = FFMAX((int)((double)H * nw / FFMAX(W, 1)), 2), pitch, i, j, k, r;
++    float cx[UI_RP_N], cy[UI_RP_N], reach[UI_RP_N];
++    Uint32 lut[513];
++    Uint8 *pix;
++    double m, wl, len, speed;
 +
-+    if (!made) {
-+        for (j = 0, k = 0; j < GH - 1; j++)
-+            for (i = 0; i < GW - 1; i++) {
-+                int a = j * GW + i;
-+
-+                idx[k++] = a;     idx[k++] = a + 1;      idx[k++] = a + GW;
-+                idx[k++] = a + 1; idx[k++] = a + GW + 1; idx[k++] = a + GW;
-+            }
-+        made = 1;
++    if (nw < 2)
++        return;
++    if (!tex || owner != renderer || nw != tw || nh != th) {
++        if (tex && owner == renderer)
++            SDL_DestroyTexture(tex);
++        tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, nw, nh);
++        av_free(h);
++        h = av_malloc_array((size_t)nw * nh, sizeof(*h));
++        owner = renderer;
++        tw = nw;
++        th = nh;
++        if (tex) {
++            SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
++            SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
++        }
 +    }
++    if (!tex || !h)
++        return;
++    m = FFMIN(tw, th);
++    wl = FFMAX(m * 0.06, 8.0);
++    len = 6.0 * wl;
++    speed = m * 0.022;                                  /* a crest passes about every 3 s */
++
 +    for (k = 0; k < UI_RP_N; k++) {
 +        double at = t + UI_RP_LIFE * k / UI_RP_N;
-+        int round = (int)(at / UI_RP_LIFE);             /* a new spot every time round */
-+        double age = at - round * UI_RP_LIFE, left = 1.0 - age / UI_RP_LIFE;
++        int round = (int)(at / UI_RP_LIFE);             /* a slightly new spot every time round */
++        double age = at - round * UI_RP_LIFE, front = speed * age;
++        double in = av_clipd(age / 5.0, 0.0, 1.0), out = av_clipd((UI_RP_LIFE - age) / 14.0, 0.0, 1.0);
++        double amp = in * in * (3.0 - 2.0 * in) * out * out * (3.0 - 2.0 * out);
 +        int seed = round * UI_RP_N + k;
 +
-+        sx[k] = W * (0.08 + 0.84 * ui_fl_rand(seed * 7 + 13));
-+        sy[k] = H * (0.08 + 0.84 * ui_fl_rand(seed * 11 + 517));
-+        front[k] = speed * age;
-+        amp[k] = FFMIN(age / 0.6, 1.0) * left * left;
++        cx[k] = (float)(tw * (ax[k] + 0.14 * (ui_fl_rand(seed * 7 + 13) - 0.5)));
++        cy[k] = (float)(th * (ay[k] + 0.14 * (ui_fl_rand(seed * 11 + 517) - 0.5)));
++        reach[k] = (float)FFMIN(front, UI_RP_R - 2);
++        for (r = 0; r <= (int)reach[k] + 1; r++) {      /* the wave's height at every distance from the drop */
++            double u = front - r;
++
++            prof[k][r] = u > 0.0 && u < len ?
++                (float)(amp * sin(3.14159265 * u / len) * sin(6.2831853 * u / wl) / sqrt(1.0 + r / (6.0 * wl))) : 0.0f;
++        }
 +    }
-+    for (j = 0; j < GH; j++)
-+        for (i = 0; i < GW; i++) {
-+            double x = i * cw, y = j * ch, sum = 0.0;
++    for (j = 0; j < th; j++) {
++        float *row = h + (size_t)j * tw;
 +
-+            for (k = 0; k < UI_RP_N; k++) {
-+                double dx = x - sx[k], dy = (y - sy[k]) / UI_RP_TILT, d2 = dx * dx + dy * dy, r, u;
++        memset(row, 0, tw * sizeof(*row));
++        for (k = 0; k < UI_RP_N; k++) {
++            float dy = j - cy[k], rr = reach[k], span;
++            int a, b;
 +
-+                if (d2 >= front[k] * front[k])          /* the wave has not got here yet */
++            if (fabsf(dy) >= rr)
++                continue;
++            span = sqrtf(rr * rr - dy * dy);
++            a = FFMAX((int)(cx[k] - span), 0);
++            b = FFMIN((int)(cx[k] + span) + 1, tw);
++            for (i = a; i < b; i++) {
++                float dx = i - cx[k], d = sqrtf(dx * dx + dy * dy);
++                int n;
++
++                if (d >= rr)
 +                    continue;
-+                r = sqrt(d2);
-+                u = front[k] - r;
-+                if (u < len)
-+                    sum += amp[k] * sin(3.14159265 * u / len) * sin(6.2831853 * u / wl) / sqrt(1.0 + r / (4.0 * wl));
-+            }
-+            h[j * GW + i] = (float)sum;
-+        }
-+    for (j = 0; j < GH; j++)
-+        for (i = 0; i < GW; i++) {
-+            int a = j * GW + i;
-+            SDL_Vertex *p = &v[a];
-+            double gx = (h[i < GW - 1 ? a + 1 : a] - h[i > 0 ? a - 1 : a]) / (2.0 * cw);
-+            double gy = (h[j < GH - 1 ? a + GW : a] - h[j > 0 ? a - GW : a]) / (2.0 * ch);
-+            double shade = av_clipd((0.9 * gy + 0.35 * gx) * norm * 2.4, -1.0, 1.0);
-+
-+            p->position.x = (float)(i * cw);
-+            p->position.y = (float)(j * ch);
-+            if (shade > 0.0) {                          /* the face that catches the light */
-+                double glint = shade * shade;
-+
-+                p->color.r = (Uint8)(pale.r + (255 - pale.r) * glint * 0.5);
-+                p->color.g = (Uint8)(pale.g + (255 - pale.g) * glint * 0.5);
-+                p->color.b = (Uint8)(pale.b + (255 - pale.b) * glint * 0.5);
-+                p->color.a = (Uint8)(shade * (170.0 + 60.0 * lvl));
-+            } else {                                    /* the face turned away */
-+                p->color.r = deep.r / 6;
-+                p->color.g = deep.g / 6;
-+                p->color.b = deep.b / 6;
-+                p->color.a = (Uint8)(-shade * 150.0);
++                n = (int)d;
++                row[i] += prof[k][n] + (prof[k][n + 1] - prof[k][n]) * (d - n);
 +            }
 +        }
-+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-+    SDL_RenderGeometry(renderer, NULL, v, GW * GH, idx, (GW - 1) * (GH - 1) * 6);
++    }
++    for (i = 0; i <= 512; i++) {                        /* shade -1..1 to colour: dark troughs, lit crests */
++        double sh = (i - 256) / 256.0, g = sh > 0.0 ? sh * sh * 0.5 : 0.0;
++        Uint32 cr, cg, cb, ca;
++
++        if (sh > 0.0) {
++            cr = (Uint32)(pale.r + (255 - pale.r) * g);
++            cg = (Uint32)(pale.g + (255 - pale.g) * g);
++            cb = (Uint32)(pale.b + (255 - pale.b) * g);
++            ca = (Uint32)(sh * (165.0 + 60.0 * lvl));
++        } else {
++            cr = deep.r / 6;
++            cg = deep.g / 6;
++            cb = deep.b / 6;
++            ca = (Uint32)(-sh * 150.0);
++        }
++        lut[i] = ca << 24 | cr << 16 | cg << 8 | cb;
++    }
++    if (SDL_LockTexture(tex, NULL, (void **)&pix, &pitch))
++        return;
++    for (j = 0; j < th; j++) {
++        const float *row = h + (size_t)j * tw;
++        const float *up = j > 0 ? row - tw : row, *down = j < th - 1 ? row + tw : row;
++        Uint32 *p = (Uint32 *)(pix + (size_t)j * pitch);
++        float slope = (float)(wl / 6.2831853 * 0.5);    /* brings the steepest single wave to about 1 */
++
++        for (i = 0; i < tw; i++) {
++            float gx = row[i < tw - 1 ? i + 1 : i] - row[i > 0 ? i - 1 : i];
++            float sh = (0.55f * gx + 0.75f * (down[i] - up[i])) * slope + 0.8f * row[i];
++            int n = (int)(sh * 300.0f) + 256;
++
++            p[i] = lut[n < 0 ? 0 : n > 512 ? 512 : n];
++        }
++    }
++    SDL_UnlockTexture(tex);
++    SDL_RenderCopy(renderer, tex, NULL, NULL);
 +}
 +
 +/* One frame of the chosen backdrop, W x H. level = how loud the music is now; still = paused */
@@ -21027,7 +21066,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +22248,14 @@
+@@ -1456,9 +22287,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -21042,7 +21081,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +22264,20 @@
+@@ -1467,6 +22303,20 @@
      }
  }
  
@@ -21063,7 +21102,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +22305,11 @@
+@@ -1494,9 +22344,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -21078,7 +21117,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +22394,7 @@
+@@ -1581,7 +22433,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -21087,7 +21126,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +22412,12 @@
+@@ -1599,9 +22451,12 @@
              if (is->paused)
                  goto display;
  
@@ -21101,7 +21140,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +22436,7 @@
+@@ -1620,7 +22475,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -21110,7 +21149,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1638,10 +22454,10 @@
+@@ -1638,10 +22493,10 @@
                          sp2 = NULL;
  
                      if (sp->serial != is->subtitleq.serial
@@ -21124,7 +21163,7 @@
                              int i;
                              for (i = 0; i < sp->sub.num_rects; i++) {
                                  AVSubtitleRect *sub_rect = sp->sub.rects[i];
-@@ -1757,6 +22573,30 @@
+@@ -1757,6 +22612,30 @@
      return 0;
  }
  
@@ -21155,7 +21194,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +22612,11 @@
+@@ -1772,6 +22651,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -21167,7 +21206,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +22886,11 @@
+@@ -2041,6 +22925,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -21179,7 +21218,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2049,7 +22899,10 @@
+@@ -2049,7 +22938,10 @@
                                     frame->format, frame->ch_layout.nb_channels)    ||
                      av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
                      is->audio_filter_src.freq           != frame->sample_rate ||
@@ -21191,7 +21230,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,10 +22920,40 @@
+@@ -2067,10 +22959,40 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -21234,7 +21273,7 @@
              if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
                  goto the_end;
  
-@@ -2081,6 +22964,12 @@
+@@ -2081,6 +23003,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -21247,7 +21286,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2231,7 +23120,7 @@
+@@ -2231,7 +23159,7 @@
  
          pts = 0;
  
@@ -21256,7 +21295,7 @@
              if (sp->sub.pts != AV_NOPTS_VALUE)
                  pts = sp->sub.pts / (double)AV_TIME_BASE;
              sp->pts = pts;
-@@ -2410,9 +23299,10 @@
+@@ -2410,9 +23338,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -21268,7 +21307,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +23320,7 @@
+@@ -2430,7 +23359,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -21277,7 +21316,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2442,8 +23332,7 @@
+@@ -2442,8 +23371,7 @@
                 is->audio_buf = NULL;
                 is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
             } else {
@@ -21287,7 +21326,7 @@
                 is->audio_buf_size = audio_size;
             }
             is->audio_buf_index = 0;
-@@ -2451,12 +23340,24 @@
+@@ -2451,12 +23379,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -21314,7 +21353,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +23366,8 @@
+@@ -2465,7 +23405,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -21324,7 +21363,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +23571,8 @@
+@@ -2669,7 +23610,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -21334,7 +21373,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +23637,48 @@
+@@ -2734,6 +23676,48 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -21383,7 +21422,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +23794,7 @@
+@@ -2849,6 +23833,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -21391,7 +21430,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +23892,10 @@
+@@ -2946,6 +23931,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -21402,7 +21441,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +23915,19 @@
+@@ -2965,6 +23954,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -21422,7 +21461,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +23963,14 @@
+@@ -3000,8 +24002,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -21439,7 +21478,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +24026,11 @@
+@@ -3057,6 +24065,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -21451,7 +21490,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +24085,17 @@
+@@ -3111,8 +24124,17 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -21470,7 +21509,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +24107,7 @@
+@@ -3124,7 +24146,7 @@
      return is;
  }
  
@@ -21479,7 +21518,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +24186,83 @@
+@@ -3203,13 +24225,83 @@
  }
  
  
@@ -21565,7 +21604,7 @@
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +24274,5248 @@
+@@ -3221,24 +24313,5248 @@
      }
  }
  
@@ -26817,7 +26856,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +29543,4369 @@
+@@ -3266,6 +29582,4369 @@
  }
  
  /* handle an event sent by the GUI */
@@ -31187,7 +31226,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +33914,110 @@
+@@ -3274,86 +33953,110 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -31348,7 +31387,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +34034,86 @@
+@@ -3370,40 +34073,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -31447,7 +31486,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +34150,23 @@
+@@ -3440,9 +34189,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -31471,7 +31510,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +34176,32 @@
+@@ -3452,9 +34215,32 @@
              }
              break;
          case SDL_QUIT:
@@ -31505,7 +31544,7 @@
          default:
              break;
          }
-@@ -3524,17 +34271,70 @@
+@@ -3524,17 +34310,70 @@
      return 0;
  }
  
@@ -31583,7 +31622,7 @@
  
      return 0;
  }
-@@ -3678,13 +34478,7 @@
+@@ -3678,13 +34517,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -31598,7 +31637,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +34494,35 @@
+@@ -3700,13 +34533,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -31635,7 +31674,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +34533,155 @@
+@@ -3717,40 +34572,155 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif

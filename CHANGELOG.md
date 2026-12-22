@@ -1,5 +1,9 @@
 # Changelog
 
+## v103m
+
+- Ripples are sharper, slower and seen from straight above.
+
 ## v103l
 
 - Ripples now look like water: tilted rings with lit and shaded slopes, finer and fading as they spread.

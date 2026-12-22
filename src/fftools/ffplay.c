@@ -5971,86 +5971,125 @@ static void ui_fl_sky(int W, int H, double t, double h, double sat, double lvl)
     SDL_RenderGeometry(renderer, NULL, v, GW * GH, idx, k);
 }
 
-/* v103l: Ripples on water. Drops fall at random spots and send out rings, seen at an angle (so they are ellipses). The heights
-   are added up over a fine mesh, then each point is lit by its slope: a bright face and a dark face on every wave. */
-#define UI_RP_N    6            /* drops alive at once */
-#define UI_RP_LIFE 12.0         /* seconds each one lasts */
-#define UI_RP_TILT 0.5          /* 1 = seen from straight above */
+/* v103m: Ripples on water, seen from straight above. A few slow drops send out long trains of waves; their heights are added
+   up pixel by pixel in a texture (up to 1280 wide), so crossing waves build up and cancel gradually. */
+#define UI_RP_N    5            /* drops alive at once */
+#define UI_RP_LIFE 32.0         /* seconds each one lasts */
+#define UI_RP_R    2048         /* longest radius, in texture pixels */
 static void ui_fl_ripples(int W, int H, double t, SDL_Color pale, SDL_Color deep, double lvl)
 {
-    enum { GW = 257, GH = 161 };
-    static SDL_Vertex v[GW * GH];
-    static float h[GW * GH];
-    static int idx[(GW - 1) * (GH - 1) * 6];
-    static int made = 0;
-    double m = FFMIN(W, H), wl = m * 0.065, len = 4.0 * wl, speed = m * 0.07;
-    double cw = W / (double)(GW - 1), ch = H / (double)(GH - 1), norm = wl * UI_RP_TILT / 6.2831853;
-    double sx[UI_RP_N], sy[UI_RP_N], front[UI_RP_N], amp[UI_RP_N];
-    int i, j, k;
+    static const double ax[UI_RP_N] = { 0.20, 0.76, 0.50, 0.14, 0.86 }, ay[UI_RP_N] = { 0.30, 0.24, 0.68, 0.80, 0.74 };
+    static float prof[UI_RP_N][UI_RP_R];
+    static SDL_Texture *tex;
+    static SDL_Renderer *owner;
+    static float *h;
+    static int tw, th;
+    int nw = FFMIN(W, 1280), nh = FFMAX((int)((double)H * nw / FFMAX(W, 1)), 2), pitch, i, j, k, r;
+    float cx[UI_RP_N], cy[UI_RP_N], reach[UI_RP_N];
+    Uint32 lut[513];
+    Uint8 *pix;
+    double m, wl, len, speed;
 
-    if (!made) {
-        for (j = 0, k = 0; j < GH - 1; j++)
-            for (i = 0; i < GW - 1; i++) {
-                int a = j * GW + i;
-
-                idx[k++] = a;     idx[k++] = a + 1;      idx[k++] = a + GW;
-                idx[k++] = a + 1; idx[k++] = a + GW + 1; idx[k++] = a + GW;
-            }
-        made = 1;
+    if (nw < 2)
+        return;
+    if (!tex || owner != renderer || nw != tw || nh != th) {
+        if (tex && owner == renderer)
+            SDL_DestroyTexture(tex);
+        tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, nw, nh);
+        av_free(h);
+        h = av_malloc_array((size_t)nw * nh, sizeof(*h));
+        owner = renderer;
+        tw = nw;
+        th = nh;
+        if (tex) {
+            SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+            SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
+        }
     }
+    if (!tex || !h)
+        return;
+    m = FFMIN(tw, th);
+    wl = FFMAX(m * 0.06, 8.0);
+    len = 6.0 * wl;
+    speed = m * 0.022;                                  /* a crest passes about every 3 s */
+
     for (k = 0; k < UI_RP_N; k++) {
         double at = t + UI_RP_LIFE * k / UI_RP_N;
-        int round = (int)(at / UI_RP_LIFE);             /* a new spot every time round */
-        double age = at - round * UI_RP_LIFE, left = 1.0 - age / UI_RP_LIFE;
+        int round = (int)(at / UI_RP_LIFE);             /* a slightly new spot every time round */
+        double age = at - round * UI_RP_LIFE, front = speed * age;
+        double in = av_clipd(age / 5.0, 0.0, 1.0), out = av_clipd((UI_RP_LIFE - age) / 14.0, 0.0, 1.0);
+        double amp = in * in * (3.0 - 2.0 * in) * out * out * (3.0 - 2.0 * out);
         int seed = round * UI_RP_N + k;
 
-        sx[k] = W * (0.08 + 0.84 * ui_fl_rand(seed * 7 + 13));
-        sy[k] = H * (0.08 + 0.84 * ui_fl_rand(seed * 11 + 517));
-        front[k] = speed * age;
-        amp[k] = FFMIN(age / 0.6, 1.0) * left * left;
+        cx[k] = (float)(tw * (ax[k] + 0.14 * (ui_fl_rand(seed * 7 + 13) - 0.5)));
+        cy[k] = (float)(th * (ay[k] + 0.14 * (ui_fl_rand(seed * 11 + 517) - 0.5)));
+        reach[k] = (float)FFMIN(front, UI_RP_R - 2);
+        for (r = 0; r <= (int)reach[k] + 1; r++) {      /* the wave's height at every distance from the drop */
+            double u = front - r;
+
+            prof[k][r] = u > 0.0 && u < len ?
+                (float)(amp * sin(3.14159265 * u / len) * sin(6.2831853 * u / wl) / sqrt(1.0 + r / (6.0 * wl))) : 0.0f;
+        }
     }
-    for (j = 0; j < GH; j++)
-        for (i = 0; i < GW; i++) {
-            double x = i * cw, y = j * ch, sum = 0.0;
+    for (j = 0; j < th; j++) {
+        float *row = h + (size_t)j * tw;
 
-            for (k = 0; k < UI_RP_N; k++) {
-                double dx = x - sx[k], dy = (y - sy[k]) / UI_RP_TILT, d2 = dx * dx + dy * dy, r, u;
+        memset(row, 0, tw * sizeof(*row));
+        for (k = 0; k < UI_RP_N; k++) {
+            float dy = j - cy[k], rr = reach[k], span;
+            int a, b;
 
-                if (d2 >= front[k] * front[k])          /* the wave has not got here yet */
+            if (fabsf(dy) >= rr)
+                continue;
+            span = sqrtf(rr * rr - dy * dy);
+            a = FFMAX((int)(cx[k] - span), 0);
+            b = FFMIN((int)(cx[k] + span) + 1, tw);
+            for (i = a; i < b; i++) {
+                float dx = i - cx[k], d = sqrtf(dx * dx + dy * dy);
+                int n;
+
+                if (d >= rr)
                     continue;
-                r = sqrt(d2);
-                u = front[k] - r;
-                if (u < len)
-                    sum += amp[k] * sin(3.14159265 * u / len) * sin(6.2831853 * u / wl) / sqrt(1.0 + r / (4.0 * wl));
-            }
-            h[j * GW + i] = (float)sum;
-        }
-    for (j = 0; j < GH; j++)
-        for (i = 0; i < GW; i++) {
-            int a = j * GW + i;
-            SDL_Vertex *p = &v[a];
-            double gx = (h[i < GW - 1 ? a + 1 : a] - h[i > 0 ? a - 1 : a]) / (2.0 * cw);
-            double gy = (h[j < GH - 1 ? a + GW : a] - h[j > 0 ? a - GW : a]) / (2.0 * ch);
-            double shade = av_clipd((0.9 * gy + 0.35 * gx) * norm * 2.4, -1.0, 1.0);
-
-            p->position.x = (float)(i * cw);
-            p->position.y = (float)(j * ch);
-            if (shade > 0.0) {                          /* the face that catches the light */
-                double glint = shade * shade;
-
-                p->color.r = (Uint8)(pale.r + (255 - pale.r) * glint * 0.5);
-                p->color.g = (Uint8)(pale.g + (255 - pale.g) * glint * 0.5);
-                p->color.b = (Uint8)(pale.b + (255 - pale.b) * glint * 0.5);
-                p->color.a = (Uint8)(shade * (170.0 + 60.0 * lvl));
-            } else {                                    /* the face turned away */
-                p->color.r = deep.r / 6;
-                p->color.g = deep.g / 6;
-                p->color.b = deep.b / 6;
-                p->color.a = (Uint8)(-shade * 150.0);
+                n = (int)d;
+                row[i] += prof[k][n] + (prof[k][n + 1] - prof[k][n]) * (d - n);
             }
         }
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_RenderGeometry(renderer, NULL, v, GW * GH, idx, (GW - 1) * (GH - 1) * 6);
+    }
+    for (i = 0; i <= 512; i++) {                        /* shade -1..1 to colour: dark troughs, lit crests */
+        double sh = (i - 256) / 256.0, g = sh > 0.0 ? sh * sh * 0.5 : 0.0;
+        Uint32 cr, cg, cb, ca;
+
+        if (sh > 0.0) {
+            cr = (Uint32)(pale.r + (255 - pale.r) * g);
+            cg = (Uint32)(pale.g + (255 - pale.g) * g);
+            cb = (Uint32)(pale.b + (255 - pale.b) * g);
+            ca = (Uint32)(sh * (165.0 + 60.0 * lvl));
+        } else {
+            cr = deep.r / 6;
+            cg = deep.g / 6;
+            cb = deep.b / 6;
+            ca = (Uint32)(-sh * 150.0);
+        }
+        lut[i] = ca << 24 | cr << 16 | cg << 8 | cb;
+    }
+    if (SDL_LockTexture(tex, NULL, (void **)&pix, &pitch))
+        return;
+    for (j = 0; j < th; j++) {
+        const float *row = h + (size_t)j * tw;
+        const float *up = j > 0 ? row - tw : row, *down = j < th - 1 ? row + tw : row;
+        Uint32 *p = (Uint32 *)(pix + (size_t)j * pitch);
+        float slope = (float)(wl / 6.2831853 * 0.5);    /* brings the steepest single wave to about 1 */
+
+        for (i = 0; i < tw; i++) {
+            float gx = row[i < tw - 1 ? i + 1 : i] - row[i > 0 ? i - 1 : i];
+            float sh = (0.55f * gx + 0.75f * (down[i] - up[i])) * slope + 0.8f * row[i];
+            int n = (int)(sh * 300.0f) + 256;
+
+            p[i] = lut[n < 0 ? 0 : n > 512 ? 512 : n];
+        }
+    }
+    SDL_UnlockTexture(tex);
+    SDL_RenderCopy(renderer, tex, NULL, NULL);
 }
 
 /* One frame of the chosen backdrop, W x H. level = how loud the music is now; still = paused */
