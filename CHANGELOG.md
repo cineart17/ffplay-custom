@@ -1,5 +1,11 @@
 # Changelog
 
+## v103p
+
+- Delete removes the queue row under the mouse, Ctrl+Z puts it back.
+- Ctrl+O opens Open Media, Ctrl+V opens a copied path, F11 toggles full screen.
+- Menu key and Shift+F10 open the right-click menu.
+
 ## v103o
 
 - Standard editing in every text box: Preferences, tiled view and file picker searches, path bar, playlist name and colour hex
