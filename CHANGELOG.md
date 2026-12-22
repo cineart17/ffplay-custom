@@ -1,5 +1,9 @@
 # Changelog
 
+## v103e
+
+- New "Video" backdrop: loops ~/.config/ffplay-custom/backdrop.mp4 behind the idle and music screens (petals if the file is missing).
+
 ## v103d
 
 - Flower backdrops repainted: shaded and veined petals with notched tips, blossoms with stamens, depth blur, and blossom boughs.
