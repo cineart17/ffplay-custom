@@ -1,5 +1,9 @@
 # Changelog
 
+## v103g
+
+- Themes change colours only; a scrolling Backdrops row with Snow, Bokeh, Stars, Rain, Fireflies, Rings and Bars; Bubbles, Aurora and Video removed.
+
 ## v103f
 
 - Flower backdrops replaced by light curtains with Snow, Bokeh or Stars; the Sakura and Mono Garden presets are now Rose and Mono.

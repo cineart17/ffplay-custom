@@ -460,19 +460,18 @@
  }
  
  static inline int compute_mod(int a, int b)
-@@ -1037,6 +1372,11 @@
+@@ -1037,6 +1372,10 @@
      return a < 0 ? a%b + b : a%b;
  }
  
-+static int ui_aurora_backdrop(VideoState *is) av_unused;
-+static int ui_bubble_backdrop(VideoState *is);
++/* backdrops */
 +static int ui_backdrop(VideoState *is);
 +static int ui_fl_scene(int W, int H, double level, int still);    /* v103d */
 +
  static void video_audio_display(VideoState *s)
  {
      int i, i_start, x, y1, y, ys, delay, n, nb_display_channels;
-@@ -1044,6 +1384,9 @@
+@@ -1044,6 +1383,9 @@
      int64_t time_diff;
      int rdft_bits, nb_freq;
  
@@ -482,7 +481,7 @@
      for (rdft_bits = 1; (1 << rdft_bits) < 2 * s->height; rdft_bits++)
          ;
      nb_freq = 1 << (rdft_bits - 1);
-@@ -1200,7 +1543,7 @@
+@@ -1200,7 +1542,7 @@
      switch (codecpar->codec_type) {
      case AVMEDIA_TYPE_AUDIO:
          decoder_abort(&is->auddec, &is->sampq);
@@ -491,7 +490,7 @@
          decoder_destroy(&is->auddec);
          swr_free(&is->swr_ctx);
          av_freep(&is->audio_buf1);
-@@ -1272,6 +1615,7 @@
+@@ -1272,6 +1614,7 @@
      frame_queue_destroy(&is->subpq);
      SDL_DestroyCond(is->continue_read_thread);
      sws_freeContext(is->sub_convert_ctx);
@@ -499,7 +498,7 @@
      av_free(is->filename);
      if (is->vis_texture)
          SDL_DestroyTexture(is->vis_texture);
-@@ -1282,15 +1626,738 @@
+@@ -1282,15 +1625,738 @@
      av_free(is);
  }
  
@@ -533,7 +532,7 @@
 +static int     ui_cp_target = 0;            /* the colour the picker edits: 0 accent, 1 seek bar, 2 volume bar, 3 glass */
 +static char    cfg_recent[128] = "";
 +static int     cfg_pick_style = 0;          /* v103c: 0 = dot grid, 1 = the classic square */
-+static int     cfg_backdrop = 1;            /* v103c: 0 bubbles, 1 petal drift, 2 night garden, 3 bloom pulse, 4 aurora */        /* the colours the picker was used with lately, as hex, newest first */
++static int     cfg_backdrop = 1;            /* 1 snow, 2 bokeh, 3 stars, 4 rain, 5 fireflies, 6 rings, 7 bars */        /* the colours the picker was used with lately, as hex, newest first */
 +/* v84: the control bar is a list of elements (see ui_bar_parse), kept as text: prev,play,next,elapsed,seek,remaining,skip-10,... */
 +#define UI_BAR_DEF "prev,play,next,elapsed,seek,remaining,shuffle,repeat,mute,vol,volnum"
 +static char    cfg_bar_layout[256] = UI_BAR_DEF;
@@ -696,8 +695,8 @@
 +      "Colour picker", SC_COLOURS, 12 },
 +    { "picker_style", ST_INT, &cfg_pick_style, 0, 0, 1, 0,
 +      "The colour picker: 0 = dot grid, 1 = classic square" },
-+    { "backdrop", ST_INT, &cfg_backdrop, 0, 0, 5, 0,
-+      "Behind audio without cover art: 0 = bubbles, 1 = snow, 2 = bokeh, 3 = stars, 4 = aurora, 5 = video" },
++    { "backdrop", ST_INT, &cfg_backdrop, 0, 0, 7, 0,
++      "Backdrop: 1 = snow, 2 = bokeh, 3 = stars, 4 = rain, 5 = fireflies, 6 = rings, 7 = bars" },
 +    { "recent_colors", ST_STR, cfg_recent, 0, 0, 0, sizeof(cfg_recent),
 +      "Colors used in the colour picker lately (hex, newest first)" },
 +    { "bar_layout", ST_STR, cfg_bar_layout, 0, 0, 0, sizeof(cfg_bar_layout),
@@ -1240,7 +1239,7 @@
      uninit_opts();
      av_freep(&vfilters_list);
      avformat_network_deinit();
-@@ -1298,7 +2365,7 @@
+@@ -1298,7 +2364,7 @@
          printf("\n");
      SDL_Quit();
      av_log(NULL, AV_LOG_QUIET, "%s", "");
@@ -1249,7 +1248,7 @@
  }
  
  static void sigterm_handler(int sig)
-@@ -1318,6 +2385,121 @@
+@@ -1318,6 +2384,121 @@
      default_height = rect.h;
  }
  
@@ -1371,22 +1370,22 @@
  static int video_open(VideoState *is)
  {
      int w,h;
-@@ -1327,13 +2509,44 @@
+@@ -1327,13 +2508,44 @@
  
      if (!window_title)
          window_title = input_filename;
 -    SDL_SetWindowTitle(window, window_title);
 +    ui_set_title(window_title);
++
++    {
++        int tiled = 0, cw = 0, ch = 0;
++        SDL_Rect ub;
  
 -    SDL_SetWindowSize(window, w, h);
 -    SDL_SetWindowPosition(window, screen_left, screen_top);
 -    if (is_full_screen)
 -        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 -    SDL_ShowWindow(window);
-+    {
-+        int tiled = 0, cw = 0, ch = 0;
-+        SDL_Rect ub;
-+
 +        if (ui_shown_once && !is_full_screen && SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(cur_tab->window), &ub) == 0) {
 +            SDL_GetWindowSize(cur_tab->window, &cw, &ch);
 +            tiled = ch >= ub.h - 8 || cw >= ub.w - 8;       /* maximized or tiled by the window manager: its size stays */
@@ -1422,7 +1421,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2554,19297 @@
+@@ -1341,19 +2553,19141 @@
      return 0;
  }
  
@@ -2426,7 +2425,7 @@
 +    if (!UI_ON(is))
 +        return 0;
 +    ui_layout(is, &sk, &vo);
-+
+ 
 +    if (cursor_hidden) {
 +        SDL_ShowCursor(1);
 +        cursor_hidden = 0;
@@ -3593,7 +3592,7 @@
 +static struct { int path, px; unsigned used; TTF_Font *font; } ui_fb_open[UI_FB_OPEN];
 +static struct { Uint32 cp; int path; } ui_fb_seen[UI_FB_SEEN];     /* path + 1; -1 = no font has it */
 +static unsigned ui_fb_clock;
- 
++
 +static int ui_fb_has(TTF_Font *f, Uint32 cp)
 +{
 +#if SDL_TTF_VERSION_ATLEAST(2, 0, 18)
@@ -4618,7 +4617,7 @@
 +    if (!(ui_has_cover(is) || ui_flow_video(is)) || W <= 0 || H <= 0)
 +        return;
 +    /* v103d: a flower backdrop takes the place of the cover's colours on the music screen (not behind video tiles) */
-+    if (cfg_backdrop >= 1 && cfg_backdrop != 4 && !ui_flow_video(is) && ui_fl_scene(W, H, is->level, is->paused))
++    if (!ui_flow_video(is) && ui_fl_scene(W, H, is->level, is->paused))
 +        return;
 +    if (strncmp(ui_bd_key, is->filename, sizeof(ui_bd_key) - 1)) {     /* a new file: take its colors */
 +        snprintf(ui_bd_key, sizeof(ui_bd_key), "%s", is->filename);
@@ -4687,10 +4686,7 @@
 +    }
 +}
 +
-+/* ----- the aurora: the backdrop for audio without cover art -----
-+   The same soft mesh as the cover art backdrop, but its colors are made up as it goes, from your bar color:
-+   slow curtains of light drift across it and shift in hue. The loudness of the last second or so is kept in
-+   a row of values, one per column, and it travels across the window, so the music seems to ripple through. */
++/* ----- colour helpers for the backdrops ----- */
 +static void ui_rgb2hsv(int r, int g, int b, double *h, double *s, double *v)
 +{
 +    double rf = r / 255.0, gf = g / 255.0, bf = b / 255.0;
@@ -4735,160 +4731,11 @@
 +    c->a = 255;
 +}
 +
-+/* Draw the aurora behind an audio-only stream. Returns 1 if it was drawn. */
-+static int ui_aurora_backdrop(VideoState *is)
-+{
-+    static float hist[UI_BD_W];                 /* the loudness of the last moments, one value per column */
-+    static int64_t hist_at = 0;
-+    static float lvl = 0.0f;
-+    static int idx[(UI_BD_W - 1) * (UI_BD_H - 1) * 6];
-+    static int idx_ready = 0;
-+    SDL_Vertex v[UI_BD_H * UI_BD_W];
-+    double t = av_gettime_relative() / 1000000.0, h0, s0, v0, u, w, band, curtain, vw, val, dx, dy;
-+    int64_t now = av_gettime_relative();
-+    int i, j, k = 0, W = is->width, H = is->height;
-+
-+    if (!is->audio_st || ui_has_cover(is) || W <= 0 || H <= 0)
-+        return 0;
-+    if (!idx_ready) {
-+        for (j = 0; j < UI_BD_H - 1; j++)
-+            for (i = 0; i < UI_BD_W - 1; i++) {
-+                int a = j * UI_BD_W + i;
-+
-+                idx[k++] = a;
-+                idx[k++] = a + 1;
-+                idx[k++] = a + UI_BD_W;
-+                idx[k++] = a + 1;
-+                idx[k++] = a + UI_BD_W + 1;
-+                idx[k++] = a + UI_BD_W;
-+            }
-+        idx_ready = 1;
-+    }
-+    lvl += ((is->paused ? 0.0f : av_clipf(is->level * 4.0f, 0.0f, 1.0f)) - lvl) * 0.2f;
-+    if (now - hist_at > 60000 || now < hist_at) {       /* the ripple moves one column to the left */
-+        memmove(hist, hist + 1, sizeof(float) * (UI_BD_W - 1));
-+        hist[UI_BD_W - 1] = lvl;
-+        hist_at = now;
-+    }
-+    ui_rgb2hsv(cfg_bar_r, cfg_bar_g, cfg_bar_b, &h0, &s0, &v0);
-+    s0 = FFMAX(s0, 0.55);
-+
-+    for (j = 0; j < UI_BD_H; j++) {
-+        for (i = 0; i < UI_BD_W; i++) {
-+            SDL_Vertex *p = &v[j * UI_BD_W + i];
-+
-+            u = i / (double)(UI_BD_W - 1);
-+            w = j / (double)(UI_BD_H - 1);
-+            band = 0.5 + 0.5 * sin(i * 0.55 + t * 0.30 + 1.4 * sin(j * 0.6 + t * 0.20));
-+            curtain = pow(band, 2.2);                           /* the bright curtains */
-+            vw = 0.2 + 0.8 * pow(1.0 - w, 0.8);                 /* they hang from the top */
-+            val = 0.08 + 0.50 * curtain * vw + 0.50 * hist[i] * (0.4 + 0.6 * vw);
-+            val *= 0.75 + 0.50 * lvl;
-+            dx = u - 0.5;
-+            dy = w - 0.5;
-+            val *= 1.0 - 0.8 * (dx * dx + dy * dy);             /* darker toward the corners */
-+            ui_hsv2rgb(h0 + 0.06 * sin(t * 0.21 + i * 0.5 + j * 0.8) + 0.10 * curtain,
-+                       av_clipd(s0 * (1.05 - 0.30 * curtain), 0.0, 1.0), av_clipd(val, 0.0, 0.9), &p->color);
-+            p->position.x = (float)(((u - 0.5) * 1.12 + 0.5 + 0.02 * sin(t * 0.25 + j * 0.9 + i * 0.4)) * W);
-+            p->position.y = (float)(((w - 0.5) * 1.12 + 0.5 + 0.03 * cos(t * 0.22 + i * 0.6 + j * 0.5)) * H);
-+            p->tex_coord.x = 0;
-+            p->tex_coord.y = 0;
-+        }
-+    }
-+    SDL_RenderGeometry(renderer, NULL, v, UI_BD_H * UI_BD_W, idx, (UI_BD_W - 1) * (UI_BD_H - 1) * 6);
-+    return 1;
-+}
-+
-+/* ----- the bubble party: the backdrop for audio without cover art -----
-+   Soft glowing bubbles in your bar color float up the window. The loudness of the music makes them rise faster and
-+   glow bigger; a sudden loud hit (a beat) makes them all pop out for a moment. */
-+static int ui_bubble_backdrop(VideoState *is)
-+{
-+    enum { NB = 26, NSEG = 20 };
-+    static SDL_Vertex v[NB * (NSEG + 1)];
-+    static int idx[NB * NSEG * 3];
-+    static int idx_ready = 0;
-+    static double drift = 0.0, last_t = 0.0;
-+    static float lvl = 0.0f, slow = 0.0f, pulse = 0.0f;
-+    double t = av_gettime_relative() / 1000000.0, dt, h0, s0, v0;
-+    int W = is->width, H = is->height, i, k, j;
-+    double m;
-+    SDL_Color c;
-+    SDL_Rect bg;
-+
-+    if (!is->audio_st || ui_has_cover(is) || W <= 0 || H <= 0)
-+        return 0;
-+    if (!idx_ready) {
-+        for (i = 0, k = 0; i < NB; i++)
-+            for (j = 0; j < NSEG; j++) {
-+                idx[k++] = i * (NSEG + 1);
-+                idx[k++] = i * (NSEG + 1) + 1 + j;
-+                idx[k++] = i * (NSEG + 1) + 1 + (j + 1) % NSEG;
-+            }
-+        idx_ready = 1;
-+    }
-+    dt = last_t > 0.0 ? av_clipd(t - last_t, 0.0, 0.1) : 0.0;
-+    last_t = t;
-+    if (is->paused)
-+        dt = 0.0;
-+    lvl += ((is->paused ? 0.0f : av_clipf(is->level * 4.0f, 0.0f, 1.0f)) - lvl) * 0.2f;
-+    slow += (lvl - slow) * 0.04f;
-+    pulse = FFMAX(0.0f, pulse - (float)dt * 2.2f);
-+    if (lvl - slow > 0.10f && pulse < 0.4f)
-+        pulse = 1.0f;                                   /* a sudden loud hit: the bubbles pop out */
-+    drift += dt * (0.04 + 0.20 * lvl);
-+
-+    ui_rgb2hsv(cfg_bar_r, cfg_bar_g, cfg_bar_b, &h0, &s0, &v0);
-+    s0 = av_clipd(FFMAX(s0, 0.55), 0.0, 1.0);
-+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-+    ui_hsv2rgb(h0, s0 * 0.8, 0.05 + 0.08 * lvl + 0.10 * pulse, &c);
-+    SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, 255);
-+    bg.x = 0;
-+    bg.y = 0;
-+    bg.w = W;
-+    bg.h = H;
-+    SDL_RenderFillRect(renderer, &bg);
-+
-+    m = FFMIN(W, H);
-+    for (i = 0; i < NB; i++) {
-+        double r1 = fmod(i * 0.61803398875, 1.0);
-+        double r2 = fmod(i * 0.38196601125 + 0.17, 1.0);
-+        double r3 = fmod(i * 0.7548776662, 1.0);
-+        double life = fmod(drift * (0.6 + 0.8 * r1) + r2, 1.0);
-+        double x = W * (0.05 + 0.90 * r3 + 0.04 * sin(t * (0.5 + r1) + i * 1.7));
-+        double y = H * (1.1 - 1.2 * life);
-+        double rad = m * (0.05 + 0.09 * r2) * (0.8 + 0.5 * lvl + 0.6 * pulse);
-+        double alpha = av_clipd(sin(3.14159265 * life) * (0.35 + 0.45 * lvl + 0.30 * pulse), 0.0, 0.85);
-+        SDL_Vertex *p = &v[i * (NSEG + 1)];
-+
-+        ui_hsv2rgb(h0 + 0.14 * sin(i * 0.9) + 0.06 * r1 + 0.03 * sin(t * 0.2), s0, 0.95, &c);
-+        p->position.x = (float)x;
-+        p->position.y = (float)y;
-+        p->color = c;
-+        p->color.a = (Uint8)(alpha * 255);              /* strong in the middle... */
-+        p->tex_coord.x = 0;
-+        p->tex_coord.y = 0;
-+        for (j = 0; j < NSEG; j++) {
-+            double a = j * 2.0 * 3.14159265 / NSEG;
-+
-+            p = &v[i * (NSEG + 1) + 1 + j];
-+            p->position.x = (float)(x + rad * cos(a));
-+            p->position.y = (float)(y + rad * sin(a));
-+            p->color = c;
-+            p->color.a = 0;                             /* ...and gone at the edge: a soft glow */
-+            p->tex_coord.x = 0;
-+            p->tex_coord.y = 0;
-+        }
-+    }
-+    SDL_RenderGeometry(renderer, NULL, v, NB * (NSEG + 1), idx, NB * NSEG * 3);
-+    return 1;
-+}
-+
 +/* ----- v103f: light curtain backdrops -----
 +   Soft upright rays of light in the accent colour with small things drifting over them: snow, bokeh or stars.
 +   Three little pictures are painted once; after that a frame is only copying them about. */
 +#define UI_FL_PX 64
-+enum { FL_DOT, FL_FLAKE, FL_DISC, FL_KINDS };
++enum { FL_DOT, FL_FLAKE, FL_DISC, FL_RING, FL_KINDS };
 +static SDL_Texture *ui_fl_tex[FL_KINDS];
 +
 +static double ui_fl_rand(int i)                     /* 0..1, the same every time for the same i */
@@ -4901,7 +4748,7 @@
 +    uint32_t px[UI_FL_PX * UI_FL_PX];
 +    int kind, x, y;
 +
-+    if (ui_fl_tex[FL_DISC])
++    if (ui_fl_tex[FL_RING])
 +        return 1;
 +    for (kind = 0; kind < FL_KINDS; kind++) {
 +        for (y = 0; y < UI_FL_PX; y++)
@@ -4914,6 +4761,8 @@
 +                    a = a * a * (3.0 - 2.0 * a);
 +                } else if (kind == FL_DISC) {       /* an out of focus light: flat, with a slightly brighter rim */
 +                    a = av_clipd((0.95 - r) * 8.0, 0.0, 1.0) * (0.65 + 0.35 * r * r);
++                } else if (kind == FL_RING) {       /* a thin soft circle */
++                    a = av_clipd(1.0 - fabs(r - 0.92) * 14.0, 0.0, 1.0);
 +                } else {                            /* a snowflake: six arms, each with two small branches */
 +                    double sector = 1.04719755, ang = atan2(dy, dx) + 6.2831853;
 +                    double off = fabs(fmod(ang + sector / 2, sector) - sector / 2);
@@ -4932,92 +4781,6 @@
 +        SDL_SetTextureBlendMode(ui_fl_tex[kind], SDL_BLENDMODE_ADD);    /* light adds to light */
 +        SDL_SetTextureScaleMode(ui_fl_tex[kind], SDL_ScaleModeLinear);
 +    }
-+    return 1;
-+}
-+
-+/* ----- v103e: the video backdrop -----
-+   Plays ~/.config/ffplay-custom/backdrop.mp4 in a loop behind the music and idle screens. The file is made
-+   small and blurred beforehand, so here it only has to be decoded and copied: one frame when one is due. */
-+static int ui_vbd_draw(int W, int H, int still)
-+{
-+    static AVFormatContext *fmt;
-+    static AVCodecContext *dec;
-+    static AVPacket *pkt;
-+    static AVFrame *frame;
-+    static SDL_Texture *tex;
-+    static int stream = -1, tried = 0, have = 0;
-+    static double step, due;
-+    double now = av_gettime_relative() / 1000000.0;
-+    SDL_Rect src, full = { 0, 0, W, H };
-+    int got = 0, i, ret;
-+
-+    if (!tried) {                                   /* open the file once */
-+        const char *home = getenv("HOME");
-+        const AVCodec *codec = NULL;
-+        char path[1024];
-+
-+        tried = 1;
-+        snprintf(path, sizeof(path), "%s/.config/ffplay-custom/backdrop.mp4", home ? home : ".");
-+        if (avformat_open_input(&fmt, path, NULL, NULL) < 0 || avformat_find_stream_info(fmt, NULL) < 0)
-+            return 0;
-+        stream = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
-+        if (stream < 0 || !codec)
-+            return 0;
-+        dec = avcodec_alloc_context3(codec);
-+        if (!dec || avcodec_parameters_to_context(dec, fmt->streams[stream]->codecpar) < 0 ||
-+            avcodec_open2(dec, codec, NULL) < 0 || dec->pix_fmt != AV_PIX_FMT_YUV420P)
-+            return 0;
-+        step = av_q2d(fmt->streams[stream]->avg_frame_rate);
-+        step = step > 1.0 ? 1.0 / step : 0.04;      /* seconds per frame */
-+        pkt = av_packet_alloc();
-+        frame = av_frame_alloc();
-+        tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_IYUV, SDL_TEXTUREACCESS_STREAMING, dec->width, dec->height);
-+        have = pkt && frame && tex;
-+    }
-+    if (!have || W <= 0 || H <= 0)
-+        return 0;
-+
-+    if (due == 0.0 || now - due > 0.5)              /* first frame, or back after a while: don't rush to catch up */
-+        due = now;
-+    if (now >= due && (!still || due == now)) {
-+        for (i = 0; i < 200 && !got; i++) {         /* read until one frame comes out */
-+            ret = avcodec_receive_frame(dec, frame);
-+            if (ret >= 0) {
-+                got = 1;
-+            } else if (ret == AVERROR_EOF) {        /* the end: start again */
-+                av_seek_frame(fmt, stream, 0, AVSEEK_FLAG_BACKWARD);
-+                avcodec_flush_buffers(dec);
-+            } else if (av_read_frame(fmt, pkt) < 0) {
-+                avcodec_send_packet(dec, NULL);     /* no more packets: get the last frames out */
-+            } else {
-+                if (pkt->stream_index == stream)
-+                    avcodec_send_packet(dec, pkt);
-+                av_packet_unref(pkt);
-+            }
-+        }
-+        if (got) {
-+            SDL_UpdateYUVTexture(tex, NULL, frame->data[0], frame->linesize[0],
-+                                 frame->data[1], frame->linesize[1], frame->data[2], frame->linesize[2]);
-+            av_frame_unref(frame);
-+            due += step;
-+        }
-+    }
-+
-+    /* fill the window and crop what sticks out, so the picture is never stretched */
-+    src.w = dec->width;
-+    src.h = dec->height;
-+    if ((int64_t)dec->width * H > (int64_t)dec->height * W)
-+        src.w = (int)((int64_t)dec->height * W / H);
-+    else
-+        src.h = (int)((int64_t)dec->width * H / W);
-+    src.x = (dec->width - src.w) / 2;
-+    src.y = (dec->height - src.h) / 2;
-+    SDL_RenderCopy(renderer, tex, &src, &full);
-+
-+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 120); /* dark veil: keeps white text readable on bright clips */
-+    SDL_RenderFillRect(renderer, &full);
-+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 +    return 1;
 +}
 +
@@ -5074,8 +4837,6 @@
 +    SDL_Color pale, deep;
 +    int i;
 +
-+    if (cfg_backdrop == 5 && ui_vbd_draw(W, H, still))     /* v103e: the video backdrop */
-+        return 1;
 +    if (W <= 0 || H <= 0 || !ui_fl_prepare())
 +        return 0;
 +    dt = last_t > 0.0 ? av_clipd(t - last_t, 0.0, 0.1) : 0.0;
@@ -5121,6 +4882,44 @@
 +                SDL_RenderCopyF(renderer, ui_fl_tex[FL_DOT], NULL, &b);
 +            }
 +        }
++    } else if (cfg_backdrop == 4) {                 /* Rain: slanted streaks, heavier when loud */
++        for (i = 0; i < 170; i++) {
++            double r1 = ui_fl_rand(i + 31), r2 = ui_fl_rand(i + 531), r3 = ui_fl_rand(i + 931);
++            double down = fmod(r2 + fall * (0.35 + 0.35 * r1), 1.0);
++            double len = m * (0.05 + 0.07 * r1);
++            SDL_FRect r = { (float)(W * (r3 * 1.2 - 0.1) - W * 0.08 * down), (float)(H * down * 1.2 - len), 2.5f, (float)len };
++
++            SDL_SetTextureColorMod(ui_fl_tex[FL_DOT], pale.r, pale.g, pale.b);
++            SDL_SetTextureAlphaMod(ui_fl_tex[FL_DOT], (Uint8)av_clipd(60 + 110 * r1 + 60 * lvl, 0, 255));
++            SDL_RenderCopyExF(renderer, ui_fl_tex[FL_DOT], NULL, &r, 7.0, NULL, SDL_FLIP_NONE);
++        }
++    } else if (cfg_backdrop == 5) {                 /* Fireflies: wandering lights that glow and fade */
++        for (i = 0; i < 46; i++) {
++            double r1 = ui_fl_rand(i + 41), r2 = ui_fl_rand(i + 541), r3 = ui_fl_rand(i + 941);
++            double x = W * r1 + m * 0.09 * sin(clock * (0.15 + 0.3 * r3) + i);
++            double y = H * (0.25 + 0.75 * r2) + m * 0.07 * cos(clock * (0.2 + 0.25 * r1) + i * 2);
++            double on = 0.5 + 0.5 * sin(clock * (0.6 + r3) + i * 3);
++
++            ui_fl_put(FL_DOT, x, y, m * 0.050 * (0.6 + r3) * (1.0 + 0.4 * pulse), 0, deep, 120 * on);
++            ui_fl_put(FL_DOT, x, y, m * 0.012, 0, pale, 255 * on);
++        }
++    } else if (cfg_backdrop == 6) {                 /* Rings: circles spreading out like sound */
++        for (i = 0; i < 7; i++) {
++            double out = fmod(i / 7.0 + fall * 0.09, 1.0);
++
++            ui_fl_put(FL_RING, W * 0.5, H * 0.52, FFMAX(W, H) * (0.10 + 1.2 * out), 0, i % 2 ? deep : pale,
++                      (1.0 - out) * (60 + 110 * lvl + 60 * pulse));
++        }
++    } else if (cfg_backdrop == 7) {                 /* Bars: soft columns along the bottom that move with the loudness */
++        for (i = 0; i < 48; i++) {
++            double wave = 0.5 + 0.3 * sin(clock * 2.1 + i * 0.55) + 0.2 * sin(clock * 3.7 - i * 0.9);
++            double tall = H * (0.03 + wave * (0.05 + 0.30 * lvl + 0.08 * pulse));
++            SDL_FRect r = { (float)(W * i / 48.0), (float)(H - tall), (float)(W / 48.0 * 0.7), (float)(tall * 2) };
++
++            SDL_SetTextureColorMod(ui_fl_tex[FL_DISC], deep.r, deep.g, deep.b);
++            SDL_SetTextureAlphaMod(ui_fl_tex[FL_DISC], 120);
++            SDL_RenderCopyF(renderer, ui_fl_tex[FL_DISC], NULL, &r);
++        }
 +    } else {                                        /* Snow: fine flecks with a few six-armed flakes */
 +        for (i = 0; i < 230; i++) {
 +            double r1 = ui_fl_rand(i + 21), r2 = ui_fl_rand(i + 521), r3 = ui_fl_rand(i + 921);
@@ -5149,9 +4948,7 @@
 +
 +static int ui_backdrop(VideoState *is)
 +{
-+    if (cfg_backdrop == 4)
-+        return ui_aurora_backdrop(is);
-+    return cfg_backdrop ? ui_flower_backdrop(is) : ui_bubble_backdrop(is);
++    return ui_flower_backdrop(is);
 +}
 +
 +static SDL_Texture *ui_make_target(int w, int h)
@@ -7411,20 +7208,22 @@
 +
 +/* v103: every size of the Theme panel */
 +#define UI_TH_W     600                 /* width */
-+#define UI_TH_HEAD  124                 /* title, preset line and backdrop line */
-+#define UI_TH_BD    6
++#define UI_TH_HEAD  150                 /* title, themes, "Backdrops" and its choices */
++#define UI_TH_BD    7
++#define UI_TH_BDW   84                  /* width of one backdrop choice */
++#define UI_TH_ARW   22                  /* room for a chevron at each side */
 +#define UI_TH_ROW   40
 +#define UI_TH_MG    14
 +#define UI_TH_EDGE  8                   /* gap to the window's edges */
 +#define UI_TH_TOP   34                  /* just under the top bar (its height is 30) */
 +#define UI_TH_N     4
 +
-+typedef struct { const char *name; int accent, glass, tint, round, bd; } UiTheme;
++typedef struct { const char *name; int accent, glass, tint; } UiTheme;      /* colours only */
 +static const UiTheme ui_themes[UI_TH_N] = {
-+    { "Rose",        0xF08CB4, -1,       50, 100, 1 },
-+    { "Mono",        0xBEBEBE, 0x202020, 55,  60, 2 },
-+    { "Midnight",    0x4C6FE0, 0x16204A, 65, 100, 3 },
-+    { "Aurora",      0x4ED6B0, 0x5B3FA8, 50, 100, 4 },
++    { "Rose",     0xF08CB4, -1,       50 },
++    { "Mono",     0xBEBEBE, 0x202020, 55 },
++    { "Midnight", 0x4C6FE0, 0x16204A, 65 },
++    { "Teal",     0x4ED6B0, 0x103C3A, 50 },
 +};
 +static double ui_th_pop[UI_TH_N];
 +
@@ -7433,7 +7232,7 @@
 +    const UiTheme *t = &ui_themes[i];
 +
 +    return ((cfg_bar_r << 16) | (cfg_bar_g << 8) | cfg_bar_b) == t->accent && cfg_seekc < 0 && cfg_volc < 0 &&
-+           cfg_glassc == t->glass && cfg_tint == t->tint && cfg_round == t->round && !cfg_solid && cfg_backdrop == t->bd;
++           cfg_glassc == t->glass && cfg_tint == t->tint && !cfg_solid;
 +}
 +
 +static void ui_theme_apply(int i)
@@ -7446,8 +7245,6 @@
 +    cfg_seekc = cfg_volc = -1;
 +    cfg_glassc = t->glass;
 +    cfg_tint = t->tint;
-+    cfg_round = t->round;
-+    cfg_backdrop = t->bd;
 +    cfg_solid = 0;
 +    ui_cp_last = -2;                    /* the picker reads the new colour */
 +    settings_save();
@@ -7495,21 +7292,35 @@
 +
 +    r.w = (p->w - 2 * UI_TH_MG) / UI_TH_N;
 +    r.x = p->x + UI_TH_MG + i * r.w;
-+    r.y = p->y + UI_TH_HEAD - 80;
++    r.y = p->y + 44;
 +    r.h = 32;
 +    return r;
 +}
 +
-+static const char *const ui_bd_name[UI_TH_BD] = { "Bubbles", "Snow", "Bokeh", "Stars", "Aurora", "Video" };
++static const char *const ui_bd_name[UI_TH_BD] = { "Snow", "Bokeh", "Stars", "Rain", "Fireflies", "Rings", "Bars" };
++static double ui_bd_x, ui_bd_to;        /* how far the choices are scrolled: shown, and where it is heading */
++
++static SDL_Rect ui_theme_strip(const SDL_Rect *p)       /* the window the choices scroll in */
++{
++    SDL_Rect r = { p->x + UI_TH_MG + UI_TH_ARW, p->y + 108, p->w - 2 * (UI_TH_MG + UI_TH_ARW), 32 };
++
++    return r;
++}
++
++static double ui_theme_bd_max(const SDL_Rect *p)
++{
++    return FFMAX(0, UI_TH_BD * UI_TH_BDW - ui_theme_strip(p).w);
++}
++
++static void ui_theme_bd_scroll(const SDL_Rect *p, double by)
++{
++    ui_bd_to = av_clipd(ui_bd_to + by, 0.0, ui_theme_bd_max(p));
++}
 +
 +static SDL_Rect ui_theme_bd(const SDL_Rect *p, int i)
 +{
-+    SDL_Rect r;
++    SDL_Rect s = ui_theme_strip(p), r = { s.x + i * UI_TH_BDW - (int)ui_bd_x, s.y, UI_TH_BDW, s.h };
 +
-+    r.w = (p->w - 2 * UI_TH_MG) / UI_TH_BD;
-+    r.x = p->x + UI_TH_MG + i * r.w;
-+    r.y = p->y + UI_TH_HEAD - 40;
-+    r.h = 32;
 +    return r;
 +}
 +
@@ -8292,13 +8103,32 @@
 +                        on ? av_clip(cfg_bar_r + 40, 0, 255) : w, on ? av_clip(cfg_bar_g + 40, 0, 255) : w,
 +                        on ? av_clip(cfg_bar_b + 40, 0, 255) : w, on ? 255 : 165 + (int)(90 * pe), 1.0 + 0.15 * pe);
 +        }
-+        for (i = 0; i < UI_TH_BD; i++) {        /* v103c: the backdrop */
-+            SDL_Rect r = ui_theme_bd(&p, i);
-+            int on = i == cfg_backdrop, w = ui_pf_in(&r, ui_prefs_mx, ui_prefs_my) ? 255 : 190;
++        {                                       /* the Backdrops row */
++            SDL_Rect s = ui_theme_strip(&p);
++            double max = ui_theme_bd_max(&p);
 +
-+            ui_label_c(r.x + r.w / 2, r.y + r.h / 2, ui_bd_name[i], r.w < 90 ? 12 : 15,
-+                       on ? av_clip(cfg_bar_r + 40, 0, 255) : w, on ? av_clip(cfg_bar_g + 40, 0, 255) : w,
-+                       on ? av_clip(cfg_bar_b + 40, 0, 255) : w, 255);
++            ui_bd_to = av_clipd(ui_bd_to, 0.0, max);
++            ui_bd_x += (ui_bd_to - ui_bd_x) * 0.25;         /* glide */
++            if (fabs(ui_bd_to - ui_bd_x) > 0.5)
++                ui_prefs_anim = 1;
++            else
++                ui_bd_x = ui_bd_to;
++            ui_label(p.x + UI_TH_MG, p.y + 94, "Backdrops", 16, 245, 245, 245, 180);
++            SDL_RenderSetClipRect(renderer, &s);
++            for (i = 0; i < UI_TH_BD; i++) {
++                SDL_Rect r = ui_theme_bd(&p, i);
++                int on = i + 1 == FFMAX(cfg_backdrop, 1);
++                int w = ui_pf_in(&r, ui_prefs_mx, ui_prefs_my) && ui_pf_in(&s, ui_prefs_mx, ui_prefs_my) ? 255 : 180;
++
++                ui_label_c(r.x + r.w / 2, r.y + r.h / 2, ui_bd_name[i], 15,
++                           on ? av_clip(cfg_bar_r + 40, 0, 255) : w, on ? av_clip(cfg_bar_g + 40, 0, 255) : w,
++                           on ? av_clip(cfg_bar_b + 40, 0, 255) : w, 255);
++            }
++            SDL_RenderSetClipRect(renderer, NULL);
++            if (ui_bd_to > 0.5)                             /* more to the left */
++                ui_icon(UI_IC_CHEV_L, s.x - UI_TH_ARW / 2, s.y + s.h / 2, 16, 245, 245, 245, 230);
++            if (ui_bd_to < max - 0.5)                       /* more to the right */
++                ui_icon(UI_IC_CHEV_R, s.x + s.w + UI_TH_ARW / 2, s.y + s.h / 2, 16, 245, 245, 245, 230);
 +        }
 +    } else
 +    ui_ps_draw(&p);                             /* v90b: the search pill floats over the page: the rows scroll under it */
@@ -8372,12 +8202,23 @@
 +                if (ui_pf_in(&r, x, y))
 +                    ui_theme_apply(t);
 +            }
-+            for (t = 0; t < UI_TH_BD; t++) {    /* v103c */
-+                SDL_Rect r = ui_theme_bd(&p, t);
++            {
++                SDL_Rect s = ui_theme_strip(&p);
 +
-+                if (ui_pf_in(&r, x, y)) {
-+                    cfg_backdrop = t;
-+                    settings_save();
++                if (y >= s.y && y < s.y + s.h) {
++                    if (x < s.x)                                /* the chevrons move two choices along */
++                        ui_theme_bd_scroll(&p, -2 * UI_TH_BDW);
++                    else if (x >= s.x + s.w)
++                        ui_theme_bd_scroll(&p, 2 * UI_TH_BDW);
++                    else
++                        for (t = 0; t < UI_TH_BD; t++) {
++                            SDL_Rect r = ui_theme_bd(&p, t);
++
++                            if (ui_pf_in(&r, x, y)) {
++                                cfg_backdrop = t + 1;
++                                settings_save();
++                            }
++                        }
 +                }
 +            }
 +        } else if (!ui_theme_mode && ui_ps_click(&p, x, y)) {
@@ -8625,7 +8466,9 @@
 +            ay = -ay;
 +            ax = -ax;
 +        }
-+        if (r >= 0 && ui_pref_scrolls(r)) {
++        if (ui_theme_mode && ui_prefs_my >= ui_theme_strip(&p).y && ui_prefs_my < ui_theme_strip(&p).y + 32) {   /* Backdrops */
++            ui_theme_bd_scroll(&p, fabs(ax) > fabs(ay) ? ax * 52.0 : -ay * 52.0);
++        } else if (r >= 0 && ui_pref_scrolls(r)) {
 +            ui_sr_scroll(&ui_pref_sr[r], fabs(ax) > fabs(ay) ? ax * 52.0 : -ay * 52.0);     /* sideways, by a swipe or by the wheel */
 +        } else if (r >= 0 && r == UI_ROW_PICKER && ui_cp_wheel_hue(ay)) {
 +            ;                                   /* v96: the wheel on the hue strip turns the hue */
@@ -8832,7 +8675,7 @@
 +    SDL_RenderClear(renderer);
 +    ui_live_ok = 0;                             /* set again if a video frame is copied for its tile in this drawing */
 +    if (!is) {                                  /* v103d: the idle screen has the flowers too */
-+        if (cfg_backdrop < 1 || cfg_backdrop == 4 || !ui_fl_scene(ww, wh, 0.0, 0))
++        if (!ui_fl_scene(ww, wh, 0.0, 0))
 +            ui_blobs();
 +    } else
 +        ui_picture_draw(is);                    /* v96c: a picture that is in a PiP window stays there (a menu does not bring it back) */
@@ -20726,7 +20569,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +21947,14 @@
+@@ -1456,9 +21790,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -20741,7 +20584,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +21963,20 @@
+@@ -1467,6 +21806,20 @@
      }
  }
  
@@ -20762,7 +20605,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +22004,11 @@
+@@ -1494,9 +21847,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -20777,7 +20620,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +22093,7 @@
+@@ -1581,7 +21936,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -20786,7 +20629,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +22111,12 @@
+@@ -1599,9 +21954,12 @@
              if (is->paused)
                  goto display;
  
@@ -20800,7 +20643,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +22135,7 @@
+@@ -1620,7 +21978,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -20809,7 +20652,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1638,10 +22153,10 @@
+@@ -1638,10 +21996,10 @@
                          sp2 = NULL;
  
                      if (sp->serial != is->subtitleq.serial
@@ -20823,7 +20666,7 @@
                              int i;
                              for (i = 0; i < sp->sub.num_rects; i++) {
                                  AVSubtitleRect *sub_rect = sp->sub.rects[i];
-@@ -1757,6 +22272,30 @@
+@@ -1757,6 +22115,30 @@
      return 0;
  }
  
@@ -20854,7 +20697,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +22311,11 @@
+@@ -1772,6 +22154,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -20866,7 +20709,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +22585,11 @@
+@@ -2041,6 +22428,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -20878,7 +20721,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2049,7 +22598,10 @@
+@@ -2049,7 +22441,10 @@
                                     frame->format, frame->ch_layout.nb_channels)    ||
                      av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
                      is->audio_filter_src.freq           != frame->sample_rate ||
@@ -20890,7 +20733,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,10 +22619,40 @@
+@@ -2067,10 +22462,40 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -20933,7 +20776,7 @@
              if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
                  goto the_end;
  
-@@ -2081,6 +22663,12 @@
+@@ -2081,6 +22506,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -20946,7 +20789,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2231,7 +22819,7 @@
+@@ -2231,7 +22662,7 @@
  
          pts = 0;
  
@@ -20955,7 +20798,7 @@
              if (sp->sub.pts != AV_NOPTS_VALUE)
                  pts = sp->sub.pts / (double)AV_TIME_BASE;
              sp->pts = pts;
-@@ -2410,9 +22998,10 @@
+@@ -2410,9 +22841,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -20967,7 +20810,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +23019,7 @@
+@@ -2430,7 +22862,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -20976,7 +20819,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2442,8 +23031,7 @@
+@@ -2442,8 +22874,7 @@
                 is->audio_buf = NULL;
                 is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
             } else {
@@ -20986,7 +20829,7 @@
                 is->audio_buf_size = audio_size;
             }
             is->audio_buf_index = 0;
-@@ -2451,12 +23039,24 @@
+@@ -2451,12 +22882,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -21013,7 +20856,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +23065,8 @@
+@@ -2465,7 +22908,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -21023,7 +20866,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +23270,8 @@
+@@ -2669,7 +23113,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -21033,7 +20876,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +23336,48 @@
+@@ -2734,6 +23179,48 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -21082,7 +20925,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +23493,7 @@
+@@ -2849,6 +23336,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -21090,7 +20933,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +23591,10 @@
+@@ -2946,6 +23434,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -21101,7 +20944,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +23614,19 @@
+@@ -2965,6 +23457,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -21121,7 +20964,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +23662,14 @@
+@@ -3000,8 +23505,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -21138,7 +20981,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +23725,11 @@
+@@ -3057,6 +23568,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -21150,7 +20993,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3111,8 +23784,17 @@
+@@ -3111,8 +23627,17 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -21169,7 +21012,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3124,7 +23806,7 @@
+@@ -3124,7 +23649,7 @@
      return is;
  }
  
@@ -21178,7 +21021,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +23885,83 @@
+@@ -3203,13 +23728,83 @@
  }
  
  
@@ -21235,8 +21078,9 @@
 +        ui_pip_left_fs();
 +    if (!is_full_screen && ui_maxed)
 +        ui_max_set(1);
-+}
-+
+ }
+ 
+-static void toggle_audio_display(VideoState *is)
 +/* A double tap in the picture: window or filled window -> complete full screen (no bars at all) -> the filled window,
 +   with the title bar and the panel of the window manager, where the corners can be dragged -> complete full screen... */
 +static void ui_fs_cycle(VideoState *is)
@@ -21257,14 +21101,13 @@
 +        is_full_screen = 1;
 +        SDL_SetWindowFullscreen(cur_tab->window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 +    }
- }
- 
--static void toggle_audio_display(VideoState *is)
++}
++
 +static av_unused void toggle_audio_display(VideoState *is)
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +23973,5248 @@
+@@ -3221,24 +23816,5248 @@
      }
  }
  
@@ -26516,7 +26359,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +29242,4369 @@
+@@ -3266,6 +29085,4369 @@
  }
  
  /* handle an event sent by the GUI */
@@ -30886,7 +30729,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +33613,110 @@
+@@ -3274,86 +33456,110 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -31047,7 +30890,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +33733,86 @@
+@@ -3370,40 +33576,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -31146,7 +30989,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +33849,23 @@
+@@ -3440,9 +33692,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -31170,7 +31013,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +33875,32 @@
+@@ -3452,9 +33718,32 @@
              }
              break;
          case SDL_QUIT:
@@ -31204,7 +31047,7 @@
          default:
              break;
          }
-@@ -3524,17 +33970,70 @@
+@@ -3524,17 +33813,70 @@
      return 0;
  }
  
@@ -31282,7 +31125,7 @@
  
      return 0;
  }
-@@ -3678,13 +34177,7 @@
+@@ -3678,13 +34020,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -31297,7 +31140,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +34193,35 @@
+@@ -3700,13 +34036,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -31334,7 +31177,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +34232,155 @@
+@@ -3717,40 +34075,155 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
