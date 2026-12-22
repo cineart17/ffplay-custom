@@ -1,5 +1,9 @@
 # Changelog
 
+## v103l
+
+- Ripples now look like water: tilted rings with lit and shaded slopes, finer and fading as they spread.
+
 ## v103k
 
 - Bars and Waves backdrops removed.
