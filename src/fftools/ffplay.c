@@ -1375,6 +1375,7 @@ static inline int compute_mod(int a, int b)
 /* backdrops */
 static int ui_backdrop(VideoState *is);
 static int ui_fl_scene(int W, int H, double level, int still);    /* v103d */
+static VideoState *ui_scope_is;         /* v103h: the song the Waves backdrop traces (NULL = none) */
 
 static void video_audio_display(VideoState *s)
 {
@@ -1818,8 +1819,8 @@ static const Setting settings_table[] = {
       "Colour picker", SC_COLOURS, 12 },
     { "picker_style", ST_INT, &cfg_pick_style, 0, 0, 1, 0,
       "The colour picker: 0 = dot grid, 1 = classic square" },
-    { "backdrop", ST_INT, &cfg_backdrop, 0, 0, 7, 0,
-      "Backdrop: 1 = snow, 2 = bokeh, 3 = stars, 4 = rain, 5 = fireflies, 6 = rings, 7 = bars" },
+    { "backdrop", ST_INT, &cfg_backdrop, 0, 0, 9, 0,
+      "Backdrop: 1 = snow, 2 = bokeh, 3 = stars, 4 = rain, 5 = fireflies, 6 = rings, 7 = bars, 8 = none, 9 = waves" },
     { "recent_colors", ST_STR, cfg_recent, 0, 0, 0, sizeof(cfg_recent),
       "Colors used in the colour picker lately (hex, newest first)" },
     { "bar_layout", ST_STR, cfg_bar_layout, 0, 0, 0, sizeof(cfg_bar_layout),
@@ -5740,6 +5741,7 @@ static void ui_cover_backdrop(VideoState *is, int flip)
     if (!(ui_has_cover(is) || ui_flow_video(is)) || W <= 0 || H <= 0)
         return;
     /* v103d: a flower backdrop takes the place of the cover's colours on the music screen (not behind video tiles) */
+    ui_scope_is = is;
     if (!ui_flow_video(is) && ui_fl_scene(W, H, is->level, is->paused))
         return;
     if (strncmp(ui_bd_key, is->filename, sizeof(ui_bd_key) - 1)) {     /* a new file: take its colors */
@@ -5951,6 +5953,57 @@ static void ui_fl_sky(int W, int H, double t, double h, double sat, double lvl)
     SDL_RenderGeometry(renderer, NULL, v, GW * GH, idx, k);
 }
 
+/* v103h: ffplay's own waveform view, in the theme colour: one trace per channel, filled from its middle line.
+   With nothing playing it is a single flat line. */
+static void ui_scope(int W, int H, SDL_Color c)
+{
+    static int start = 0;
+    static SDL_Rect bar[4096];
+    VideoState *is = ui_scope_is;
+    int ch = is ? is->audio_tgt.ch_layout.nb_channels : 1;
+    int k, x, n = FFMIN(W, 4096), h, i;
+
+    SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, 255);
+    if (!is || ch < 1) {
+        SDL_Rect flat = { 0, H / 2, W, 1 };
+
+        SDL_RenderFillRect(renderer, &flat);
+        return;
+    }
+    if (!is->paused) {                              /* which samples are being heard now (as stock ffplay does) */
+        int delay = is->audio_write_buf_size / (2 * ch), best = INT_MIN;
+
+        if (audio_callback_time)
+            delay -= (int)((av_gettime_relative() - audio_callback_time) * is->audio_tgt.freq / 1000000);
+        delay = FFMAX(delay + 2 * n, n);
+        start = compute_mod(is->sample_array_index - delay * ch, SAMPLE_ARRAY_SIZE);
+        x = start;
+        for (i = 0; i < 1000; i += ch) {            /* begin on a rising edge, so the trace holds still */
+            int idx = (SAMPLE_ARRAY_SIZE + x - i) % SAMPLE_ARRAY_SIZE;
+            int a = is->sample_array[idx];
+            int b = is->sample_array[(idx + 4 * ch) % SAMPLE_ARRAY_SIZE];
+            int d = is->sample_array[(idx + 5 * ch) % SAMPLE_ARRAY_SIZE];
+            int e = is->sample_array[(idx + 9 * ch) % SAMPLE_ARRAY_SIZE];
+
+            if (best < a - e && (b ^ d) < 0) {
+                best = a - e;
+                start = idx;
+            }
+        }
+    }
+    h = H / ch;
+    for (k = 0; k < ch; k++) {
+        int mid = k * h + h / 2;
+
+        for (x = 0, i = start + k; x < n; x++, i += ch) {
+            int y = (is->sample_array[i % SAMPLE_ARRAY_SIZE] * (h * 9 / 20)) >> 15;
+
+            bar[x] = (SDL_Rect){ x, y < 0 ? mid + y : mid, 1, FFMAX(abs(y), 1) };
+        }
+        SDL_RenderFillRects(renderer, bar, n);
+    }
+}
+
 /* One frame of the chosen backdrop, W x H. level = how loud the music is now; still = paused */
 static int ui_fl_scene(int W, int H, double level, int still)
 {
@@ -5977,6 +6030,20 @@ static int ui_fl_scene(int W, int H, double level, int still)
     ui_hsv2rgb(h, sat * 0.18, 1.0, &pale);
     ui_hsv2rgb(h, sat * 0.70, 1.0, &deep);
 
+    if (cfg_backdrop == 8 || cfg_backdrop == 9) {   /* v103h: None = a plain gradient; Waves = a trace on black */
+        SDL_Vertex v[4] = { 0 };
+        static const int idx[6] = { 0, 1, 2, 1, 3, 2 };
+
+        for (i = 0; i < 4; i++) {
+            v[i].position.x = (float)(i & 1 ? W : 0);
+            v[i].position.y = (float)(i & 2 ? H : 0);
+            ui_hsv2rgb(h, sat * 0.85, cfg_backdrop == 9 ? 0.0 : (i & 2 ? 0.27 : 0.04), &v[i].color);
+        }
+        SDL_RenderGeometry(renderer, NULL, v, 4, idx, 6);
+        if (cfg_backdrop == 9)
+            ui_scope(W, H, pale);
+        return 1;
+    }
     ui_fl_sky(W, H, clock, h, sat, lvl);
 
     if (cfg_backdrop == 2) {                        /* Bokeh: round lights rising slowly */
@@ -6066,6 +6133,7 @@ static int ui_flower_backdrop(VideoState *is)
 {
     if (!is->audio_st || ui_has_cover(is))
         return 0;                                   /* a song with cover art: ui_cover_backdrop draws it */
+    ui_scope_is = is;
     return ui_fl_scene(is->width, is->height, is->level, is->paused);
 }
 
@@ -8332,7 +8400,7 @@ static void ui_pg_sb_to(const SDL_Rect *view, int y)
 /* v103: every size of the Theme panel */
 #define UI_TH_W     600                 /* width */
 #define UI_TH_HEAD  150                 /* title, themes, "Backdrops" and its choices */
-#define UI_TH_BD    7
+#define UI_TH_BD    9
 #define UI_TH_BDW   84                  /* width of one backdrop choice */
 #define UI_TH_ARW   22                  /* room for a chevron at each side */
 #define UI_TH_ROW   40
@@ -8420,7 +8488,7 @@ static SDL_Rect ui_theme_chip(const SDL_Rect *p, int i)
     return r;
 }
 
-static const char *const ui_bd_name[UI_TH_BD] = { "Snow", "Bokeh", "Stars", "Rain", "Fireflies", "Rings", "Bars" };
+static const char *const ui_bd_name[UI_TH_BD] = { "Snow", "Bokeh", "Stars", "Rain", "Fireflies", "Rings", "Bars", "None", "Waves" };
 static double ui_bd_x, ui_bd_to;        /* how far the choices are scrolled: shown, and where it is heading */
 
 static SDL_Rect ui_theme_strip(const SDL_Rect *p)       /* the window the choices scroll in */
@@ -9797,6 +9865,7 @@ static void ui_glass_frame(VideoState *is)
     SDL_RenderClear(renderer);
     ui_live_ok = 0;                             /* set again if a video frame is copied for its tile in this drawing */
     if (!is) {                                  /* v103d: the idle screen has the flowers too */
+        ui_scope_is = NULL;
         if (!ui_fl_scene(ww, wh, 0.0, 0))
             ui_blobs();
     } else

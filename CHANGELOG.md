@@ -1,5 +1,9 @@
 # Changelog
 
+## v103h
+
+- Two more backdrops: None (plain gradient) and Waves (ffplay's waveform view in the theme colour).
+
 ## v103g
 
 - Themes change colours only; a scrolling Backdrops row with Snow, Bokeh, Stars, Rain, Fireflies, Rings and Bars; Bubbles, Aurora and Video removed.
