@@ -1,5 +1,10 @@
 # Changelog
 
+## v103r
+- Preferences: glass layout with a header (back, page name, search) and the categories along the bottom
+- Choices of three or more show the one that is on and open their own page
+- Thinner tint with a heavier blur, light cards with a faint edge; row icons removed
+
 ## v103q
 - Preferences: rows are grouped into titled cards with hairlines between them
 - Off/On choices are now switches; other short choices are segmented controls
