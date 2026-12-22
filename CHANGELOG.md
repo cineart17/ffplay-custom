@@ -1,5 +1,12 @@
 # Changelog
 
+## v103o
+
+- Standard editing in every text box: Preferences, tiled view and file picker searches, path bar, playlist name and colour hex
+- Right-click menu with icons: Select all, Cut, Copy, Paste
+- Double-click selects a word, triple-click the whole line, drag or Shift selects
+- Ctrl+A / C / X / V, Ctrl+arrows, Ctrl+Backspace and Ctrl+Delete
+
 ## v103n
 
 - Ripples are slimmer and more translucent, and drops fall less often.
