@@ -1,5 +1,9 @@
 # Changelog
 
+## v103f
+
+- Flower backdrops replaced by light curtains with Snow, Bokeh or Stars; the Sakura and Mono Garden presets are now Rose and Mono.
+
 ## v103e
 
 - New "Video" backdrop: loops ~/.config/ffplay-custom/backdrop.mp4 behind the idle and music screens (petals if the file is missing).
