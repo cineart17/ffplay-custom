@@ -1,5 +1,12 @@
 # Changelog
 
+## v103i
+
+- The Playback panel has one row for the playing file: Lyrics for songs, Subtitles for videos. Their options moved into its sub-panel.
+- New subtitle settings: font, bold, outline, more text colours, background on/off and opacity, position, style reset.
+- Tall sub-panels scroll in small windows.
+- Scrolling lyrics by hand now stops at the first and last line, with a bounce.
+
 ## v103h
 
 - Two more backdrops: None (plain gradient) and Waves (ffplay's waveform view in the theme colour).
