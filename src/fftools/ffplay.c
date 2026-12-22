@@ -5974,7 +5974,7 @@ static void ui_fl_sky(int W, int H, double t, double h, double sat, double lvl)
 /* v103m: Ripples on water, seen from straight above. A few slow drops send out long trains of waves; their heights are added
    up pixel by pixel in a texture (up to 1280 wide), so crossing waves build up and cancel gradually. */
 #define UI_RP_N    5            /* drops alive at once */
-#define UI_RP_LIFE 32.0         /* seconds each one lasts */
+#define UI_RP_LIFE 45.0         /* seconds each one lasts; v103n: a new drop every 9 s */
 #define UI_RP_R    2048         /* longest radius, in texture pixels */
 static void ui_fl_ripples(int W, int H, double t, SDL_Color pale, SDL_Color deep, double lvl)
 {
@@ -6017,7 +6017,7 @@ static void ui_fl_ripples(int W, int H, double t, SDL_Color pale, SDL_Color deep
         double at = t + UI_RP_LIFE * k / UI_RP_N;
         int round = (int)(at / UI_RP_LIFE);             /* a slightly new spot every time round */
         double age = at - round * UI_RP_LIFE, front = speed * age;
-        double in = av_clipd(age / 5.0, 0.0, 1.0), out = av_clipd((UI_RP_LIFE - age) / 14.0, 0.0, 1.0);
+        double in = av_clipd(age / 5.0, 0.0, 1.0), out = av_clipd((UI_RP_LIFE - age) / 20.0, 0.0, 1.0);
         double amp = in * in * (3.0 - 2.0 * in) * out * out * (3.0 - 2.0 * out);
         int seed = round * UI_RP_N + k;
 
@@ -6056,19 +6056,19 @@ static void ui_fl_ripples(int W, int H, double t, SDL_Color pale, SDL_Color deep
         }
     }
     for (i = 0; i <= 512; i++) {                        /* shade -1..1 to colour: dark troughs, lit crests */
-        double sh = (i - 256) / 256.0, g = sh > 0.0 ? sh * sh * 0.5 : 0.0;
+        double sh = (i - 256) / 256.0, g = sh > 0.0 ? sh * sh * sh * sh * 0.18 : 0.0;
         Uint32 cr, cg, cb, ca;
 
         if (sh > 0.0) {
             cr = (Uint32)(pale.r + (255 - pale.r) * g);
             cg = (Uint32)(pale.g + (255 - pale.g) * g);
             cb = (Uint32)(pale.b + (255 - pale.b) * g);
-            ca = (Uint32)(sh * (165.0 + 60.0 * lvl));
+            ca = (Uint32)(pow(sh, 1.9) * (135.0 + 45.0 * lvl));
         } else {
             cr = deep.r / 6;
             cg = deep.g / 6;
             cb = deep.b / 6;
-            ca = (Uint32)(-sh * 150.0);
+            ca = (Uint32)(-sh * 95.0);
         }
         lut[i] = ca << 24 | cr << 16 | cg << 8 | cb;
     }

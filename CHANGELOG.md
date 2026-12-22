@@ -1,5 +1,9 @@
 # Changelog
 
+## v103n
+
+- Ripples are slimmer and more translucent, and drops fall less often.
+
 ## v103m
 
 - Ripples are sharper, slower and seen from straight above.
