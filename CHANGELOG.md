@@ -1,5 +1,10 @@
 # Changelog
 
+## v103q
+- Preferences: rows are grouped into titled cards with hairlines between them
+- Off/On choices are now switches; other short choices are segmented controls
+- The line of help moved to the footer and follows the row under the mouse
+
 ## v103p2
 
 - Buttons and chips nudge under the mouse; the hover highlight boxes and glows are gone.
