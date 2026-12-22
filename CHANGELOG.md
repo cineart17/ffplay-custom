@@ -1,5 +1,11 @@
 # Changelog
 
+## v103p2
+
+- Buttons and chips nudge under the mouse; the hover highlight boxes and glows are gone.
+- Icon buttons show their name on hover.
+- Resume card, Undo card, tab menu and text box menu use the same glass as the other menus, so the Theme glass settings apply to all of them.
+
 ## v103p
 
 - Delete removes the queue row under the mouse, Ctrl+Z puts it back.

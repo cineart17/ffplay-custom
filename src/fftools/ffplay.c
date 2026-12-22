@@ -2775,6 +2775,7 @@ static int ui_ib_over(void)
 
 static void ui_ib_apply(void);
 static void ui_tx_menu_draw(void);         /* v103o */
+static void ui_tip_draw(void);             /* v103p2 */
 
 static void ui_present(void)
 {
@@ -2782,6 +2783,7 @@ static void ui_present(void)
     int64_t t0 = av_gettime_relative(), dt;
 
     ui_log_once();
+    ui_tip_draw();                              /* v103p2 */
     ui_tx_menu_draw();                          /* v103o */
     if (last_present && t0 - last_present < 15000) {    /* not more than about 60 pictures a second, whatever draws */
         av_usleep((unsigned)(15000 - (t0 - last_present)));
@@ -5720,6 +5722,8 @@ static void ui_rr_fill(const SDL_Rect *t, int r)
     }
 }
 
+static double ui_panel_fade = 1.0;          /* v103p2: below 1 while the tab menu fades out */
+
 /* A soft shadow under a panel: a few rounded shapes, each a little bigger and fainter */
 static void ui_shadow(const SDL_Rect *t, int r)
 {
@@ -5732,7 +5736,7 @@ static void ui_shadow(const SDL_Rect *t, int r)
         e.y = t->y - i * 3 + 10;
         e.w = t->w + i * 6;
         e.h = t->h + i * 6;
-        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 7);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(7 * ui_panel_fade));
         ui_rr_fill(&e, r + i * 3);
     }
     for (i = 4; i >= 1; i--) {      /* a faint haze of light at the edge, in place of a line: the panel floats */
@@ -5740,7 +5744,7 @@ static void ui_shadow(const SDL_Rect *t, int r)
         e.y = t->y - i * 2;
         e.w = t->w + i * 4;
         e.h = t->h + i * 4;
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 3);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, (int)(3 * ui_panel_fade));
         ui_rr_fill(&e, r + i * 2);
     }
 }
@@ -6534,7 +6538,7 @@ static void ui_glass(const SDL_Rect *t, int r)
         ui_solid_fill(&fr, &fg, &fb);
         ui_shadow(t, r);
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer, fr, fg, fb, 255);
+        SDL_SetRenderDrawColor(renderer, fr, fg, fb, (int)(255 * ui_panel_fade));
         ui_rr_fill(t, r);
         ui_ink_dark = ui_solid_light(fr, fg, fb);   /* what is drawn on it: dark text on a light fill (until the frame is presented) */
         return;
@@ -6745,6 +6749,47 @@ static int ui_nudge(double *v, int hot, double dt)      /* how many pixels this 
         ui_nud_anim = 1;
     return (int)(UI_PREF_NUDGE * e + 0.5);
 }
+/* v103p2: the nudge of buttons and chips (rows move UI_PREF_NUDGE px; small things move less). One number for each button. */
+#define UI_BTN_NUDGE 3
+enum { UI_BN_TB = 0, UI_BN_TAB = 8, UI_BN_PLUS = 104, UI_BN_HOME, UI_BN_PB, UI_BN_BAR = 110, UI_BN_EQ = 150, UI_BN_CP = 170,
+       UI_BN_PS = 174, UI_BN_BE = 176, UI_BN_PK = 240, UI_BN_FL = 256, UI_BN_N = 264 };
+
+static int ui_bnudge(int id, int hot)
+{
+    static double v[UI_BN_N];
+    static int64_t last[UI_BN_N];
+    int moving = 0;
+    double e, dt;
+
+    if (id < 0 || id >= UI_BN_N)
+        return 0;
+    dt = ui_nud_dt(&last[id]);
+    e = ui_pop_step(&v[id], hot, dt, &moving);
+    if (moving)
+        ui_nud_anim = 1;
+    return (int)(UI_BTN_NUDGE * e + 0.5);
+}
+
+/* v103p2: tooltips. A button says its name while the mouse is on it; ui_tip_draw (before the picture is shown) writes it
+   under the button after a short rest. Plain text with a soft shadow, no box. */
+#define UI_TIP_WAIT 500000
+#define UI_TIP_PX 13
+#define UI_TIP_GAP 12
+static char ui_tip_text[48];
+static SDL_Rect ui_tip_rect;
+static int64_t ui_tip_t0 = 0;
+static int ui_tip_seen = 0;
+
+static void ui_tip(const SDL_Rect *r, const char *s)
+{
+    if (strcmp(s, ui_tip_text) || r->x != ui_tip_rect.x || r->y != ui_tip_rect.y) {
+        av_strlcpy(ui_tip_text, s, sizeof(ui_tip_text));
+        ui_tip_t0 = av_gettime_relative();
+    }
+    ui_tip_rect = *r;
+    ui_tip_seen = 1;
+}
+
 #define UI_PREF_ROW ui_pr_row   /* height of one row (smaller in a small window) */
 #define UI_PREF_HEAD ui_pr_head /* space for the title */
 #define UI_PREF_FOOT ui_pr_foot /* space for the hint at the bottom (none in a small window) */
@@ -7736,7 +7781,8 @@ static void ui_pnl_pill(const SDL_Rect *t, int hot, int focus)
     else
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 26);
     ui_pill(&g);                                /* the fine rim */
-    SDL_SetRenderDrawColor(renderer, hot ? 44 : 26, hot ? 48 : 29, hot ? 58 : 36, 235);
+    (void)hot;                                  /* v103p2: no change of the pill; its content nudges */
+    SDL_SetRenderDrawColor(renderer, 26, 29, 36, 235);
     ui_pill(t);
 }
 
@@ -7790,6 +7836,13 @@ static void ui_ps_draw(const SDL_Rect *p)
     ui_pnl_pill(&box, ui_pf_in(&box, ui_prefs_mx, ui_prefs_my), ui_ps_focus);
     if (on)
         ui_ib_add(&box);
+    {                                           /* v103p2: the closed pill is a button */
+        int hot = !on && ui_pf_in(&box, ui_prefs_mx, ui_prefs_my);
+
+        if (hot)
+            ui_tip(&box, "Search");
+        box.x += ui_bnudge(UI_BN_PS + 1, hot);
+    }
     ui_icon(UI_IC_SEARCH, box.x + (box.h - 16) / 2, cy, 16, 245, 245, 245, on ? 235 : 215);
     tx = box.x + box.h + 2;
     room = xb.x - 6 - tx;
@@ -7830,13 +7883,9 @@ static void ui_ps_draw(const SDL_Rect *p)
     if (on && ui_ps_t > 0.5) {                  /* the x: it closes the search */
         int hot = ui_pf_in(&xb, ui_prefs_mx, ui_prefs_my), xa = (int)(255.0 * av_clipd((ui_ps_t - 0.5) * 2.0, 0.0, 1.0));
 
-        if (hot) {
-            SDL_Rect xr = { xb.x + 3, xb.y + 3, xb.w - 6, xb.h - 6 };
-
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, xa / 6);
-            ui_pill(&xr);
-        }
-        ui_icon(UI_IC_X, xb.x + (xb.w - 14) / 2, cy, 14, 245, 245, 245, hot ? xa : xa * 4 / 5);
+        if (hot)
+            ui_tip(&xb, "Close search");
+        ui_icon(UI_IC_X, xb.x + (xb.w - 14) / 2 + ui_bnudge(UI_BN_PS, hot), cy, 14, 245, 245, 245, hot ? xa : xa * 4 / 5);
     }
     ui_ink_dark = ink;
 }
@@ -8186,11 +8235,8 @@ static void ui_cp_draw(const SDL_Rect *q)
         if (on) {
             SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 70);
             ui_pill(&G.tg[i]);
-        } else if (hot) {
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 26);
-            ui_pill(&G.tg[i]);
         }
-        ui_label_c(G.tg[i].x + G.tg[i].w / 2, G.tg[i].y + G.tg[i].h / 2, ui_cp_tname[i], 15,
+        ui_label_c(G.tg[i].x + G.tg[i].w / 2 + ui_bnudge(UI_BN_CP + i, hot && !on), G.tg[i].y + G.tg[i].h / 2, ui_cp_tname[i], 15,
                    on ? av_clip(cfg_bar_r + 40, 0, 255) : hot ? 255 : 215, on ? av_clip(cfg_bar_g + 40, 0, 255) : hot ? 255 : 215,
                    on ? av_clip(cfg_bar_b + 40, 0, 255) : hot ? 255 : 215, 255);
     }
@@ -8365,9 +8411,9 @@ static void ui_cp_draw(const SDL_Rect *q)
         if (on)
             SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 80);
         else
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 34 : 22);
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
         ui_pill(&G.fol);
-        ui_label_c(G.fol.x + G.fol.w / 2, G.fol.y + G.fol.h / 2, "Follow accent", 14,
+        ui_label_c(G.fol.x + G.fol.w / 2 + ui_bnudge(UI_BN_CP + 3, hot), G.fol.y + G.fol.h / 2, "Follow accent", 14,
                    on ? av_clip(cfg_bar_r + 40, 0, 255) : 215, on ? av_clip(cfg_bar_g + 40, 0, 255) : 215,
                    on ? av_clip(cfg_bar_b + 40, 0, 255) : 215, 255);
     }
@@ -8885,16 +8931,16 @@ static void ui_be_label(const UiBarEl *e, char *out, size_t n)
 }
 
 /* A chip: style 0 = on the bar, 1 = the seek bar, 2 = in the tray, 3 = being dragged */
-static void ui_be_chip(const SDL_Rect *r, const char *lab, int style, int hot, int alpha)
+static void ui_be_chip(const SDL_Rect *r, const char *lab, int style, int nud, int alpha)
 {
-    int a = style == 2 ? (hot ? 46 : 26) : style == 1 ? 110 : style == 3 ? 160 : (hot ? 85 : 60);
+    int a = style == 2 ? 26 : style == 1 ? 110 : style == 3 ? 160 : 60;     /* v103p2: the mouse nudges, it does not light the chip */
 
     if (style == 2)
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, a * alpha / 255);
     else
         SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, a * alpha / 255);
     ui_pill(r);
-    ui_label_c(r->x + r->w / 2, r->y + r->h / 2, lab, 14, 245, 245, 245, alpha);
+    ui_label_c(r->x + r->w / 2 + nud, r->y + r->h / 2, lab, 14, 245, 245, 245, alpha);
 }
 
 /* the text an element shows in the editor (NULL = it is drawn as a picture) */
@@ -8928,14 +8974,14 @@ static void ui_repeat_icon_sz(int cx, int cy, int size, int mode, int r, int g, 
 static void ui_shuffle_icon(int cx, int cy, int r, int g, int b, int a);
 
 /* a chip of the bar: the element as it looks in the player */
-static void ui_be_face_chip(const SDL_Rect *r, const UiBarEl *e, int style, int hot, int alpha)
+static void ui_be_face_chip(const SDL_Rect *r, const UiBarEl *e, int style, int nud, int alpha)
 {
-    int c = r->x + r->w / 2, cy = r->y + r->h / 2;
+    int c = r->x + r->w / 2 + nud, cy = r->y + r->h / 2;
     char buf[24];
     const char *t = ui_be_face(e, buf, sizeof(buf));
     SDL_Rect s;
 
-    ui_be_chip(r, t ? t : "", style, hot, alpha);
+    ui_be_chip(r, t ? t : "", style, nud, alpha);
     SDL_SetRenderDrawColor(renderer, 245, 245, 245, alpha);
     switch (e->type) {
     case UB_PREV:                               /* v101y: the smooth transport icons */
@@ -8958,7 +9004,7 @@ static void ui_be_face_chip(const SDL_Rect *r, const UiBarEl *e, int style, int 
         break;
     case UB_SEEK:
     case UB_VOL:
-        s.x = r->x + 8;
+        s.x = r->x + 8 + nud;
         s.w = r->w - 16;
         s.h = 4;
         s.y = cy - 2;
@@ -9141,24 +9187,24 @@ static void ui_be_draw(const SDL_Rect *q)
     for (i = 0; i < n; i++) {
         int lifted = ui_be_drag && ui_be_moved && ui_be_from == i;
 
-        ui_be_face_chip(&G.bc[i], &el[i], el[i].type == UB_SEEK ? 1 : 0, !ui_be_drag && ui_pf_in(&G.bc[i], ui_prefs_mx, ui_prefs_my), lifted ? 70 : 255);
+        ui_be_face_chip(&G.bc[i], &el[i], el[i].type == UB_SEEK ? 1 : 0, ui_bnudge(UI_BN_BE + (i % 32), !ui_be_drag && ui_pf_in(&G.bc[i], ui_prefs_mx, ui_prefs_my)), lifted ? 70 : 255);
     }
     ui_label(q->x, G.tray_label_y, "Not on the bar (drag onto it, or click to add at the end)", 14, 200, 200, 200, 225);
     for (i = 0; i < G.nt; i++) {
-        ui_be_face_chip(&G.tc[i], &G.te[i], 2, !ui_be_drag && ui_pf_in(&G.tc[i], ui_prefs_mx, ui_prefs_my), 255);
+        ui_be_face_chip(&G.tc[i], &G.te[i], 2, ui_bnudge(UI_BN_BE + 32 + (i % 24), !ui_be_drag && ui_pf_in(&G.tc[i], ui_prefs_mx, ui_prefs_my)), 255);
     }
     ui_label(G.step_label_x, G.step_cy, "New skip chips:", 14, 200, 200, 200, 225);
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pf_in(&G.minus, ui_prefs_mx, ui_prefs_my) ? 46 : 26);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 26);
     ui_pill(&G.minus);
-    ui_label_c(G.minus.x + G.minus.w / 2, G.minus.y + G.minus.h / 2, "-", 16, 245, 245, 245, 255);
+    ui_label_c(G.minus.x + G.minus.w / 2 + ui_bnudge(UI_BN_BE + 57, ui_pf_in(&G.minus, ui_prefs_mx, ui_prefs_my)), G.minus.y + G.minus.h / 2, "-", 16, 245, 245, 245, 255);
     snprintf(lab, sizeof(lab), "%ds", ui_be_skip);
     ui_label_c(G.num.x + G.num.w / 2, G.num.y + G.num.h / 2, lab, 14, 245, 245, 245, 255);
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pf_in(&G.plus, ui_prefs_mx, ui_prefs_my) ? 46 : 26);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 26);
     ui_pill(&G.plus);
-    ui_label_c(G.plus.x + G.plus.w / 2, G.plus.y + G.plus.h / 2, "+", 16, 245, 245, 245, 255);
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pf_in(&G.reset, ui_prefs_mx, ui_prefs_my) ? 46 : 26);
+    ui_label_c(G.plus.x + G.plus.w / 2 + ui_bnudge(UI_BN_BE + 58, ui_pf_in(&G.plus, ui_prefs_mx, ui_prefs_my)), G.plus.y + G.plus.h / 2, "+", 16, 245, 245, 245, 255);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 26);
     ui_pill(&G.reset);
-    ui_label_c(G.reset.x + G.reset.w / 2, G.reset.y + G.reset.h / 2, "Reset bar", 14, 245, 245, 245, 255);
+    ui_label_c(G.reset.x + G.reset.w / 2 + ui_bnudge(UI_BN_BE + 59, ui_pf_in(&G.reset, ui_prefs_mx, ui_prefs_my)), G.reset.y + G.reset.h / 2, "Reset bar", 14, 245, 245, 245, 255);
 
     if (ui_be_drag && ui_be_moved) {            /* the chip that is dragged, and where it would go */
         over = ui_be_over_bar(&G);
@@ -9382,9 +9428,6 @@ static void ui_prefs_draw(void)
 
         if (on) {
             SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 70);
-            ui_pill(&r);
-        } else if (hot) {
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
             ui_pill(&r);
         }
         {                                       /* v90c: an icon before the name */
@@ -10103,6 +10146,9 @@ static void ui_picture_draw(VideoState *is)
         video_image_display(is);
 }
 
+static int ui_glass_wanted(void);            /* v103p2 */
+static int ui_rp_on(VideoState *is);
+
 static void ui_glass_frame(VideoState *is)
 {
     int ww, wh;
@@ -10131,7 +10177,7 @@ static void ui_glass_frame(VideoState *is)
     if (ui_scene_tex) {
         SDL_SetRenderTarget(renderer, NULL);
         SDL_RenderCopy(renderer, ui_scene_tex, NULL, NULL);
-        if (!cfg_solid && (is || ui_prefs_open || ui_q_open || ui_info_open || ui_pk_open))
+        if (!cfg_solid && (is || ui_prefs_open || ui_q_open || ui_info_open || ui_pk_open || ui_glass_wanted()))
             ui_glass_blur();    /* the idle screen has no glass, so it skips the blur (v83: Solid has nothing to blur, the bars included) */
     }
     ui_menu_stream = is;
@@ -12716,18 +12762,22 @@ static void ui_pb_transport(const SDL_Rect *r, int mx, int my)
     ui_pb_trans_geom(r, &rep, &shu, &spk, &bar);
 
     hot = ui_pf_in(&rep, mx, my);                       /* Repeat: off, all, one (a small 1) */
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 46 : 22);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
     ui_pill(&rep);
-    c = rep.x + rep.w / 2;
+    if (hot)
+        ui_tip(&rep, "Repeat");
+    c = rep.x + rep.w / 2 + ui_bnudge(UI_BN_PB, hot);
     if (q_repeat)                                       /* v101y: the smooth repeat icon (all: lit; one: lit, with the small 1) */
         ui_repeat_icon_sz(c, cy, 30, q_repeat, vr, vg, vb, 255);
     else
         ui_repeat_icon_sz(c, cy, 30, 0, 235, 235, 235, hot ? 220 : 150);
 
     hot = ui_pf_in(&shu, mx, my);                       /* Shuffle */
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 46 : 22);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
     ui_pill(&shu);
-    c = shu.x + shu.w / 2;
+    if (hot)
+        ui_tip(&shu, "Shuffle");
+    c = shu.x + shu.w / 2 + ui_bnudge(UI_BN_PB + 1, hot);
     if (q_shuffle)
         ui_shuffle_icon(c, cy, vr, vg, vb, 255);
     else
@@ -12738,8 +12788,11 @@ static void ui_pb_transport(const SDL_Rect *r, int mx, int my)
         int can = cfg_tabs ? ui_tab_pip_show(cur_tab) : is != NULL, lit = cfg_tabs ? cur_tab->pip_win != NULL : ui_pip;
 
         hot = can && ui_pf_in(&pp, mx, my);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, can ? (hot ? 46 : 22) : 12);        /* v101za: the same chip as Repeat and Shuffle */
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, can ? 22 : 12);        /* v101za: the same chip as Repeat and Shuffle */
         ui_pill(&pp);
+        if (hot)
+            ui_tip(&pp, lit ? "Back from PiP" : "PiP");
+        pp.x += ui_bnudge(UI_BN_PB + 2, hot);
         if (lit)
             ui_icon(UI_IC_PIP, pp.x + (pp.w - 30) / 2, cy, 30, vr, vg, vb, 255);
         else
@@ -12747,7 +12800,9 @@ static void ui_pb_transport(const SDL_Rect *r, int mx, int my)
     }
 
     hot = ui_pf_in(&spk, mx, my) && is;                 /* the speaker: mute (nothing to mute on the idle screen) */
-    ui_vol_anim(spk.x + 17, cy, 1.2, is && !is->muted ? is->audio_volume / 128.0 : 0, is ? (hot ? 255 : 210) : 90);       /* v101za: as big as Repeat and Shuffle */
+    if (hot)
+        ui_tip(&spk, is->muted ? "Unmute" : "Mute");
+    ui_vol_anim(spk.x + 17 + ui_bnudge(UI_BN_PB + 3, hot), cy, 1.2, is && !is->muted ? is->audio_volume / 128.0 : 0, is ? (hot ? 255 : 210) : 90);       /* v101za: as big as Repeat and Shuffle */
 
     hot = ui_pb_vdrag || (mx >= bar.x - 8 && mx < bar.x + bar.w + 8 && my >= cy - 14 && my < cy + 14);
     bar.h = hot ? 8 : 6;
@@ -12772,12 +12827,7 @@ static void ui_pb_track(const SDL_Rect *r, int type, int hot)
 {
     char val[160];
     int cy = r->y + r->h / 2;
-    SDL_Rect b = { r->x + 10, r->y + 3, r->w - 20, r->h - 6 };
 
-    if (hot) {
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
-        ui_pill(&b);
-    }
     if (type == UI_PB_SUB && cur_tab->is && !ui_st_real_video(cur_tab->is)) {      /* v103i: a song */
         const char *v = !ui_ly_n ? "None" : cfg_show_lyrics ? "On" : "Off";
 
@@ -12859,13 +12909,9 @@ static void ui_pb_delay_add(int type, double d)        /* in steps of 0.1 s, a t
 static void ui_pb_extra(const SDL_Rect *r, int type, int hot)
 {
     int cy = r->y + r->h / 2, mx, my;
-    SDL_Rect b = { r->x + 10, r->y + 3, r->w - 20, r->h - 6 }, mn, pl, sw, kn;
+    SDL_Rect mn, pl, sw, kn;
     char val[40];
 
-    if (hot) {
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
-        ui_pill(&b);
-    }
     ui_pb_icon(r, type == UI_PB_STSIZE ? UI_IC_TSIZE : type == UI_PB_LYON ? UI_IC_LYRICS : UI_IC_CLOCK, hot);     /* v101i */
     ui_label(r->x + 20 + UI_Q_ICW, cy, type == UI_PB_STSIZE ? "Subtitle size" : type == UI_PB_STDLY ? "Subtitle delay" :
              type == UI_PB_LYON ? "Show lyrics" : "Lyrics timing", 18, 240, 240, 240, hot ? 255 : 220);
@@ -12950,15 +12996,10 @@ static void ui_pb_style(const SDL_Rect *r, int type, int hot)
     static const char *const font[4] = { "Player", "Sans", "Serif", "Mono" };
     static const char *const pos[3] = { "Bottom", "Raised", "Top" };
     int cy = r->y + r->h / 2, i, cr, cg, cb;
-    SDL_Rect b = { r->x + 10, r->y + 3, r->w - 20, r->h - 6 };
     const char *name = type == UI_PB_STFONT ? "Font" : type == UI_PB_STBOLD ? "Bold" : type == UI_PB_STCOL ? "Text colour" :
                        type == UI_PB_STSHADOW ? "Outline" : type == UI_PB_STBG ? "Background" : type == UI_PB_STPOS ? "Position" :
                        type == UI_PB_STAUTO ? "Load matching files" : "Reset subtitle style";
 
-    if (hot) {
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
-        ui_pill(&b);
-    }
     ui_pb_icon(r, type == UI_PB_STAUTO ? UI_IC_FILE : type == UI_PB_STFONT || type == UI_PB_STBOLD ? UI_IC_TSIZE :
                   type == UI_PB_STCOL || type == UI_PB_STBG ? UI_IC_DROP : UI_IC_SUBS, hot);
     ui_label(r->x + 20 + UI_Q_ICW, cy, name, 18, 240, 240, 240, hot ? 255 : 220);
@@ -13023,14 +13064,10 @@ static void ui_pb_style_click(const SDL_Rect *r, int type, int x)
 static void ui_st_pick_row(const SDL_Rect *r, int idx, int hot)      /* v100g */
 {
     VideoState *is = cur_tab->is;
-    SDL_Rect b = { r->x + 10, r->y + 3, r->w - 20, r->h - 6 }, dot = { r->x + 18, r->y + r->h / 2 - 3, 6, 6 };
+    SDL_Rect dot = { r->x + 18, r->y + r->h / 2 - 3, 6, 6 };
     char t[300] = "Off";
     int on = 0;
 
-    if (hot && idx != -2) {
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
-        ui_pill(&b);
-    }
     if (idx == -3)
         return;
     if (idx == -2) {
@@ -13230,13 +13267,13 @@ static void ui_eq_pre(const SDL_Rect *r, int row, int mx, int my)   /* v101g: on
             continue;
         hot = mx >= pill.x && mx < pill.x + pill.w && my >= r->y && my < r->y + r->h;
         if (on)
-            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, hot ? 150 : 120);
+            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 120);
         else
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 48 : 22);
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
         ui_pill(&pill);                             /* follows the roundness setting */
         snprintf(name, sizeof(name), "%s", ui_eq_preset_name[k]);
         ui_fit_text(name, 16, pill.w - 10);
-        ui_label(pill.x + (pill.w - ui_text_width(name, 16)) / 2, cy, name, 16, 240, 240, 240, hot || on ? 255 : 210);
+        ui_label(pill.x + (pill.w - ui_text_width(name, 16)) / 2 + ui_bnudge(UI_BN_EQ + (k & 15), hot), cy, name, 16, 240, 240, 240, hot || on ? 255 : 210);
     }
 }
 
@@ -19599,8 +19636,14 @@ static void ui_tv_draw(VideoState *is)
             for (bk = 0; bk < (ui_tv_zbtn_ok ? 2 : 1); bk++) {
                 const SDL_Rect *bt = bk ? &ui_tv_zbtn : &ui_tv_pbtn;
                 int hot = ui_hov_x >= bt->x && ui_hov_x < bt->x + bt->w && ui_hov_y >= bt->y && ui_hov_y < bt->y + bt->h;
+                SDL_Rect nr;
 
-                ui_float_glass(bt, fb, al, hot);        /* v76 */
+                ui_float_glass(bt, fb, al, 0);          /* v76; v103p2: the veil stays as it is, the icon nudges */
+                if (hot)
+                    ui_tip(bt, bk ? "Tile size" : cfg_tv_list ? "Grid view" : "List view");
+                nr = *bt;
+                nr.x += ui_bnudge(UI_BN_FL + bk, hot);
+                bt = &nr;
                 if (!bk) {                      /* the icon shows the view a click goes to (as in the file picker) */
                     ui_icon(cfg_tv_list ? UI_IC_GRID : UI_IC_LIST, bt->x + (bt->w - gs) / 2, bt->y + bt->h / 2, gs, 210, 210, 210,
                             al * (hot ? 255 : 200) / 255);
@@ -19614,8 +19657,10 @@ static void ui_tv_draw(VideoState *is)
             int hotx = ui_hov_x >= ui_tv_xbtn.x && ui_hov_x < ui_tv_xbtn.x + ui_tv_xbtn.w && ui_hov_y >= ui_tv_xbtn.y &&
                        ui_hov_y < ui_tv_xbtn.y + ui_tv_xbtn.h, gx = sm ? 14 : 16;
 
-            ui_float_glass(&ui_tv_xbtn, fb, al, hotx);
-            ui_icon(UI_IC_X, ui_tv_xbtn.x + (ui_tv_xbtn.w - gx) / 2, ui_tv_xbtn.y + ui_tv_xbtn.h / 2, gx, 210, 210, 210,
+            ui_float_glass(&ui_tv_xbtn, fb, al, 0);
+            if (hotx)
+                ui_tip(&ui_tv_xbtn, "Close search");
+            ui_icon(UI_IC_X, ui_tv_xbtn.x + (ui_tv_xbtn.w - gx) / 2 + ui_bnudge(UI_BN_FL + 2, hotx), ui_tv_xbtn.y + ui_tv_xbtn.h / 2, gx, 210, 210, 210,
                     al * (hotx ? 255 : 200) / 255);
         }
         ui_icon(UI_IC_SEARCH, ix, cy, ipx, 210, 210, 210, al);
@@ -22126,6 +22171,19 @@ static void ui_ctrl_draw(VideoState *is, const SDL_Rect *sk, double frac, double
 
         if (!pl[i].shown)
             continue;
+        {                                       /* v103p2: the name on hover, and the nudge of what can be clicked */
+            int t = pl[i].el.type;
+            const char *tip = t == UB_PREV ? "Previous" : t == UB_NEXT ? "Next" : t == UB_PLAY ? (is->paused ? "Play" : "Pause") :
+                              t == UB_SHUFFLE ? "Shuffle" : t == UB_REPEAT ? "Repeat" : t == UB_MUTE ? (is->muted ? "Unmute" : "Mute") : NULL;
+
+            if (tip && hot) {
+                SDL_Rect tr = { r->x, cy - 12, r->w, 24 };     /* r has no height of its own */
+
+                ui_tip(&tr, tip);
+            }
+            if (tip || t == UB_SKIP)
+                c += ui_bnudge(UI_BN_BAR + (i % 40), hot);
+        }
         SDL_SetRenderDrawColor(renderer, 235, 235, 235, a);
         switch (pl[i].el.type) {
         case UB_PREV:                           /* v101y: the smooth transport icons */
@@ -22169,7 +22227,7 @@ static void ui_ctrl_draw(VideoState *is, const SDL_Rect *sk, double frac, double
         case UB_SKIP: {
             SDL_Rect b = { r->x, cy - 11, r->w, 22 };
 
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 46 : 22);
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
             ui_pill(&b);
             ui_bar_skip_label(pl[i].el.arg, text, sizeof(text));
             ui_label_c(c, cy, text, 14, 235, 235, 235, hot ? 255 : 225);
@@ -22305,7 +22363,8 @@ static void video_display(VideoState *is)
     }
 
     {                                           /* the glass of the bars and the soft blur need the picture as a texture */
-        int ww, wh, scene = (UI_ON(is) && is->ic && !cursor_hidden) || ui_wblur > 0.01 || ui_tv_on(is);      /* v76: the floating glass needs the picture as a texture */
+        int ww, wh, scene = (UI_ON(is) && is->ic && !cursor_hidden) || ui_wblur > 0.01 || ui_tv_on(is) ||      /* v76: the floating glass needs the picture as a texture */
+                             (!cfg_solid && (ui_rp_on(is) || ui_glass_wanted()));
 
         SDL_GetWindowSize(cur_tab->window, &ww, &wh);
         if (scene) {
@@ -28393,10 +28452,6 @@ static void ui_pk_cm_draw(void)
         SDL_Rect row = { r.x + 6, r.y + 6 + i * 36, r.w - 12, 34 };
         int on = ui_pk_cm_kind == 1 && ui_pk_cm_act[i] - UI_PK_A_SORT == ui_pk_sortk;
 
-        if (i == ui_pk_cm_hot) {
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 34);
-            ui_pill(&row);
-        }
         {                                       /* v102d: an icon before the name, and the nudge */
             int nud = ui_nudge(&nud_v[i], i == ui_pk_cm_hot, dt), ic = ui_pk_cm_icon(ui_pk_cm_act[i]);
 
@@ -28425,8 +28480,15 @@ static void ui_pk_button(const SDL_Rect *r, const char *label, int hot, int prim
         SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r, 0, 255), av_clip(cfg_bar_g, 0, 255), av_clip(cfg_bar_b, 0, 255),
                                !enabled ? 110 : hot ? 255 : 215);
     else
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, !enabled ? 14 : hot ? 60 : 30);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, !enabled ? 14 : 30);
     ui_pill(r);
+    {                                           /* v103p2: the label nudges */
+        static SDL_Rect nr;
+
+        nr = *r;
+        nr.x += ui_bnudge(UI_BN_PK + 8 + (primary ? 1 : 0), hot && enabled);
+        r = &nr;
+    }
     ui_label_c(r->x + r->w / 2 + (play && r->w >= 150 ? 11 : 0), r->y + r->h / 2, label, 16, 245, 245, 245, enabled ? 255 : 120);
     if (play && r->w >= 150)
         ui_icon(UI_IC_PLAY, r->x + 11, r->y + r->h / 2, 18, 245, 245, 245, enabled ? 255 : 120);
@@ -28439,11 +28501,11 @@ static void ui_pk_ibtn(const SDL_Rect *r, int icon, int hot, int on, int alpha)
     if (on) {
         SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r, 0, 255), av_clip(cfg_bar_g, 0, 255), av_clip(cfg_bar_b, 0, 255), 110);
         ui_pill(r);
-    } else if (hot && alpha > 120) {
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 32);
-        ui_pill(r);
     }
-    ui_icon(icon, r->x + (r->w - 20) / 2, r->y + r->h / 2, 20, 245, 245, 245, alpha);
+    hot = hot && alpha > 120;                   /* v103p2: a name and a nudge, no glow */
+    if (hot)
+        ui_tip(r, icon == UI_IC_ARW_L ? "Back" : icon == UI_IC_ARW_R ? "Forward" : "Up");
+    ui_icon(icon, r->x + (r->w - 20) / 2 + ui_bnudge(UI_BN_PK + (icon == UI_IC_ARW_L ? 0 : icon == UI_IC_ARW_R ? 1 : 2), hot), r->y + r->h / 2, 20, 245, 245, 245, alpha);
 }
 
 /* The text of the foot: how many items are here, or what is selected and how big it is */
@@ -28629,8 +28691,8 @@ static void ui_pk_draw(void)
             r.y = ry + 1;
             r.w = L.side.w - 12;
             r.h = UI_PK_TROW - 2;
-            if (on || i == ui_pk_hnode) {
-                SDL_SetRenderDrawColor(renderer, on ? ar : 255, on ? ag : 255, on ? ab : 255, on ? 90 : 28);
+            if (on) {                           /* v103p2: only the folder that is open is filled */
+                SDL_SetRenderDrawColor(renderer, ar, ag, ab, 90);
                 ui_pill(&r);
             }
             if (mounted && nd->kids != 0)
@@ -28946,14 +29008,16 @@ static void ui_pk_draw(void)
     }
     if (L.sort_on && !(st > 0.98 && L.sortb.x >= L.sbox.x)) {
         ui_pnl_pill(&L.sortb, shot, 0);
-        ui_label(L.sortb.x + 16, L.sortb.y + L.sortb.h / 2, ui_pk_sortname(), 15, av_clip(ar + 70, 0, 255), av_clip(ag + 70, 0, 255),
+        ui_label(L.sortb.x + 16 + ui_bnudge(UI_BN_PK + 3, shot), L.sortb.y + L.sortb.h / 2, ui_pk_sortname(), 15, av_clip(ar + 70, 0, 255), av_clip(ag + 70, 0, 255),
                  av_clip(ab + 70, 0, 255), 255);
         if (!ui_pk_pl[0])
             ui_icon(ui_pk_desc ? UI_IC_ARW_D : UI_IC_ARW_U, L.sortb.x + L.sortb.w - 28, L.sortb.y + L.sortb.h / 2, 14, 190, 190, 190, 255);
     }
     if (!(st > 0.98 && L.gridb.x >= L.sbox.x)) {
         ui_pnl_pill(&L.gridb, ui_pk_hbtn == 24, 0);
-        ui_icon(ui_pk_grid ? UI_IC_LIST : UI_IC_GRID, L.gridb.x + (L.gridb.w - 20) / 2, L.gridb.y + L.gridb.h / 2, 20, 245, 245, 245, 255);
+        if (ui_pk_hbtn == 24)
+            ui_tip(&L.gridb, ui_pk_grid ? "List view" : "Grid view");
+        ui_icon(ui_pk_grid ? UI_IC_LIST : UI_IC_GRID, L.gridb.x + (L.gridb.w - 20) / 2 + ui_bnudge(UI_BN_PK + 4, ui_pk_hbtn == 24), L.gridb.y + L.gridb.h / 2, 20, 245, 245, 245, 255);
     }
     {                                           /* the search pill: it grows out of the search button, over the path; the x is where the button was */
         int tx0 = L.sbox.x + L.sxb.w, rm = L.sxb.x - 6 - tx0, a = (int)(255.0 * st * st);
@@ -28963,7 +29027,9 @@ static void ui_pk_draw(void)
         ui_pnl_pill(&L.sbox, !sopen && ui_pk_hbtn == 25, sopen);
         if (sopen)
             ui_ib_add(&L.sbox);
-        ui_icon(UI_IC_SEARCH, L.sbox.x + (L.sxb.w - 20) / 2, cyb, 20, 245, 245, 245, sopen ? 255 : 235);
+        if (!sopen && ui_pk_hbtn == 25)
+            ui_tip(&L.sbox, "Search");
+        ui_icon(UI_IC_SEARCH, L.sbox.x + (L.sxb.w - 20) / 2 + ui_bnudge(UI_BN_PK + 5, !sopen && ui_pk_hbtn == 25), cyb, 20, 245, 245, 245, sopen ? 255 : 235);
         if (rm > 24 && a > 4) {
             SDL_Rect cr = { tx0, L.sbox.y, rm, L.sbox.h };
 
@@ -29001,17 +29067,15 @@ static void ui_pk_draw(void)
         if (sopen && st > 0.5) {
             int xhot = ui_pk_in(&L.sxb, mx, my), xa = (int)(255.0 * av_clipd((st - 0.5) * 2.0, 0.0, 1.0));
 
-            if (xhot) {
-                SDL_Rect xr = { L.sxb.x + 3, L.sxb.y + 3, L.sxb.w - 6, L.sxb.h - 6 };
-
-                SDL_SetRenderDrawColor(renderer, 255, 255, 255, xa / 6);
-                ui_pill(&xr);
-            }
-            ui_icon(UI_IC_X, L.sxb.x + (L.sxb.w - 14) / 2, cyb, 14, 245, 245, 245, xhot ? xa : xa * 4 / 5);
+            if (xhot)
+                ui_tip(&L.sxb, "Close search");
+            ui_icon(UI_IC_X, L.sxb.x + (L.sxb.w - 14) / 2 + ui_bnudge(UI_BN_PK + 6, xhot), cyb, 14, 245, 245, 245, xhot ? xa : xa * 4 / 5);
         }
     }
     ui_pnl_pill(&L.closeb, ui_pk_hbtn == 26, 0);
-    ui_icon(UI_IC_X, L.closeb.x + (L.closeb.w - 20) / 2, L.closeb.y + L.closeb.h / 2, 20, 245, 245, 245, 255);
+    if (ui_pk_hbtn == 26)
+        ui_tip(&L.closeb, "Close");
+    ui_icon(UI_IC_X, L.closeb.x + (L.closeb.w - 20) / 2 + ui_bnudge(UI_BN_PK + 7, ui_pk_hbtn == 26), L.closeb.y + L.closeb.h / 2, 20, 245, 245, 245, 255);
     ui_ink_dark = pink;
     }
 
@@ -29953,16 +30017,8 @@ static void ui_tx_menu_draw(void)
     r = ui_txm_rect();
     ui_ink_dark = 0;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    for (i = 3; i >= 1; i--) {
-        SDL_Rect e = { r.x - i * 2, r.y - i * 2 + 4, r.w + i * 4, r.h + i * 4 };
-
-        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 16);
-        if (!ui_aa_round(&e, 14.0 * ui_round_k() + i * 2, 2.0))
-            SDL_RenderFillRect(renderer, &e);
-    }
-    SDL_SetRenderDrawColor(renderer, 28, 31, 39, 246);
-    if (!ui_aa_round(&r, 14.0 * ui_round_k(), 2.0))
-        SDL_RenderFillRect(renderer, &r);
+    ui_glass(&r, 16);                           /* v103p2 */
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     for (i = 0; i < 4; i++) {
         int on = ui_tx_can(ui_txm, i), cy = r.y + 6 + i * UI_TXM_ROW + UI_TXM_ROW / 2;
         int a = !on ? 80 : i == ui_txm_hot ? 255 : 205, dx;
@@ -32999,16 +33055,21 @@ static void ui_rp_draw(VideoState *is)
     ui_ink_dark = 0;
     ui_fade = 1.0;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    ui_shadow(&card, 26);                       /* a dark card of its own: it does not need the blurred picture the glass needs */
-    SDL_SetRenderDrawColor(renderer, 12, 14, 18, 225);
-    ui_rr_fill(&card, (int)(26 * ui_round_k() + 0.5));
+    ui_glass(&card, 26);                        /* v103p2: the same glass as the menus */
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     ui_fmt_clock(t, sizeof(t), is->ui_rp_pos, is->ui_rp_pos >= 3600.0);
     snprintf(line, sizeof(line), "Resume playback from %s?", t);
     ui_fit_text(line, 17, FFMAX(yes.x - card.x - 36, 40));
     ui_label(card.x + 22, card.y + card.h / 2 - 1, line, 17, 245, 245, 245, 255);
     SDL_SetRenderDrawColor(renderer, ar, ag, ab, hy ? 255 : 225);
     ui_pill(&yes);
-    ui_label_c(yes.x + yes.w / 2, yes.y + yes.h / 2, "Resume", 16, ink, ink, ink, 255);
+    {                                           /* v103p2: the button keeps its own ink on a light Solid card */
+        int dk = ui_ink_dark;
+
+        ui_ink_dark = 0;
+        ui_label_c(yes.x + yes.w / 2, yes.y + yes.h / 2, "Resume", 16, ink, ink, ink, 255);
+        ui_ink_dark = dk;
+    }
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, hn ? 70 : 28);
     ui_pill(&no);
     ui_icon(UI_IC_X, no.x + (no.w - 14) / 2, no.y + no.h / 2, 14, 245, 245, 245, hn ? 255 : 210);
@@ -33390,15 +33451,22 @@ static void ui_tabs_draw(int w, int cy)
             if (spkv) {                         /* v95: the tab's speaker: struck through while the tab is muted, a click mutes it */
                 int hk = over && kind == 6;
 
-                if (hk)
-                    ui_fan(tx + 16, cy, 11, 0, 6.28318531, 24, 255, 255, 255, 40);
-                ui_vol_anim(tx + 15, cy, 0.7, tt->is->muted ? 0 : tt->is->audio_volume / 128.0, hk ? 255 : tt->is->muted ? 235 : (active || over) ? 190 : 130);
+                if (hk) {
+                    SDL_Rect tr = { tx + 5, cy - 11, 22, 22 };
+
+                    ui_tip(&tr, tt->is->muted ? "Unmute tab" : "Mute tab");
+                }
+                ui_vol_anim(tx + 15 + ui_bnudge(UI_BN_TAB + (i & 31) * 3, hk), cy, 0.7, tt->is->muted ? 0 : tt->is->audio_volume / 128.0, hk ? 255 : tt->is->muted ? 235 : (active || over) ? 190 : 130);
             }
             if (pipv) {                         /* v95: the PiP sign: pink while the tab is in its own window; a click takes it out or brings it back */
                 int hp = over && kind == 5, cxp = px1 - 11;
 
-                if (hp)
-                    ui_fan(cxp, cy, 11, 0, 6.28318531, 24, 255, 255, 255, 40);
+                if (hp) {
+                    SDL_Rect tr = { cxp - 11, cy - 11, 22, 22 };
+
+                    ui_tip(&tr, tt->pip_win ? "Back from PiP" : "PiP");
+                }
+                cxp += ui_bnudge(UI_BN_TAB + (i & 31) * 3 + 1, hp);
                 if (tt->pip_win)
                     ui_pip_glyph(cxp, cy, 0.9, av_clip(cfg_bar_r + 60, 0, 255), av_clip(cfg_bar_g + 60, 0, 255),
                                  av_clip(cfg_bar_b + 60, 0, 255), 255);
@@ -33409,8 +33477,12 @@ static void ui_tabs_draw(int w, int cy)
         if (cross) {                            /* the close cross */
             int cx = tx + L.tw - 14;
 
-            if (over && kind == 2)
-                ui_fan(cx, cy, 9, 0, 6.28318531, 24, 255, 255, 255, 40);
+            if (over && kind == 2) {
+                SDL_Rect tr = { cx - 9, cy - 9, 18, 18 };
+
+                ui_tip(&tr, "Close tab");
+            }
+            cx += ui_bnudge(UI_BN_TAB + (i & 31) * 3 + 2, over && kind == 2);
             SDL_SetRenderDrawColor(renderer, 245, 245, 245, (over && kind == 2) ? 255 : (active ? 200 : 130));
             ui_tb_line(cx - 3.5, cy - 3.5, cx + 3.5, cy + 3.5, 1.5);
             ui_tb_line(cx - 3.5, cy + 3.5, cx + 3.5, cy - 3.5, 1.5);
@@ -33420,8 +33492,12 @@ static void ui_tabs_draw(int w, int cy)
     {                                           /* the + button */
         int px = L.plus_x + 13;
 
-        if (kind == 3)
-            ui_fan(px, cy, 11, 0, 6.28318531, 24, 255, 255, 255, 40);
+        if (kind == 3) {
+            SDL_Rect tr = { px - 11, cy - 11, 22, 22 };
+
+            ui_tip(&tr, "New tab");
+        }
+        px += ui_bnudge(UI_BN_PLUS, kind == 3);
         SDL_SetRenderDrawColor(renderer, 245, 245, 245, kind == 3 ? 255 : 200);
         ui_tb_line(px - 5, cy, px + 5, cy, 1.8);
         ui_tb_line(px, cy - 5, px, cy + 5, 1.8);
@@ -33429,8 +33505,12 @@ static void ui_tabs_draw(int w, int cy)
     if (cfg_home) {                             /* v90: Home: a small house. It keeps its place and is dimmed when there is nothing to stop */
         int hx = UI_TB_HX0 + UI_TB_HW / 2, can = cur_tab->is != NULL;
 
-        if (kind == 4 && can)
-            ui_fan(hx, cy, 12, 0, 6.28318531, 24, 255, 255, 255, 40);
+        if (kind == 4 && can) {
+            SDL_Rect tr = { hx - 11, cy - 11, 22, 22 };
+
+            ui_tip(&tr, "Home");
+        }
+        hx += ui_bnudge(UI_BN_HOME, kind == 4 && can);
         SDL_SetRenderDrawColor(renderer, 245, 245, 245, can ? (kind == 4 ? 255 : 205) : 80);
         ui_tb_line(hx - 7, cy + 1, hx, cy - 6, 1.6);
         ui_tb_line(hx, cy - 6, hx + 7, cy + 1, 1.6);
@@ -33573,8 +33653,15 @@ static void ui_tcm_draw(int w)
         return;
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 18, 18, 22, (int)(238 * f));
-    ui_tab_card(&r);
+    {                                           /* v103p2: the same glass as the other menus, fading with f */
+        int dk = ui_ink_dark;
+
+        ui_panel_fade = ui_lg_fade = f;
+        ui_glass_scene(&r, 16);
+        ui_panel_fade = ui_lg_fade = 1.0;
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        ui_ink_dark = cfg_solid ? ui_solid_ink() : dk;
+    }
     for (i = 0; i < n; i++) {
         int on = i == ui_tcm_hover, ry = r.y + ui_tcm_ry(id, i), cy = ry + UI_TCM_ROW / 2, ic, nud = ui_nudge(&nud_v[i], on, dt), x0 = r.x + 20 + nud;       /* v102c: the same nudge as the other lists */
 
@@ -33583,12 +33670,6 @@ static void ui_tcm_draw(int w)
 
             SDL_SetRenderDrawColor(renderer, 255, 255, 255, (int)(38 * f));
             SDL_RenderFillRect(renderer, &ln);
-        }
-        if (on) {                               /* the row under the mouse: a soft rounded fill */
-            SDL_Rect hb = { r.x + 6, ry + 2, r.w - 12, UI_TCM_ROW - 4 };
-
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, (int)(24 * f));
-            ui_pill(&hb);
         }
         ic = id[i] == 0 ? UI_IC_PIP : id[i] == 1 ? UI_IC_VOLUME : id[i] == 2 ? UI_IC_PLUS : id[i] == 3 ? UI_IC_POWER : UI_IC_X;
         ui_icon(ic, x0, cy, 20, 245, 245, 245, (int)((on ? 255 : 205) * f));
@@ -33709,6 +33790,49 @@ static int ui_tab_key(SDL_Event *ev)
     return 0;
 }
 
+/* v103p2: the blurred picture is wanted: a card or a floating menu is up */
+static int ui_glass_wanted(void)
+{
+    return ui_apl_busy() || ui_tcm_pos >= 0 || ui_txm >= 0;     /* ui_apl_busy covers the undo card too */
+}
+
+static void ui_tip_draw(void)
+{
+    int ww, wh, x, y, tw, ink = ui_ink_dark;
+    double fade = ui_fade;
+    int64_t now = av_gettime_relative();
+
+    if (!ui_tip_seen) {
+        ui_tip_text[0] = 0;
+        return;
+    }
+    ui_tip_seen = 0;
+    if (!cur_tab->window || SDL_GetMouseFocus() != cur_tab->window || cursor_hidden ||
+        ui_menu_open || ui_ctx_open || ui_tvc_open || ui_tvp_open || ui_txm >= 0 || ui_apl_open)
+        return;
+    if (SDL_GetMouseState(NULL, NULL)) {        /* a button is held: start again */
+        ui_tip_t0 = now;
+        return;
+    }
+    if (now - ui_tip_t0 < UI_TIP_WAIT) {
+        ui_nud_anim = 1;                        /* keep drawing until it is time */
+        return;
+    }
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
+    tw = ui_text_width(ui_tip_text, UI_TIP_PX);
+    x = av_clip(ui_tip_rect.x + (ui_tip_rect.w - tw) / 2, 6, FFMAX(ww - tw - 6, 6));
+    y = ui_tip_rect.y + ui_tip_rect.h + UI_TIP_GAP;
+    if (y > wh - 12)
+        y = ui_tip_rect.y - UI_TIP_GAP;
+    ui_fade = 1.0;
+    ui_ink_dark = 0;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    ui_label(x + 1, y + 1, ui_tip_text, UI_TIP_PX, 0, 0, 0, 200);      /* the soft shadow that keeps it readable */
+    ui_label(x, y, ui_tip_text, UI_TIP_PX, 245, 245, 245, 255);
+    ui_fade = fade;
+    ui_ink_dark = ink;
+}
+
 static void ui_titlebar_draw(VideoState *is)
 {
     SDL_Rect row;
@@ -33744,32 +33868,43 @@ static void ui_titlebar_draw(VideoState *is)
         SDL_RenderFillRect(renderer, &row);
     }
 
-    if (ui_tb_hover)                            /* a soft round highlight under the button the mouse is over */
-        ui_fan(ui_tb_hover == 1 ? cx1 : ui_tb_hover == 5 ? cx2 - (ui_tb_nbtn() - 1) * UI_TB_BTN : ui_tb_hover == 4 ? cx2 - (cfg_tabs ? 1 : 2) * UI_TB_BTN : ui_tb_hover == 3 ? cx2 - UI_TB_BTN : cx2, cy, 12, 0,
-               6.28318531, 28, 255, 255, 255, 40);
+    {                                           /* v103p2: names on hover */
+        int tbx = ui_tb_hover == 1 ? cx1 : ui_tb_hover == 2 ? cx2 : ui_tb_hover == 5 ? cx2 - (ui_tb_nbtn() - 1) * UI_TB_BTN :
+                  ui_tb_hover == 4 ? cx2 - (cfg_tabs ? 1 : 2) * UI_TB_BTN : cx2 - UI_TB_BTN;
+        SDL_Rect tr = { tbx - 13, cy - 13, 26, 26 };
+
+        if (ui_tb_hover >= 1 && ui_tb_hover <= 5)
+            ui_tip(&tr, ui_tb_hover == 1 ? "Close" : ui_tb_hover == 2 ? "Full screen" : ui_tb_hover == 3 ? "Picture in picture" :
+                        ui_tb_hover == 4 ? "Preferences" : "Theme");
+    }
 
     SDL_SetRenderDrawColor(renderer, 245, 245, 245, ui_tb_hover == 1 ? 255 : 200);      /* close: a cross */
+    cx1 += ui_bnudge(UI_BN_TB + 1, ui_tb_hover == 1);     /* v103p2 */
     ui_tb_line(cx1 - 5, cy - 5, cx1 + 5, cy + 5, 1.8);
     ui_tb_line(cx1 - 5, cy + 5, cx1 + 5, cy - 5, 1.8);
 
     SDL_SetRenderDrawColor(renderer, 245, 245, 245, ui_tb_hover == 2 ? 255 : 200);
+    {                                           /* v103p2 */
+        int fx = cx2 + ui_bnudge(UI_BN_TB + 2, ui_tb_hover == 2);
+
     for (sx = -1; sx <= 1; sx += 2)
         for (sy = -1; sy <= 1; sy += 2) {
             if (!is_full_screen) {              /* four corners pointing out: go fullscreen */
-                ui_tb_line(cx2 + sx * 6, cy + sy * 6, cx2 + sx * 2, cy + sy * 6, 1.8);
-                ui_tb_line(cx2 + sx * 6, cy + sy * 6, cx2 + sx * 6, cy + sy * 2, 1.8);
+                ui_tb_line(fx + sx * 6, cy + sy * 6, fx + sx * 2, cy + sy * 6, 1.8);
+                ui_tb_line(fx + sx * 6, cy + sy * 6, fx + sx * 6, cy + sy * 2, 1.8);
             } else {                            /* four corners pointing in: leave fullscreen */
-                ui_tb_line(cx2 + sx * 2, cy + sy * 2, cx2 + sx * 7, cy + sy * 2, 2.0);
-                ui_tb_line(cx2 + sx * 2, cy + sy * 2, cx2 + sx * 2, cy + sy * 7, 2.0);
+                ui_tb_line(fx + sx * 2, cy + sy * 2, fx + sx * 7, cy + sy * 2, 2.0);
+                ui_tb_line(fx + sx * 2, cy + sy * 2, fx + sx * 2, cy + sy * 7, 2.0);
             }
         }
 
-    ui_icon(UI_IC_GEAR, cx2 - (cfg_tabs ? 1 : 2) * UI_TB_BTN - 8, cy, 16, 245, 245, 245,      /* v91: the Preferences window; lit while it is open */
+    }
+    ui_icon(UI_IC_GEAR, cx2 - (cfg_tabs ? 1 : 2) * UI_TB_BTN - 8 + ui_bnudge(UI_BN_TB + 4, ui_tb_hover == 4), cy, 16, 245, 245, 245,      /* v91: the Preferences window; lit while it is open */
             (ui_tb_hover == 4 || (ui_prefs_open && !ui_theme_mode)) ? 255 : 200);
-    ui_icon(UI_IC_THEME, cx2 - (ui_tb_nbtn() - 1) * UI_TB_BTN - 8, cy, 16, 245, 245, 245,
+    ui_icon(UI_IC_THEME, cx2 - (ui_tb_nbtn() - 1) * UI_TB_BTN - 8 + ui_bnudge(UI_BN_TB + 5, ui_tb_hover == 5), cy, 16, 245, 245, 245,
             (ui_tb_hover == 5 || (ui_prefs_open && ui_theme_mode)) ? 255 : 200);
     if (!cfg_tabs) {                            /* picture in picture of the whole window (Classic: v95: in the tabs layout each tab has its own) */
-        int px = cx2 - UI_TB_BTN;
+        int px = cx2 - UI_TB_BTN + ui_bnudge(UI_BN_TB + 3, ui_tb_hover == 3);
         SDL_Rect corner;
 
         SDL_SetRenderDrawColor(renderer, 245, 245, 245, ui_tb_hover == 3 ? 255 : 200);
@@ -34399,16 +34534,21 @@ static void ui_un_draw(void)
     ui_ink_dark = 0;
     ui_fade = 1.0;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    ui_shadow(&card, 26);
-    SDL_SetRenderDrawColor(renderer, 12, 14, 18, 225);
-    ui_rr_fill(&card, (int)(26 * ui_round_k() + 0.5));
+    ui_glass(&card, 26);                        /* v103p2: the same glass as the menus */
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     name = strrchr(ui_undo_path, '/');
     snprintf(line, sizeof(line), "Removed %s", name ? name + 1 : ui_undo_path);
     ui_fit_text(line, 17, FFMAX(yes.x - card.x - 36, 40));
     ui_label(card.x + 22, card.y + card.h / 2 - 1, line, 17, 245, 245, 245, 255);
     SDL_SetRenderDrawColor(renderer, ar, ag, ab, ui_rp_in(&yes, mx, my) ? 255 : 225);
     ui_pill(&yes);
-    ui_label_c(yes.x + yes.w / 2, yes.y + yes.h / 2, "Undo", 16, ink, ink, ink, 255);
+    {                                           /* v103p2: the button keeps its own ink on a light Solid card */
+        int dk = ui_ink_dark;
+
+        ui_ink_dark = 0;
+        ui_label_c(yes.x + yes.w / 2, yes.y + yes.h / 2, "Undo", 16, ink, ink, ink, 255);
+        ui_ink_dark = dk;
+    }
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, hn ? 70 : 28);
     ui_pill(&no);
     ui_icon(UI_IC_X, no.x + (no.w - 14) / 2, no.y + no.h / 2, 14, 245, 245, 245, hn ? 255 : 210);
