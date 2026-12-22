@@ -1,5 +1,10 @@
 # Changelog
 
+## v103k
+
+- Bars and Waves backdrops removed.
+- Rings replaced by Ripples: slow waves from random spots that interfere.
+
 ## v103j
 
 - Lyrics size slider in the Lyrics sub-panel.

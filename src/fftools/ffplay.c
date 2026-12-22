@@ -1375,7 +1375,6 @@ static inline int compute_mod(int a, int b)
 /* backdrops */
 static int ui_backdrop(VideoState *is);
 static int ui_fl_scene(int W, int H, double level, int still);    /* v103d */
-static VideoState *ui_scope_is;         /* v103h: the song the Waves backdrop traces (NULL = none) */
 
 static void video_audio_display(VideoState *s)
 {
@@ -1656,7 +1655,7 @@ static int     cfg_solid = 0;               /* 0 = Glass (the blurred picture un
 static int     ui_cp_target = 0;            /* the colour the picker edits: 0 accent, 1 seek bar, 2 volume bar, 3 glass */
 static char    cfg_recent[128] = "";
 static int     cfg_pick_style = 0;          /* v103c: 0 = dot grid, 1 = the classic square */
-static int     cfg_backdrop = 1;            /* 1 snow, 2 bokeh, 3 stars, 4 rain, 5 fireflies, 6 rings, 7 bars */        /* the colours the picker was used with lately, as hex, newest first */
+static int     cfg_backdrop = 1;            /* 1 snow, 2 bokeh, 3 stars, 4 rain, 5 fireflies, 6 ripples, 8 none (v103k) */        /* the colours the picker was used with lately, as hex, newest first */
 /* v84: the control bar is a list of elements (see ui_bar_parse), kept as text: prev,play,next,elapsed,seek,remaining,skip-10,... */
 #define UI_BAR_DEF "prev,play,next,elapsed,seek,remaining,shuffle,repeat,mute,vol,volnum"
 static char    cfg_bar_layout[256] = UI_BAR_DEF;
@@ -1823,7 +1822,7 @@ static const Setting settings_table[] = {
     { "picker_style", ST_INT, &cfg_pick_style, 0, 0, 1, 0,
       "The colour picker: 0 = dot grid, 1 = classic square" },
     { "backdrop", ST_INT, &cfg_backdrop, 0, 0, 9, 0,
-      "Backdrop: 1 = snow, 2 = bokeh, 3 = stars, 4 = rain, 5 = fireflies, 6 = rings, 7 = bars, 8 = none, 9 = waves" },
+      "Backdrop: 1 = snow, 2 = bokeh, 3 = stars, 4 = rain, 5 = fireflies, 6 = ripples, 8 = none" },
     { "recent_colors", ST_STR, cfg_recent, 0, 0, 0, sizeof(cfg_recent),
       "Colors used in the colour picker lately (hex, newest first)" },
     { "bar_layout", ST_STR, cfg_bar_layout, 0, 0, 0, sizeof(cfg_bar_layout),
@@ -2038,6 +2037,10 @@ static void ui_sub_size_fix(void)
     if (cfg_sub_op < 0)                         /* v103i: light, medium and solid become an opacity */
         cfg_sub_op = cfg_sub_back == 1 ? 31 : cfg_sub_back == 3 ? 100 : 59;
     cfg_sub_back = cfg_sub_back != 0;
+    if (cfg_backdrop == 7)                      /* v103k: Bars and Waves are gone */
+        cfg_backdrop = 6;
+    else if (cfg_backdrop == 9)
+        cfg_backdrop = 8;
 }
 
 /* Read the settings file. If there is none yet, write one with the defaults. */
@@ -5757,7 +5760,6 @@ static void ui_cover_backdrop(VideoState *is, int flip)
     if (!(ui_has_cover(is) || ui_flow_video(is)) || W <= 0 || H <= 0)
         return;
     /* v103d: a flower backdrop takes the place of the cover's colours on the music screen (not behind video tiles) */
-    ui_scope_is = is;
     if (!ui_flow_video(is) && ui_fl_scene(W, H, is->level, is->paused))
         return;
     if (strncmp(ui_bd_key, is->filename, sizeof(ui_bd_key) - 1)) {     /* a new file: take its colors */
@@ -5969,55 +5971,64 @@ static void ui_fl_sky(int W, int H, double t, double h, double sat, double lvl)
     SDL_RenderGeometry(renderer, NULL, v, GW * GH, idx, k);
 }
 
-/* v103h: ffplay's own waveform view, in the theme colour: one trace per channel, filled from its middle line.
-   With nothing playing it is a single flat line. */
-static void ui_scope(int W, int H, SDL_Color c)
+/* v103k: Ripples. Drops fall at random spots; each sends out a short train of three waves. The heights of all of them are added
+   up over a fine mesh, so where two crests meet the light doubles and where a crest meets a trough it goes out. */
+#define UI_RP_N    6            /* drops alive at once */
+#define UI_RP_LIFE 15.0         /* seconds each one lasts */
+static void ui_fl_ripples(int W, int H, double t, SDL_Color pale, SDL_Color deep, double lvl)
 {
-    static int start = 0;
-    static SDL_Rect bar[4096];
-    VideoState *is = ui_scope_is;
-    int ch = is ? is->audio_tgt.ch_layout.nb_channels : 1;
-    int k, x, n = FFMIN(W, 4096), h, i;
+    enum { GW = 161, GH = 101 };
+    static SDL_Vertex v[GW * GH];
+    static int idx[(GW - 1) * (GH - 1) * 6];
+    static int made = 0;
+    double m = FFMIN(W, H), wl = m * 0.11, speed = m * 0.046;     /* about one crest every 2.4 s */
+    double sx[UI_RP_N], sy[UI_RP_N], front[UI_RP_N], amp[UI_RP_N];
+    int i, j, k;
 
-    SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, 255);
-    if (!is || ch < 1) {
-        SDL_Rect flat = { 0, H / 2, W, 1 };
+    if (!made) {
+        for (j = 0, k = 0; j < GH - 1; j++)
+            for (i = 0; i < GW - 1; i++) {
+                int a = j * GW + i;
 
-        SDL_RenderFillRect(renderer, &flat);
-        return;
-    }
-    if (!is->paused) {                              /* which samples are being heard now (as stock ffplay does) */
-        int delay = is->audio_write_buf_size / (2 * ch), best = INT_MIN;
-
-        if (audio_callback_time)
-            delay -= (int)((av_gettime_relative() - audio_callback_time) * is->audio_tgt.freq / 1000000);
-        delay = FFMAX(delay + 2 * n, n);
-        start = compute_mod(is->sample_array_index - delay * ch, SAMPLE_ARRAY_SIZE);
-        x = start;
-        for (i = 0; i < 1000; i += ch) {            /* begin on a rising edge, so the trace holds still */
-            int idx = (SAMPLE_ARRAY_SIZE + x - i) % SAMPLE_ARRAY_SIZE;
-            int a = is->sample_array[idx];
-            int b = is->sample_array[(idx + 4 * ch) % SAMPLE_ARRAY_SIZE];
-            int d = is->sample_array[(idx + 5 * ch) % SAMPLE_ARRAY_SIZE];
-            int e = is->sample_array[(idx + 9 * ch) % SAMPLE_ARRAY_SIZE];
-
-            if (best < a - e && (b ^ d) < 0) {
-                best = a - e;
-                start = idx;
+                idx[k++] = a;     idx[k++] = a + 1;      idx[k++] = a + GW;
+                idx[k++] = a + 1; idx[k++] = a + GW + 1; idx[k++] = a + GW;
             }
-        }
+        made = 1;
     }
-    h = H / ch;
-    for (k = 0; k < ch; k++) {
-        int mid = k * h + h / 2;
+    for (k = 0; k < UI_RP_N; k++) {
+        double at = t + UI_RP_LIFE * k / UI_RP_N;
+        int round = (int)(at / UI_RP_LIFE);             /* a new spot every time round */
+        double age = at - round * UI_RP_LIFE;
+        int seed = round * UI_RP_N + k;
 
-        for (x = 0, i = start + k; x < n; x++, i += ch) {
-            int y = (is->sample_array[i % SAMPLE_ARRAY_SIZE] * (h * 9 / 20)) >> 15;
-
-            bar[x] = (SDL_Rect){ x, y < 0 ? mid + y : mid, 1, FFMAX(abs(y), 1) };
-        }
-        SDL_RenderFillRects(renderer, bar, n);
+        sx[k] = W * (0.08 + 0.84 * ui_fl_rand(seed * 7 + 13));
+        sy[k] = H * (0.08 + 0.84 * ui_fl_rand(seed * 11 + 517));
+        front[k] = speed * age;
+        amp[k] = FFMIN(age / 1.5, 1.0) * (1.0 - age / UI_RP_LIFE);
     }
+    for (j = 0; j < GH; j++)
+        for (i = 0; i < GW; i++) {
+            SDL_Vertex *p = &v[j * GW + i];
+            double x = W * i / (double)(GW - 1), y = H * j / (double)(GH - 1), sum = 0.0, light, mix;
+
+            for (k = 0; k < UI_RP_N; k++) {
+                double dx = x - sx[k], dy = y - sy[k], u = front[k] - sqrt(dx * dx + dy * dy);
+
+                if (u > 0.0 && u < 3.0 * wl)            /* inside the train */
+                    sum += amp[k] * sin(3.14159265 * u / (3.0 * wl)) * sin(6.2831853 * u / wl);
+            }
+            light = sum > 0.0 ? sum : -sum * 0.18;      /* crests bright, troughs faint */
+            mix = av_clipd(light - 0.35, 0.0, 1.0);
+            p->position.x = (float)x;
+            p->position.y = (float)y;
+            p->color.r = (Uint8)(deep.r + (pale.r - deep.r) * mix);
+            p->color.g = (Uint8)(deep.g + (pale.g - deep.g) * mix);
+            p->color.b = (Uint8)(deep.b + (pale.b - deep.b) * mix);
+            p->color.a = (Uint8)av_clipd(light * (150.0 + 60.0 * lvl), 0, 220);
+        }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
+    SDL_RenderGeometry(renderer, NULL, v, GW * GH, idx, (GW - 1) * (GH - 1) * 6);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 }
 
 /* One frame of the chosen backdrop, W x H. level = how loud the music is now; still = paused */
@@ -6046,18 +6057,16 @@ static int ui_fl_scene(int W, int H, double level, int still)
     ui_hsv2rgb(h, sat * 0.18, 1.0, &pale);
     ui_hsv2rgb(h, sat * 0.70, 1.0, &deep);
 
-    if (cfg_backdrop == 8 || cfg_backdrop == 9) {   /* v103h: None = a plain gradient; Waves = a trace on black */
+    if (cfg_backdrop == 8) {                        /* v103h: None = a plain gradient */
         SDL_Vertex v[4] = { 0 };
         static const int idx[6] = { 0, 1, 2, 1, 3, 2 };
 
         for (i = 0; i < 4; i++) {
             v[i].position.x = (float)(i & 1 ? W : 0);
             v[i].position.y = (float)(i & 2 ? H : 0);
-            ui_hsv2rgb(h, sat * 0.85, cfg_backdrop == 9 ? 0.0 : (i & 2 ? 0.27 : 0.04), &v[i].color);
+            ui_hsv2rgb(h, sat * 0.85, i & 2 ? 0.27 : 0.04, &v[i].color);
         }
         SDL_RenderGeometry(renderer, NULL, v, 4, idx, 6);
-        if (cfg_backdrop == 9)
-            ui_scope(W, H, pale);
         return 1;
     }
     ui_fl_sky(W, H, clock, h, sat, lvl);
@@ -6109,23 +6118,8 @@ static int ui_fl_scene(int W, int H, double level, int still)
             ui_fl_put(FL_DOT, x, y, m * 0.050 * (0.6 + r3) * (1.0 + 0.4 * pulse), 0, deep, 120 * on);
             ui_fl_put(FL_DOT, x, y, m * 0.012, 0, pale, 255 * on);
         }
-    } else if (cfg_backdrop == 6) {                 /* Rings: circles spreading out like sound */
-        for (i = 0; i < 7; i++) {
-            double out = fmod(i / 7.0 + fall * 0.09, 1.0);
-
-            ui_fl_put(FL_RING, W * 0.5, H * 0.52, FFMAX(W, H) * (0.10 + 1.2 * out), 0, i % 2 ? deep : pale,
-                      (1.0 - out) * (60 + 110 * lvl + 60 * pulse));
-        }
-    } else if (cfg_backdrop == 7) {                 /* Bars: soft columns along the bottom that move with the loudness */
-        for (i = 0; i < 48; i++) {
-            double wave = 0.5 + 0.3 * sin(clock * 2.1 + i * 0.55) + 0.2 * sin(clock * 3.7 - i * 0.9);
-            double tall = H * (0.03 + wave * (0.05 + 0.30 * lvl + 0.08 * pulse));
-            SDL_FRect r = { (float)(W * i / 48.0), (float)(H - tall), (float)(W / 48.0 * 0.7), (float)(tall * 2) };
-
-            SDL_SetTextureColorMod(ui_fl_tex[FL_DISC], deep.r, deep.g, deep.b);
-            SDL_SetTextureAlphaMod(ui_fl_tex[FL_DISC], 120);
-            SDL_RenderCopyF(renderer, ui_fl_tex[FL_DISC], NULL, &r);
-        }
+    } else if (cfg_backdrop == 6) {                 /* v103k: Ripples */
+        ui_fl_ripples(W, H, clock, pale, deep, lvl);
     } else {                                        /* Snow: fine flecks with a few six-armed flakes */
         for (i = 0; i < 230; i++) {
             double r1 = ui_fl_rand(i + 21), r2 = ui_fl_rand(i + 521), r3 = ui_fl_rand(i + 921);
@@ -6149,7 +6143,6 @@ static int ui_flower_backdrop(VideoState *is)
 {
     if (!is->audio_st || ui_has_cover(is))
         return 0;                                   /* a song with cover art: ui_cover_backdrop draws it */
-    ui_scope_is = is;
     return ui_fl_scene(is->width, is->height, is->level, is->paused);
 }
 
@@ -8438,7 +8431,7 @@ static void ui_pg_sb_to(const SDL_Rect *view, int y)
 /* v103: every size of the Theme panel */
 #define UI_TH_W     600                 /* width */
 #define UI_TH_HEAD  150                 /* title, themes, "Backdrops" and its choices */
-#define UI_TH_BD    9
+#define UI_TH_BD    7
 #define UI_TH_BDW   84                  /* width of one backdrop choice */
 #define UI_TH_ARW   22                  /* room for a chevron at each side */
 #define UI_TH_ROW   40
@@ -8526,7 +8519,8 @@ static SDL_Rect ui_theme_chip(const SDL_Rect *p, int i)
     return r;
 }
 
-static const char *const ui_bd_name[UI_TH_BD] = { "Snow", "Bokeh", "Stars", "Rain", "Fireflies", "Rings", "Bars", "None", "Waves" };
+static const char *const ui_bd_name[UI_TH_BD] = { "Snow", "Bokeh", "Stars", "Rain", "Fireflies", "Ripples", "None" };
+static const int ui_bd_val[UI_TH_BD] = { 1, 2, 3, 4, 5, 6, 8 };     /* v103k: what settings.conf holds for each */
 static double ui_bd_x, ui_bd_to;        /* how far the choices are scrolled: shown, and where it is heading */
 
 static SDL_Rect ui_theme_strip(const SDL_Rect *p)       /* the window the choices scroll in */
@@ -9347,7 +9341,7 @@ static void ui_prefs_draw(void)
             SDL_RenderSetClipRect(renderer, &s);
             for (i = 0; i < UI_TH_BD; i++) {
                 SDL_Rect r = ui_theme_bd(&p, i);
-                int on = i + 1 == FFMAX(cfg_backdrop, 1);
+                int on = ui_bd_val[i] == FFMAX(cfg_backdrop, 1);
                 int w = ui_pf_in(&r, ui_prefs_mx, ui_prefs_my) && ui_pf_in(&s, ui_prefs_mx, ui_prefs_my) ? 255 : 180;
 
                 ui_label_c(r.x + r.w / 2, r.y + r.h / 2, ui_bd_name[i], 15,
@@ -9445,7 +9439,7 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
                             SDL_Rect r = ui_theme_bd(&p, t);
 
                             if (ui_pf_in(&r, x, y)) {
-                                cfg_backdrop = t + 1;
+                                cfg_backdrop = ui_bd_val[t];
                                 settings_save();
                             }
                         }
@@ -9904,7 +9898,6 @@ static void ui_glass_frame(VideoState *is)
     SDL_RenderClear(renderer);
     ui_live_ok = 0;                             /* set again if a video frame is copied for its tile in this drawing */
     if (!is) {                                  /* v103d: the idle screen has the flowers too */
-        ui_scope_is = NULL;
         if (!ui_fl_scene(ww, wh, 0.0, 0))
             ui_blobs();
     } else
