@@ -1693,6 +1693,7 @@ static int     cfg_eq_on = 0;               /* v101: 1 = the equaliser is in the
 static int     cfg_eq_preset = 0;           /* v101: 0 Flat, 1 Bass boost, 2 Vocal, 3 Treble, 4 Loudness, 5 Custom */
 static char    cfg_eq_gains[96] = "";       /* v101: the ten gains now, in tenths of a dB, as text */
 static char    cfg_eq_custom[96] = "";      /* v101: the last custom curve, in the same form */
+static int     cfg_ly_pct = 100;            /* v103j: size of the lyrics, a percent (60 to 180) */
 static int     cfg_show_lyrics = 1;         /* v100d: 1 = a song shows its lyrics when it has them */
 static int     cfg_tab_pip_close = 0;       /* v97: Tab Options default for new tabs: closing the tab leaves its PiP window playing */
 static int     cfg_drop_add = 0;            /* v94: a dropped file: 0 = plays right away, 1 = is added to the queue */
@@ -1874,6 +1875,7 @@ static const Setting settings_table[] = {
       "Subtitle text colour", SC_SUBS, 27 },
     { "sub_autoload", ST_BOOL, &cfg_sub_auto, 1, 0, 1, 0, "1 = a subtitle file beside the video is shown on its own",
       "Load subtitle files found beside videos", SC_SUBS, 28 },
+    { "lyrics_scale", ST_INT, &cfg_ly_pct, 100, 60, 180, 0, "v103j: size of the lyrics, a percent (60 to 180). The Lyrics size slider" },
     { "show_lyrics", ST_BOOL, &cfg_show_lyrics, 1, 0, 1, 0,
       "v100d: 1 = a song shows its lyrics (from a .lrc or .txt file beside it, or from its own tags) when it has them, 0 = never" },
     { "eq_on", ST_BOOL, &cfg_eq_on, 0, 0, 1, 0,
@@ -10501,7 +10503,7 @@ static void ui_speed_set(double s)
 #define UI_QS_N 10
 static const int ui_qs_min[UI_QS_N] = { 0, 0, 5, 10, 15, 30, 45, 60, 90, 120 };
 static int ui_qs_drag = -1;             /* the slider being dragged: 0 = crossfade, 1 = sleep timer, -1 = none */
-static double ui_qs_nud[5];             /* 0 to 1: how far the name of each row has moved for the mouse on it (v93: row 2 = speed, v100m: row 3 = subtitle size) */
+static double ui_qs_nud[6];             /* 0 to 1: how far the name of each row has moved for the mouse on it (v93: row 2 = speed, v100m: row 3 = subtitle size) */
 
 /* The stop the sleep timer is at: it follows the timer that runs (the nearest stop to the minutes left) */
 static int ui_qs_stop_cur(void)
@@ -10558,6 +10560,8 @@ static void ui_qs_drag_to(const SDL_Rect *p, int row, int x)
         ui_speed_set(UI_SPEED_MIN + t * (UI_SPEED_MAX - UI_SPEED_MIN));     /* v93 */
     else if (row == 3)
         cfg_sub_pct = av_clip((int)(50.0 + t * 150.0 + 0.5), 50, 200);      /* v100m: Subtitle size */
+    else if (row == 5)
+        cfg_ly_pct = av_clip((int)(60.0 + t * 120.0 + 0.5), 60, 180);    /* v103j */
     else if (row == 4)
         cfg_sub_op = av_clip((int)(t * 100.0 + 0.5), 0, 100);              /* v103i */
     else if (row == 0)
@@ -10570,6 +10574,11 @@ static void ui_qs_nudge(int row, int dir)
 {
     if (row == 2) {                             /* v93: speed, a step of 0.05 (it is not a saved setting) */
         ui_speed_set(ui_tab_speed() + dir * 0.05);
+        return;
+    }
+    if (row == 5) {                             /* v103j */
+        cfg_ly_pct = av_clip(cfg_ly_pct + dir * 5, 60, 180);
+        settings_save();
         return;
     }
     if (row == 4) {                             /* v103i */
@@ -12094,7 +12103,7 @@ static int ui_pb_scroll = 0;    /* v103i: how far a card taller than the window 
 enum { UI_PB_XF, UI_PB_SLEEP, UI_PB_TRANSPORT, UI_PB_AUDIO, UI_PB_VIDEO, UI_PB_SUB, UI_PB_TABHEAD, UI_PB_OPT, UI_PB_SPEED,
        UI_PB_STSIZE, UI_PB_STDLY, UI_PB_LYON, UI_PB_LYDLY, UI_PB_STPICK, UI_PB_STLOAD,
        UI_PB_EQROW, UI_PB_EQHEAD, UI_PB_EQPRE, UI_PB_EQBANDS, UI_PB_EQBACK,
-       UI_PB_STFONT, UI_PB_STBOLD, UI_PB_STCOL, UI_PB_STSHADOW, UI_PB_STBG, UI_PB_STBGA, UI_PB_STPOS, UI_PB_STAUTO, UI_PB_STRESET };      /* v101: the Equaliser row, and the rows of its card */      /* v100d: subtitle size and delay, show lyrics, lyrics timing */
+       UI_PB_STFONT, UI_PB_STBOLD, UI_PB_STCOL, UI_PB_STSHADOW, UI_PB_STBG, UI_PB_STBGA, UI_PB_STPOS, UI_PB_STAUTO, UI_PB_STRESET, UI_PB_LYSIZE };      /* v101: the Equaliser row, and the rows of its card */      /* v100d: subtitle size and delay, show lyrics, lyrics timing */
 
 typedef struct {
     int type;                   /* UI_PB_* */
@@ -12187,6 +12196,8 @@ static int ui_pb_rows(UiPbRow *r)
             if (ui_ly_n > 0)
                 ui_pb_add(r, &n, UI_PB_LYON, 0, UI_PB_ROW);
             ui_pb_add(r, &n, UI_PB_STLOAD, 0, UI_PB_ROW);
+            if (ui_ly_n > 0 && cfg_show_lyrics)
+                ui_pb_add(r, &n, UI_PB_LYSIZE, 5, UI_PB_ROW);              /* v103j */
             if (ui_ms_on && ui_ly_n > 0 && ui_ly_timed && cfg_show_lyrics)
                 ui_pb_add(r, &n, UI_PB_LYDLY, 0, UI_PB_ROW);
         }
@@ -12435,13 +12446,15 @@ static void ui_pb_slider(const SDL_Rect *p, const SDL_Rect *r, int row, int hot,
     if (mv)
         ui_xf_anim = 1;
     nudge = (int)(UI_PREF_NUDGE * ne + 0.5);
-    ui_icon(row == 4 ? UI_IC_DROP : row == 3 ? UI_IC_TSIZE : row == 2 ? UI_IC_SPEED : row ? UI_IC_MOON : UI_IC_FADE, p->x + 20 + nudge, rcy, 18, 240, 240, 240, hot ? 255 : 190);
-    ui_label(p->x + 20 + UI_Q_ICW + nudge, rcy, row == 4 ? "Background opacity" : row == 3 ? "Subtitle size" : row == 2 ? "Playback speed" : row ? "Sleep timer" : "Crossfade", 18, 240, 240, 240, hot ? 255 : 210);
+    ui_icon(row == 5 ? UI_IC_TSIZE : row == 4 ? UI_IC_DROP : row == 3 ? UI_IC_TSIZE : row == 2 ? UI_IC_SPEED : row ? UI_IC_MOON : UI_IC_FADE, p->x + 20 + nudge, rcy, 18, 240, 240, 240, hot ? 255 : 190);
+    ui_label(p->x + 20 + UI_Q_ICW + nudge, rcy, row == 5 ? "Lyrics size" : row == 4 ? "Background opacity" : row == 3 ? "Subtitle size" : row == 2 ? "Playback speed" : row ? "Sleep timer" : "Crossfade", 18, 240, 240, 240, hot ? 255 : 210);
     ui_qs_geom(p, &x0, &x1, &xr);
     if (row == 2)
         t = (ui_tab_speed() - UI_SPEED_MIN) / (UI_SPEED_MAX - UI_SPEED_MIN);
     else if (row == 3)
         t = (av_clip(cfg_sub_pct, 50, 200) - 50) / 150.0;       /* v100m */
+    else if (row == 5)
+        t = (av_clip(cfg_ly_pct, 60, 180) - 60) / 120.0;        /* v103j */
     else if (row == 4)
         t = av_clip(cfg_sub_op, 0, 100) / 100.0;                /* v103i */
     else
@@ -12462,6 +12475,8 @@ static void ui_pb_slider(const SDL_Rect *p, const SDL_Rect *r, int row, int hot,
         snprintf(text, sizeof(text), "%gx", ui_tab_speed());
     } else if (row == 3) {
         snprintf(text, sizeof(text), "%d%%", cfg_sub_pct);      /* v100m */
+    } else if (row == 5) {
+        snprintf(text, sizeof(text), "%d%%", cfg_ly_pct);       /* v103j */
     } else if (row == 4) {
         snprintf(text, sizeof(text), "%d%%", cfg_sub_op);       /* v103i */
     } else if (row == 0) {
@@ -13242,6 +13257,7 @@ static void ui_pb_draw(int ww, int wh)
         case UI_PB_SLEEP:
         case UI_PB_STSIZE:
         case UI_PB_STBGA:
+        case UI_PB_LYSIZE:
         case UI_PB_TRANSPORT:
         case UI_PB_TABHEAD:
         case UI_PB_EQPRE:
@@ -13275,6 +13291,7 @@ static void ui_pb_draw(int ww, int wh)
             break;
         case UI_PB_STSIZE:                      /* v100m: a slider, like the speed */
         case UI_PB_STBGA:
+        case UI_PB_LYSIZE:
             ui_pb_slider(&p, &r, rows[i].idx, hot, dt);
             break;
         case UI_PB_STFONT: case UI_PB_STBOLD: case UI_PB_STCOL: case UI_PB_STSHADOW:     /* v103i */
@@ -13334,6 +13351,7 @@ static void ui_pb_click(VideoState *is, const SDL_Rect *p, int x, int y)
         case UI_PB_SLEEP:
         case UI_PB_STSIZE:                      /* v100m */
         case UI_PB_STBGA:
+        case UI_PB_LYSIZE:
             if (ui_qs_hit(p, x)) {              /* v48: the slider takes the mouse until the button is let go */
                 ui_qs_drag = rows[i].idx;
                 SDL_CaptureMouse(SDL_TRUE);
@@ -13342,6 +13360,9 @@ static void ui_pb_click(VideoState *is, const SDL_Rect *p, int x, int y)
                 ui_speed_set(1.0);              /* v93: a click on the name: back to normal speed */
             } else if (rows[i].type == UI_PB_STSIZE) {
                 cfg_sub_pct = 100;              /* v100m: a click on the name: back to the medium size */
+                settings_save();
+            } else if (rows[i].type == UI_PB_LYSIZE) {
+                cfg_ly_pct = 100;               /* v103j */
                 settings_save();
             } else if (rows[i].type == UI_PB_STBGA) {
                 cfg_sub_op = 59;                /* v103i */
@@ -13451,7 +13472,7 @@ static int ui_pb_wheel(SDL_Event *ev)
         for (i = 0; i < n; i++) {
             r = ui_pb_rect(&p, rows, i);
             if (my >= r.y && my < r.y + r.h)
-                adjusts = rows[i].type == UI_PB_STSIZE || rows[i].type == UI_PB_STBGA || rows[i].type == UI_PB_STDLY ||
+                adjusts = rows[i].type == UI_PB_STSIZE || rows[i].type == UI_PB_STBGA || rows[i].type == UI_PB_STDLY || rows[i].type == UI_PB_LYSIZE ||
                           rows[i].type == UI_PB_LYDLY || rows[i].type == UI_PB_SPEED || rows[i].type == UI_PB_XF ||
                           rows[i].type == UI_PB_SLEEP || rows[i].type == UI_PB_TRANSPORT || rows[i].type == UI_PB_EQBANDS;
         }
@@ -13467,7 +13488,7 @@ static int ui_pb_wheel(SDL_Event *ev)
         if (my < r.y || my >= r.y + r.h)
             continue;
         if (rows[i].type == UI_PB_XF || rows[i].type == UI_PB_SLEEP || rows[i].type == UI_PB_SPEED || rows[i].type == UI_PB_STSIZE ||
-            rows[i].type == UI_PB_STBGA)
+            rows[i].type == UI_PB_STBGA || rows[i].type == UI_PB_LYSIZE)
             ui_qs_nudge(rows[i].idx, y > 0 ? -1 : 1);       /* the same way round as in Preferences */
         else if (rows[i].type == UI_PB_EQBANDS)                 /* v101 */
             ui_eq_wheel(&r, mx, y);
@@ -20462,9 +20483,30 @@ static void ui_ly_load(VideoState *is, const char *path)
 }
 
 /* Break the lines to the width, and draw each row once. Japanese, Chinese and Korean get a font that has them. */
+static TTF_Font *ui_ly_font(int px)              /* v103j: one font, opened again when the size changes */
+{
+    static TTF_Font *f = NULL;
+    static int at = 0;
+    TTF_Font *nf;
+
+    if (f && at == px)
+        return f;
+    if (ui_ttf_state == 0)
+        ui_ttf_init();
+    if (ui_ttf_state < 0 || !(nf = TTF_OpenFont(ui_font_path, px)))
+        return f;
+    TTF_SetFontHinting(nf, TTF_HINTING_LIGHT);
+    TTF_SetFontKerning(nf, 1);
+    if (f)
+        TTF_CloseFont(f);
+    f = nf;
+    at = px;
+    return f;
+}
+
 static void ui_ly_layout(int w, int px)
 {
-    TTF_Font *font = ui_font(px);
+    TTF_Font *font = ui_ly_font(px);
     int i;
 
     ui_ly_unlayout();
@@ -20509,12 +20551,28 @@ static void ui_ly_layout(int w, int px)
     }
 }
 
+static int ui_ly_line_at(int x, int y)          /* v103j: the timed line drawn at x, y (-1 = none) */
+{
+    int lh = ui_ly_px * 17 / 10, i, ly;
+
+    if (!ui_ly_timed || !ui_ly_area.h || lh <= 0 || x < ui_ly_area.x || x >= ui_ly_area.x + ui_ly_area.w ||
+        y < ui_ly_area.y || y >= ui_ly_area.y + ui_ly_area.h)
+        return -1;
+    i = (int)floor((y - ui_ly_area.y + ui_ly_at) / lh);
+    if (i < 0 || i >= ui_ly_nr || !ui_lyr[i].tex || abs(x - (ui_ly_area.x + ui_ly_area.w / 2)) > ui_lyr[i].w / 2 + 16)
+        return -1;
+    ly = (int)(ui_ly_area.y + i * lh - ui_ly_at);
+    return ly < ui_ly_area.y || ly + lh > ui_ly_area.y + ui_ly_area.h ? -1 : ui_lyr[i].line;
+}
+
 static void ui_ly_draw(VideoState *is, int tc, int w, int top, int bottom, double pos, int px)
 {
-    int lh = px * 17 / 10, h = bottom - top, i, cur = -1, first = -1, rows = 0;
+    int lh, h = bottom - top, i, cur = -1, first = -1, rows = 0, over = -1;
     int64_t now = av_gettime_relative();
     double want, max;
 
+    px = (px * av_clip(cfg_ly_pct, 60, 180) + 50) / 100;        /* v103j */
+    lh = px * 17 / 10;
     if (strcmp(ui_ly_path, q_items[q_pos]))
         ui_ly_load(is, q_items[q_pos]);
     ui_ly_area = (SDL_Rect){ tc - w / 2, top, w, FFMAX(h, 0) };
@@ -20560,9 +20618,11 @@ static void ui_ly_draw(VideoState *is, int tc, int w, int top, int bottom, doubl
         ui_ly_at = want;
     else
         ui_vi_until = now + 120000;
+    if (ui_hov_x >= 0 && !ui_tv_on(is) && !ui_menu_open && !ui_info_open)     /* v103j */
+        over = ui_ly_line_at(ui_hov_x, ui_hov_y);
     for (i = 0; i < ui_ly_nr; i++) {
         double y = top + i * lh - ui_ly_at, edge = FFMIN(y - top, bottom - y - lh) / lh + 0.7;
-        int a = !ui_ly_timed ? 185 : ui_lyr[i].line == cur ? 255 : 95;
+        int a = !ui_ly_timed ? 185 : ui_lyr[i].line == cur ? 255 : ui_lyr[i].line == over ? 190 : 95;
         SDL_Rect r;
 
         if (!ui_lyr[i].tex || y < top || y + lh > bottom)
@@ -21104,8 +21164,21 @@ static int ui_ms_mouse1(VideoState *is, SDL_Event *ev)
     for (i = 0; i < 7; i++)
         if (ui_ms_in(&ui_ms_bt[i], x, y))
             break;
-    if (i == 7)
+    if (i == 7) {
+        int line = ui_tv_on(is) ? -1 : ui_ly_line_at(x, y);             /* v103j */
+
+        if (line >= 0 && is->ic && is->ic->duration > 0) {
+            int64_t start = is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time : 0;
+            double t = av_clipd(ui_ly[line].t + ui_ly_delay, 0.0, is->ic->duration / (double)AV_TIME_BASE * 0.995);
+
+            ui_ms_seek_f = t * AV_TIME_BASE / is->ic->duration;         /* the highlight moves at once */
+            ui_ms_seek_t = av_gettime_relative();
+            ui_ly_man = 0;
+            stream_seek(is, start + (int64_t)(t * AV_TIME_BASE), 0, 0);
+            return 1;
+        }
         return 0;
+    }
     if (i == 1) {
         toggle_pause(is);
     } else if (i == 3) {

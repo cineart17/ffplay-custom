@@ -1,5 +1,10 @@
 # Changelog
 
+## v103j
+
+- Lyrics size slider in the Lyrics sub-panel.
+- Click a timed lyric line to jump to that part of the song.
+
 ## v103i
 
 - The Playback panel has one row for the playing file: Lyrics for songs, Subtitles for videos. Their options moved into its sub-panel.
