@@ -1,5 +1,9 @@
 # Changelog
 
+## v103x
+- The option sliders (Preferences cards and Sleep timer) are bars cut into segments, one for each option. Only the
+  chosen segment is lit.
+
 ## v103w
 - Preferences: settings with fixed options (auto-hide duration, volume step, scroll action and others) are cards with
   a title, a dotted slider and a line about the chosen dot.

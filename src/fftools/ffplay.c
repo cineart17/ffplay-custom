@@ -8726,28 +8726,25 @@ static SDL_Rect ui_pg_tile(const SDL_Rect *view, int k)
 /* v103r: a row with three or more choices shows the one that is on and opens its own page */
 /* v103w: dotted sliders, one dot for each option; only the chosen one has the accent colour */
 #define UI_DOT_H 96             /* height of a dot card: title, dots, description */
-#define UI_DOT_R 4              /* radius of a dot */
-#define UI_DOT_ON_R 7           /* radius of the chosen dot */
+#define UI_SEG_H 10             /* v103x: height of a segment */
+#define UI_SEG_GAP 4            /* v103x: space between segments */
 
+/* A bar from x0 to x1 cut into n equal segments; segment sel has the accent colour */
 static void ui_dots(int x0, int x1, int y, int n, int sel)
 {
-    SDL_Rect line = { x0, y - 1, x1 - x0, 2 };
-    int i;
+    int i, wide = x1 - x0 + UI_SEG_GAP;         /* n segments and n - 1 gaps fill x0 to x1 */
 
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 30);
-    SDL_RenderFillRect(renderer, &line);
     for (i = 0; i < n; i++) {
-        int rad = i == sel ? UI_DOT_ON_R : UI_DOT_R;
-        int x = x0 + i * (x1 - x0) / FFMAX(n - 1, 1);
-        SDL_Rect d = { x - rad, y - rad, 2 * rad, 2 * rad };
+        int left = x0 + i * wide / n, right = x0 + (i + 1) * wide / n - UI_SEG_GAP;
+        SDL_Rect d = { left, y - UI_SEG_H / 2, FFMAX(right - left, 2), UI_SEG_H };
 
         if (i == sel)
             SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r + 60, 0, 255), av_clip(cfg_bar_g + 60, 0, 255),
                                    av_clip(cfg_bar_b + 60, 0, 255), 255);
         else
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 90);
-        ui_pill(&d);
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 40);
+        ui_rr_fill(&d, (int)(3 * ui_round_k() + 0.5));
     }
 }
 
@@ -9853,7 +9850,7 @@ static void ui_prefs_draw(void)
             if (ui_flash(i) > 0.0)
                 ui_prefs_anim = 1;
             ui_label(x0, top + 22, i == 1 ? "Auto-hide duration" : ui_pref_title(i), ui_pr_px, 245, 245, 245, 255);
-            ui_dots(x0 + UI_DOT_ON_R, x1 - UI_DOT_ON_R, top + 50, nd, sel);
+            ui_dots(x0, x1, top + 50, nd, sel);
             ui_fit_text(text, 13, x1 - x0);
             ui_label(x0, top + 76, text, 13, 220, 220, 220, 180);
             continue;
@@ -10243,10 +10240,10 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
                 char text[160];
                 int sel, nd = ui_dot_info(row, &sel, text, sizeof(text));
                 int top = cy - it[k].h / 2;
-                int x0 = view.x + ui_pr_mg + UI_DOT_ON_R, x1 = view.x + view.w - ui_pr_mg - UI_DOT_ON_R;
+                int x0 = view.x + ui_pr_mg, x1 = view.x + view.w - ui_pr_mg;
 
                 if (y >= top + 34 && y < top + 66 && nd > 1)
-                    ui_pref_choose(row, av_clip((int)((x - x0) * (double)(nd - 1) / FFMAX(x1 - x0, 1) + 0.5), 0, nd - 1));
+                    ui_pref_choose(row, av_clip((x - x0) * nd / FFMAX(x1 - x0, 1), 0, nd - 1));
             } else if (row >= 0 && ui_pref_is_value(row)) {             /* v103r: open the page of choices */
                 ui_pref_sub_back = ui_pg_tgt;
                 ui_pref_sub = row;
@@ -11453,7 +11450,7 @@ static void ui_qs_drag_to(const SDL_Rect *p, int row, int x)
     else if (row == 0)
         cfg_crossfade = av_clip((int)(t * 10.0 + 0.5), 0, 10);
     else
-        ui_qs_set_stop((int)(t * (UI_QS_N - 1) + 0.5));
+        ui_qs_set_stop(FFMIN((int)(t * UI_QS_N), UI_QS_N - 1));      /* v103x: equal segments */
 }
 
 static void ui_qs_nudge(int row, int dir)
