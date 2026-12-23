@@ -7991,7 +7991,7 @@
 +    SDL_Rect p;
 +    int avail = wh - 16;
 +
-+    if (avail >= 76 + UI_PREF_SHOWN * 52 + 66) {         /* v103r: full size: the bar has icons and names */
++    if (avail >= 560) {                                 /* v103z2 */         /* v103r: full size: the bar has icons and names */
 +        ui_pr_head = 76;
 +        ui_pr_row = 52;
 +        ui_pr_foot = 66;
@@ -8013,7 +8013,7 @@
 +    ui_pr_mg = ww < 560 ? 14 : 32;
 +    ui_pr_cw = 0;                               /* v103r: the categories are along the bottom */
 +    p.w = FFMIN(FFMAX((int)(ui_prefs_w + 0.5), 680), ww - 16);
-+    p.h = UI_PREF_HEAD + UI_PREF_SHOWN * UI_PREF_ROW + UI_PREF_FOOT;
++    p.h = FFMIN(wh - 16, 680);                  /* v103z2 */
 +    p.x = (ww - p.w) / 2;
 +    p.y = FFMAX((wh - p.h) / 2, 4);
 +    return p;
@@ -8668,7 +8668,7 @@
 +        room = p.x + p.w - ui_pr_mg - 52 - tx;
 +        while (tpx > 14 && ui_text_width(tt, tpx) > room)
 +            tpx--;
-+        if (ui_prefs_hover >= 0 && ui_prefs_hover < UI_PREF_ROWS && ui_pref_hint[ui_prefs_hover][0] && ui_pref_sub < 0)
++        if (ui_prefs_hover >= 0 && ui_prefs_hover < UI_PREF_ROWS && ui_pref_hint[ui_prefs_hover][0] && ui_pref_sub < 0 && !ui_pref_dots(ui_prefs_hover))
 +            under = ui_pref_hint[ui_prefs_hover];       /* the help of the row under the mouse */
 +        snprintf(line, sizeof(line), "%s", under);
 +        ui_fit_text(line, 13, FFMAX(room, 40));
