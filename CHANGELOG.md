@@ -1,5 +1,10 @@
 # Changelog
 
+## v103z
+- Auto-hide duration is a short smooth slider, like the volume bar.
+- Segmented bars (Preferences and Sleep timer) name their two ends.
+- Subtitle font is four cards, each showing "Aa" in its own font.
+
 ## v103y
 - Preferences > Scroll action is three cards with icons (Seek, Volume, Navigate). The chosen card is lit, with a line
   under the cards saying what scrolling does.
