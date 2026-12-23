@@ -1,5 +1,9 @@
 # Changelog
 
+## v103v
+- Right-click menu: the playback controls are right under the header. Preferences and Quit (or Close tab) are two
+  boxes side by side at the bottom.
+
 ## v103u
 - Preferences > General starts with three tiles: Fullscreen at start, Layout (Tabs or Classic) and Home button. A tile
   lights up in the accent colour while on; a click flips it.

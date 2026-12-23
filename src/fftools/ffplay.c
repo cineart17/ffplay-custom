@@ -10751,7 +10751,7 @@ static void ui_logo_draw(int cx, int cy, int size)
 
 /* v103s: the menu is one card: a header, a row of tiles, a group of rows that fit what plays, and the transport. The panels
    (Queue, Media Info, Playback...) take its place in the same card, with a back arrow. The idle screen has plain rows. */
-enum { UI_MK_ROW, UI_MK_TILE, UI_MK_INFO, UI_MK_TR };
+enum { UI_MK_ROW, UI_MK_TILE, UI_MK_INFO, UI_MK_TR, UI_MK_BOX };
 
 typedef struct { int id, kind; SDL_Rect r; } UiMi;
 
@@ -10834,7 +10834,7 @@ static void ui_menu_add(UiMenuLay *l, int id, int kind, int x, int y, int w, int
 static void ui_menu_layout(int ww, int wh, UiMenuLay *l)
 {
     VideoState *is = cur_tab->is;
-    int i, x, y, w, hh, th, rh, tr, total;
+    int i, x, y, w, hh, th, rh, tr, bh, total;
 
     memset(l, 0, sizeof(*l));
     if (!is && ((ui_info_mode == 0) || ui_info_mode == 2) && ui_info_open)
@@ -10867,8 +10867,9 @@ static void ui_menu_layout(int ww, int wh, UiMenuLay *l)
     th = l->compact ? 40 : 68;
     rh = l->compact ? 32 : 40;
     tr = l->compact ? 44 : 56;
-    total = UI_CARD_PAD + (hh ? hh + 8 : 0) + th + 8 + (l->playing ? 4 * rh + 8 + 4 : 0) + 2 * rh + (l->playing ? 9 + tr : 0) +
-            UI_CARD_PAD / 2;
+    bh = l->compact ? 36 : 46;                  /* v103v: the Preferences and Quit boxes */
+    total = UI_CARD_PAD + (hh ? hh + 8 : 0) + (l->playing ? tr + 8 : 0) + th + 8 + (l->playing ? 4 * rh + 16 : 0) + bh +
+            UI_CARD_PAD;
     w = FFMIN(UI_CARD_W, ww - 16);
     l->card = ui_card_place(ww, wh, w, FFMIN(total, FFMAX(wh - 16, 80)));
     ui_menu_max = total - l->card.h;
@@ -10877,12 +10878,20 @@ static void ui_menu_layout(int ww, int wh, UiMenuLay *l)
     w = l->card.w - 2 * UI_CARD_PAD;
     y = l->card.y + UI_CARD_PAD - ui_menu_scroll;
     if (l->playing) {
+        /* the header */
         l->head.x = x;
         l->head.y = y;
         l->head.w = w;
         l->head.h = hh;
         ui_menu_add(l, UI_ROW_INFO, UI_MK_INFO, x + w - 34, y + (hh - 34) / 2, 34, 34);
         y += hh + 8;
+        /* v103v: the transport row, right under the header */
+        ui_menu_add(l, UI_ROW_PREV, UI_MK_TR, x + w / 2 - 100, y, 56, tr);
+        ui_menu_add(l, UI_ROW_PAUSE, UI_MK_TR, x + w / 2 - tr / 2, y, tr, tr);
+        ui_menu_add(l, UI_ROW_NEXT, UI_MK_TR, x + w / 2 + 44, y, 56, tr);
+        ui_menu_add(l, UI_ROW_REP, UI_MK_TR, x, y, UI_CARD_SIDE, tr);
+        ui_menu_add(l, UI_ROW_SHUF, UI_MK_TR, x + w - UI_CARD_SIDE, y, UI_CARD_SIDE, tr);
+        y += tr + 8;
     }
     {
         static const int ids[4] = { UI_ROW_OPEN, UI_ROW_QUEUE, UI_ROW_PIP, UI_ROW_PLAY };
@@ -10902,24 +10911,11 @@ static void ui_menu_layout(int ww, int wh, UiMenuLay *l)
         l->group.h = 4 * rh + 8;
         for (i = 0; i < 4; i++)
             ui_menu_add(l, ids[i], UI_MK_ROW, x, y + 4 + i * rh, w, rh);
-        y += l->group.h + 4;
+        y += l->group.h + 8;
     }
-    ui_menu_add(l, UI_ROW_PREFS, UI_MK_ROW, x, y, w, rh);
-    y += rh;
-    ui_menu_add(l, UI_ROW_QUIT, UI_MK_ROW, x, y, w, rh);
-    y += rh;
-    if (l->playing) {
-        l->sep.x = x;
-        l->sep.y = y + 4;
-        l->sep.w = w;
-        l->sep.h = 1;
-        y += 9;
-        ui_menu_add(l, UI_ROW_PREV, UI_MK_TR, x + w / 2 - 100, y, 56, tr);
-        ui_menu_add(l, UI_ROW_PAUSE, UI_MK_TR, x + w / 2 - tr / 2, y, tr, tr);
-        ui_menu_add(l, UI_ROW_NEXT, UI_MK_TR, x + w / 2 + 44, y, 56, tr);
-        ui_menu_add(l, UI_ROW_REP, UI_MK_TR, x, y, UI_CARD_SIDE, tr);                          /* v103t */
-        ui_menu_add(l, UI_ROW_SHUF, UI_MK_TR, x + w - UI_CARD_SIDE, y, UI_CARD_SIDE, tr);      /* v103t */
-    }
+    /* v103v: Preferences on the left, Quit on the right */
+    ui_menu_add(l, UI_ROW_PREFS, UI_MK_BOX, x, y, (w - 8) / 2, bh);
+    ui_menu_add(l, UI_ROW_QUIT, UI_MK_BOX, x + (w - 8) / 2 + 8, y, w - 8 - (w - 8) / 2, bh);
 }
 
 /* The row under the mouse (-1 = none) */
@@ -14618,8 +14614,6 @@ static void ui_menu_card(int ww, int wh)
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 16);       /* the resting card of the group */
         ui_rr_fill(&l.group, 16);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 40);
-        SDL_RenderFillRect(renderer, &l.sep);
     }
     for (i = 0; i < l.n; i++) {
         const UiMi *m = &l.it[i];
@@ -14646,6 +14640,16 @@ static void ui_menu_card(int ww, int wh)
                 else if (l.compact)
                     ui_tip(&r, ui_menu_text(id));
             }
+        } else if (m->kind == UI_MK_BOX) {          /* v103v */
+            const char *t = ui_menu_text(id);
+            int tw = ui_text_width(t, 16), left = cx - (18 + 10 + tw) / 2, up = nud / 2;
+
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 16);
+            ui_rr_fill(&r, 14);
+            ui_icon(id == UI_ROW_PREFS ? UI_IC_GEAR : UI_IC_POWER, left, cy - up, 18, 245, 245, 245, a);
+            ui_label(left + 28, cy - up, t, 16, 245, 245, 245, a);
+            if (hot)
+                ui_tip(&r, id == UI_ROW_PREFS ? "Preferences  Ctrl+," : cfg_tabs && ui_ntabs > 1 ? "Close tab  Ctrl+W" : "Quit  Q");
         } else if (m->kind == UI_MK_INFO) {
             SDL_SetRenderDrawColor(renderer, 255, 255, 255, 24);
             ui_pill(&r);
