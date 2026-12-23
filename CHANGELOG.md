@@ -1,5 +1,15 @@
 # Changelog
 
+## v103s
+- The right-click menu is one card: a header (thumbnail, title, time, Media Info), tiles for Open, Queue, PiP and Playback,
+  rows that fit what is playing (Subtitles for video, Lyrics for songs), and previous / pause / next.
+- Queue, Media Info, Playback, Subtitles, Lyrics and Equaliser open inside that card with a back arrow (Backspace also goes back).
+- Idle screen: a Recent list (12 files, kept in ~/.config/ffplay-custom/recent_files.txt, with Clear recent).
+- Shortcut hints beside menu rows. A Preferences row.
+- Small windows: the tiles show icons only and the card scrolls.
+- Preferences: choosing a search result (its name, or Enter for the first one) opens its page and brightens the name
+  for a moment.
+
 ## v103r
 - Preferences: glass layout with a header (back, page name, search) and the categories along the bottom
 - Choices of three or more show the one that is on and open their own page
