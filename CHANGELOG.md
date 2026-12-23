@@ -1,5 +1,9 @@
 # Changelog
 
+## v103u
+- Preferences > General starts with three tiles: Fullscreen at start, Layout (Tabs or Classic) and Home button. A tile
+  lights up in the accent colour while on; a click flips it.
+
 ## v103t
 - The right-click menu has Repeat (left of Previous) and Shuffle (right of Next). Both light up in the bar colour
   while on, and the menu stays open when clicked.

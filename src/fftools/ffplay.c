@@ -8692,6 +8692,36 @@ static int ui_cat_at(const SDL_Rect *p, int x, int y)
 
 typedef struct { int row, y, h; } UiPgItem;    /* a row of the page: its number, where it starts in the page and how tall it is */
 
+/* v103u: the switches of the General page are square tiles at its top */
+#define UI_PG_TILE_H 88         /* height of a tile */
+#define UI_PG_TILE_GAP 10       /* space between tiles */
+#define UI_PG_TILES 3
+static const int ui_tile_row[UI_PG_TILES] = { 2, 14, 15 };     /* start in fullscreen, interface layout, home button */
+
+static int ui_pg_tiles_on(void)
+{
+    return !ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0] && ui_prefs_cat == SC_GENERAL;
+}
+
+static int ui_is_tile_row(int row)
+{
+    return row == ui_tile_row[0] || row == ui_tile_row[1] || row == ui_tile_row[2];
+}
+
+/* Tile k on the screen (it scrolls with the page) */
+static SDL_Rect ui_pg_tile(const SDL_Rect *view, int k)
+{
+    SDL_Rect r;
+    int left = view->x + ui_pr_mg - UI_CARD_OUT;
+    int wide = view->w - 2 * (ui_pr_mg - UI_CARD_OUT);
+
+    r.w = (wide - (UI_PG_TILES - 1) * UI_PG_TILE_GAP) / UI_PG_TILES;
+    r.h = UI_PG_TILE_H;
+    r.x = left + k * (r.w + UI_PG_TILE_GAP);
+    r.y = view->y + UI_PREF_HEAD - UI_PG_INSET + 4 - (int)(ui_pg_off + 0.5);
+    return r;
+}
+
 /* The rows of the category that shows, in the order of the settings table */
 /* v103r: a row with three or more choices shows the one that is on and opens its own page */
 static int ui_pref_is_value(int row)
@@ -8721,12 +8751,17 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
         return 1;
     }
 
+    if (ui_pg_tiles_on())
+        y += UI_PG_TILE_H + 8;                  /* v103u */
+
     for (i = 0; i < SETTINGS_N && n < max; i++) {
         const Setting *s = &settings_table[i];
 
         if (!s->label || (ui_theme_mode ? s->cat != SC_APPEARANCE && s->cat != SC_COLOURS :
                          ui_ps_q[0] ? !ui_ps_match(s) : s->cat != ui_prefs_cat))
             continue;                           /* v83: while something is typed, the page shows what matches, whatever the category */
+        if (ui_pg_tiles_on() && ui_is_tile_row(s->row))
+            continue;                           /* v103u: shown as a tile */
         if (!ui_theme_mode && !ui_ps_q[0] && ui_pg_head(s->row))
             y += UI_PG_GRP;                     /* v103q: the title of the card goes here */
         it[n].row = s->row;
@@ -9508,6 +9543,8 @@ static void ui_pref_jump(int row)
     for (k = 0; k < n; k++)
         if (it[k].row == row)
             ui_pg_off = ui_pg_tgt = av_clip(it[k].y + it[k].h - view.h + 12, 0, FFMAX(total - view.h, 0));
+    if (ui_pg_tiles_on() && ui_is_tile_row(row))
+        ui_pg_off = ui_pg_tgt = 0.0;            /* v103u */
     ui_flash_row = row;
     ui_flash_t0 = av_gettime_relative();
 }
@@ -9681,6 +9718,36 @@ static void ui_prefs_draw(void)
         }
         k = last_k;
     }
+    if (ui_pg_tiles_on()) {                     /* v103u: the tiles */
+        static double nv[UI_PG_TILES];
+        static const int icon[UI_PG_TILES] = { UI_IC_EXPAND, UI_IC_FILE, UI_IC_HOME };
+        static const char *const name[UI_PG_TILES] = { "Fullscreen", "Layout", "Home button" };
+        int t, ar = av_clip(cfg_bar_r + 40, 0, 255), ag = av_clip(cfg_bar_g + 40, 0, 255), ab = av_clip(cfg_bar_b + 40, 0, 255);
+
+        for (t = 0; t < UI_PG_TILES; t++) {
+            SDL_Rect r = ui_pg_tile(&view, t);
+            int on = t == 0 ? cfg_fullscreen : t == 1 ? cfg_tabs : cfg_home && cfg_tabs;
+            int can = t != 2 || cfg_tabs;       /* the Home button needs tabs */
+            int hot = can && ui_pf_in(&r, ui_prefs_mx, ui_prefs_my) && ui_prefs_my >= body.y && ui_prefs_my < body.y + body.h;
+            int up = ui_nudge(&nv[t], hot, dt) / 2, cx = r.x + r.w / 2;
+            int a = !can ? 80 : hot ? 255 : 215, radius = (int)(18 * ui_round_k() + 0.5);
+            const char *state = t == 0 ? (on ? "On at start" : "Off at start") : t == 1 ? (on ? "Tabs" : "Classic") : on ? "On" : "Off";
+
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+            if (on)                             /* lit in the accent colour while on */
+                SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 70);
+            else
+                SDL_SetRenderDrawColor(renderer, 255, 255, 255, 17);
+            ui_rr_fill(&r, radius);
+            ui_rr_line(&r, radius, ui_flash(ui_tile_row[t]) > 0.0 ? 200 : 38);
+            if (ui_flash(ui_tile_row[t]) > 0.0)
+                ui_prefs_anim = 1;
+            ui_icon(icon[t], cx - 12, r.y + 24 - up, 24, on ? ar : 245, on ? ag : 245, on ? ab : 245, a);
+            ui_label_c(cx, r.y + 51 - up, name[t], 16, 245, 245, 245, a);
+            ui_label_c(cx, r.y + 70 - up, state, 13, 220, 220, 220, !can ? 80 : 170);
+        }
+    }
+
     for (k = 0; k < n; k++) {
         static const int pic[UI_PREF_ROWS] = { UI_IC_VOLUME, UI_IC_EYE, UI_IC_EXPAND, UI_IC_DROP,
                                                UI_IC_BOOKMARK, UI_IC_EXIT, UI_IC_MOUSE, UI_IC_FADE, UI_IC_MOON,
@@ -10040,6 +10107,20 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
                 ui_prefs_cat = cat;
                 ui_pg_off = ui_pg_tgt = 0.0;
                 ui_prefs_hover = -1;
+            }
+        } else if (ui_pg_tiles_on() && row < 0 && y >= p.y + UI_PREF_HEAD && y < view.y + view.h) {
+            int t;                              /* v103u: a click on a tile flips it */
+
+            ui_cp_blur();
+            for (t = 0; t < UI_PG_TILES; t++) {
+                SDL_Rect r = ui_pg_tile(&view, t);
+
+                if (ui_pf_in(&r, x, y)) {
+                    /* choice 1 is "on", except the layout row, where choice 0 is Tabs */
+                    int idx = t == 0 ? !cfg_fullscreen : t == 1 ? cfg_tabs : !cfg_home;
+
+                    ui_pref_choose(ui_tile_row[t], idx);
+                }
             }
         } else if (row == UI_ROW_BAR) {
             SDL_Rect q;
