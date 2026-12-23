@@ -1,5 +1,9 @@
 # Changelog
 
+## v103y
+- Preferences > Scroll action is three cards with icons (Seek, Volume, Navigate). The chosen card is lit, with a line
+  under the cards saying what scrolling does.
+
 ## v103x
 - The option sliders (Preferences cards and Sleep timer) are bars cut into segments, one for each option. Only the
   chosen segment is lit.
