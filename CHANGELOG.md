@@ -1,5 +1,17 @@
 # Changelog
 
+## v103z4
+
+- The glass darkens on its own over bright video.
+- Fixed the Auto-hide help text spilling out of its card.
+
+## v103z3
+
+- Compact preference rows that open their choices on click.
+- Labelled segmented sliders, with colour swatches for subtitle text.
+- Control bar editor moved into General.
+- Frostier glass and clearer icons.
+
 ## v103z2
 
 - Preferences grows with the window, so more settings show at once.

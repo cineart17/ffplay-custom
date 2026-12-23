@@ -1830,7 +1830,7 @@ static const Setting settings_table[] = {
       "Colors used in the colour picker lately (hex, newest first)" },
     { "bar_layout", ST_STR, cfg_bar_layout, 0, 0, 0, sizeof(cfg_bar_layout),
       "The control bar, left to right: prev, play, next, shuffle, repeat, elapsed, remaining, seek, skip-10 (any seconds, - or +), mute, vol, volnum. Empty = the default",
-      "Control bar", SC_BAR, 13 },
+      "Control bar", SC_GENERAL, 13 },
     { "remember_volume", ST_BOOL, &cfg_remember_volume, 1, 0, 1, 0,
       "1 = remember the volume between runs, 0 = always start at full volume",
       "Remember volume", SC_PLAYBACK, 4 },
@@ -6395,6 +6395,51 @@ static double ui_lg_lens = 0.0;                 /* how many pixels the rim bends
 static double ui_lg_fade = 1.0;                 /* the whole panel fades with this */
 static int ui_lg_rim = 0;                       /* 1 = a thin bright edge */
 
+/* v103z4 */
+static int ui_glass_boost(void)         /* extra tint, 0 to 110, when the picture behind the glass is bright */
+{
+    static Uint32 px[64 * 64];
+    static int64_t last = 0;
+    static double cur = 0.0, want = 0.0;
+    int64_t now = av_gettime_relative();
+    int w, h, x, y;
+
+    if (now - last > 250000 && ui_blur_tex[2] && !SDL_QueryTexture(ui_blur_tex[2], NULL, NULL, &w, &h)) {
+        SDL_Texture *old = SDL_GetRenderTarget(renderer);
+        SDL_Rect a;
+
+        a.w = FFMIN(w, 64);
+        a.h = FFMIN(h, 64);
+        last = now;
+        SDL_SetRenderTarget(renderer, ui_blur_tex[2]);
+        {                               /* nine samples spread over the picture */
+            double sum = 0.0;
+            int n = 0, i, j;
+
+            a.w = FFMIN(w, 8);
+            a.h = FFMIN(h, 8);
+            for (j = 0; j < 3; j++)
+                for (i = 0; i < 3; i++) {
+                    a.x = (w - a.w) * (i + 1) / 4;
+                    a.y = (h - a.h) * (j + 1) / 4;
+                    if (SDL_RenderReadPixels(renderer, &a, SDL_PIXELFORMAT_ARGB8888, px, 64 * 4))
+                        continue;
+                    for (y = 0; y < a.h; y++)
+                        for (x = 0; x < a.w; x++, n++) {
+                            Uint32 p = px[y * 64 + x];
+
+                            sum += 0.2126 * (p >> 16 & 255) + 0.7152 * (p >> 8 & 255) + 0.0722 * (p & 255);
+                        }
+                }
+            if (n)
+                want = av_clipd((sum / n - 90.0) / 110.0, 0.0, 1.0) * 110.0;
+        }
+        SDL_SetRenderTarget(renderer, old);
+    }
+    cur += (want - cur) * 0.12;         /* eased, so a scene cut does not flash */
+    return (int)(cur + 0.5);
+}
+
 static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, int shadow)
 {
     static const double depth[UI_LG_RINGS] = { -0.6, 0.2, 2.0, 5.0, 9.0, 15.0, 24.0 };    /* a sharp edge */
@@ -6405,6 +6450,7 @@ static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, 
     double lim = FFMIN(t->w, t->h) / 2.0 - 1.0, D;
     int k, j, c, i, ni = 0, nrim, nv = UI_LG_RINGS * UI_LG_NP;
 
+    ta = FFMIN(ta + ui_glass_boost(), 230);                                /* v103z4 */
     r = (int)(FFMIN(r, FFMIN(t->w, t->h) / 2) * ui_round_k() + 0.5);       /* v46 */
     if (shadow)
         ui_shadow(t, r);
@@ -8665,14 +8711,14 @@ static int ui_cp_mouse(const SDL_Rect *q, int x, int y)
 
 /* ----- the categories and the page ----- */
 static void ui_fit_text(char *s, int px, int max_w);        /* v90c: the category names are fitted */
-static const int ui_cat_ic[SC_N] = { UI_IC_GEAR, UI_IC_PLAY, UI_IC_FILE, UI_IC_EYE, UI_IC_DROP, UI_IC_SKIP };      /* v90c, v96b: General, Playback, Appearance, Colours, Control bar */
+static const int ui_cat_ic[SC_N] = { UI_IC_GEAR, UI_IC_PLAY, UI_IC_SUBS, UI_IC_EYE, UI_IC_DROP, UI_IC_SKIP };      /* v90c, v96b: General, Playback, Appearance, Colours, Control bar */
 
 static SDL_Rect ui_cat_rect(const SDL_Rect *p, int c)
 {
     SDL_Rect r = { 0, 0, 0, 0 };
-    int w = (p->w - 16) / (SC_N - 2);           /* v103r: a bar along the bottom; two categories live in the Theme panel */
+    int w = (p->w - 16) / (SC_N - 3);
 
-    if (c == SC_APPEARANCE || c == SC_COLOURS)
+    if (c == SC_APPEARANCE || c == SC_COLOURS || c == SC_BAR)
         return r;
     r.x = p->x + 8 + (c > SC_COLOURS ? c - 2 : c) * w;
     r.y = p->y + p->h - UI_PREF_FOOT + 3;
@@ -8841,6 +8887,8 @@ static int ui_pref_dots(int row)
         return 1;
     if (ui_pref_slider(row))
         return 0;                   /* a slider without fixed steps stays as it is */
+    if (row != 19 && row != 26 && row != 27)    /* v103z3 */
+        return 0;
     n = ui_pref_choices(row, names, store, &sel);
     return n >= 3 && n <= 10;
 }
@@ -8925,7 +8973,7 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
         it[n].y = y;
         it[n].h = s->row == UI_ROW_PICKER ? ui_cp_height(view->w - 2 * ui_pr_mg) :
                   s->row == UI_ROW_BAR ? ui_be_height(view->w - 2 * ui_pr_mg) :
-                  ui_pref_dots(s->row) ? (s->row == UI_CH_ROW || s->row == UI_FONT_ROW ? UI_CH_H : UI_DOT_H) : UI_PREF_ROW;
+                  ui_pref_dots(s->row) ? (s->row == UI_CH_ROW || s->row == UI_FONT_ROW ? UI_CH_H : s->row <= 1 ? UI_DOT_H : 84) : UI_PREF_ROW;
         y += it[n++].h;
     }
     *total = y + (ui_theme_mode ? 0 : 10);      /* v103q: air under the last card */
@@ -9769,10 +9817,10 @@ static void ui_prefs_draw(void)
         ui_col_pick(cfg_glassc, &gr, &gg, &gb);
         ui_ink_dark = 0;
         ui_lg_src = ui_blur_tex[2];             /* the heavier blur (1/8 size), as frosted glass */
-        ui_liquid(&p, 28, 22 + gr / 16, 24 + gg / 16, 28 + gb / 16, 85 + cfg_tint, 1);
+        ui_liquid(&p, 28, 22 + gr / 16, 24 + gg / 16, 28 + gb / 16, 55 + cfg_tint, 1);
         ui_lg_src = NULL;
         ui_ink_dark = ink;
-        ui_rr_line(&p, (int)(28 * ui_round_k() + 0.5), 46);
+        ui_rr_line(&p, (int)(28 * ui_round_k() + 0.5), 85);
     }
 
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -9878,7 +9926,7 @@ static void ui_prefs_draw(void)
     }
     if (ui_pg_tiles_on()) {                     /* v103u: the tiles */
         static double nv[UI_PG_TILES];
-        static const int icon[UI_PG_TILES] = { UI_IC_EXPAND, UI_IC_FILE, UI_IC_HOME };
+        static const int icon[UI_PG_TILES] = { UI_IC_EXPAND, UI_IC_GRID, UI_IC_HOME };
         static const char *const name[UI_PG_TILES] = { "Fullscreen", "Layout", "Home button" };
         int t, ar = av_clip(cfg_bar_r + 40, 0, 255), ag = av_clip(cfg_bar_g + 40, 0, 255), ab = av_clip(cfg_bar_b + 40, 0, 255);
 
@@ -10001,25 +10049,49 @@ static void ui_prefs_draw(void)
                 ui_label(x0, top + UI_CH_TOP + UI_CH_BOX + 17, text, 13, 220, 220, 220, 180);
                 continue;
             }
-            ui_dots(x0, x1, top + 50, nd, sel);
-            {                                   /* v103z: what the two ends stand for */
+            {                                   /* v103z3 */
+                static const int sw[5][3] = { { 255, 255, 255 }, { 255, 226, 64 }, { 110, 225, 255 }, { 130, 240, 140 }, { 255, 150, 200 } };
                 const char *names[10];
-                char store[10][32], lo[32], hi[32];
-                int unused;
+                char store[10][32], lab[32];
+                int m, unused, radius = (int)(17 * ui_round_k() + 0.5);
+                SDL_Rect tr = { x0, top + 37, x1 - x0, 32 };
 
-                if (i == 0) {                   /* volume step */
-                    snprintf(lo, sizeof(lo), "%d", ui_vol_steps[0]);
-                    snprintf(hi, sizeof(hi), "%d", ui_vol_steps[nd - 1]);
-                } else {
+                if (i != 0)
                     ui_pref_choices(i, names, store, &unused);
-                    snprintf(lo, sizeof(lo), "%s", names[0]);
-                    snprintf(hi, sizeof(hi), "%s", names[nd - 1]);
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
+                ui_rr_fill(&tr, radius);
+                for (m = 0; m < nd; m++) {
+                    int l = x0 + m * tr.w / nd, w = x0 + (m + 1) * tr.w / nd - l;
+                    SDL_Rect c = { l + 3, tr.y + 3, w - 6, tr.h - 6 };
+                    int on = m == sel;
+
+                    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                    if (on) {
+                        SDL_SetRenderDrawColor(renderer, 255, 255, 255, i == 27 ? 80 : 225);
+                        ui_rr_fill(&c, radius);
+                    }
+                    if (i == 27) {              /* a round swatch for each colour */
+                        SDL_Rect dot = { l + w / 2 - 8, tr.y + 8, 16, 16 };
+
+                        SDL_SetRenderDrawColor(renderer, m < 5 ? sw[m][0] : cfg_bar_r, m < 5 ? sw[m][1] : cfg_bar_g,
+                                               m < 5 ? sw[m][2] : cfg_bar_b, 255);
+                        ui_pill(&dot);
+                        ui_rr_line(&dot, 8, 120);
+                    } else {
+                        if (i == 0)
+                            snprintf(lab, sizeof(lab), "%d", ui_vol_steps[m]);
+                        else
+                            snprintf(lab, sizeof(lab), "%s", names[m]);
+                        ui_fit_text(lab, 13, w - 8);
+                        ui_label_c(l + w / 2, tr.y + 16, lab, 13, on ? 30 : 245, on ? 30 : 245, on ? 35 : 245, 255);
+                    }
                 }
-                ui_label(x0, top + 69, lo, 12, 220, 220, 220, 140);
-                ui_label(x1 - ui_text_width(hi, 12), top + 69, hi, 12, 220, 220, 220, 140);
             }
-            ui_fit_text(text, 13, x1 - x0);
-            ui_label(x0, top + 90, text, 13, 220, 220, 220, 180);
+            if (i == 0) {
+                ui_fit_text(text, 13, x1 - x0);
+                ui_label(x0, top + 90, text, 13, 220, 220, 220, 180);
+            }
             continue;
         }
         if (i == ui_pref_sub && !ui_theme_mode) {       /* v103r: the choices, a line each; a tick on the one that is on */
