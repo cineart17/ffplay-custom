@@ -1,5 +1,11 @@
 # Changelog
 
+## v103z2
+
+- Preferences grows with the window, so more settings show at once.
+- Short windows get a smaller header and an icon-only category bar.
+- Help text is no longer shown twice.
+
 ## v103z
 - Auto-hide duration is a short smooth slider, like the volume bar.
 - Segmented bars (Preferences and Sleep timer) name their two ends.
