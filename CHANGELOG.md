@@ -1,5 +1,9 @@
 # Changelog
 
+## v103t
+- The right-click menu has Repeat (left of Previous) and Shuffle (right of Next). Both light up in the bar colour
+  while on, and the menu stays open when clicked.
+
 ## v103s
 - The right-click menu is one card: a header (thumbnail, title, time, Media Info), tiles for Open, Queue, PiP and Playback,
   rows that fit what is playing (Subtitles for video, Lyrics for songs), and previous / pause / next.

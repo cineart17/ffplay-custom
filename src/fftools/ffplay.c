@@ -4636,7 +4636,10 @@ static void ui_pick_start_zenity(int item)
 #define UI_ROW_PAUSE  13
 #define UI_ROW_NEXT   14
 #define UI_ROW_BACK   15
-#define UI_ROW_N      16
+#define UI_ROW_SHUF   16        /* v103t: the two ends of the transport row */
+#define UI_ROW_REP    17
+#define UI_ROW_N      18
+#define UI_CARD_SIDE  44        /* v103t: the width of the repeat and shuffle buttons */
 
 static double ui_card_dir = 0.0;        /* v103s: the side the next view slides in from */
 static int64_t ui_card_t0 = 0;
@@ -10833,6 +10836,8 @@ static void ui_menu_layout(int ww, int wh, UiMenuLay *l)
         ui_menu_add(l, UI_ROW_PREV, UI_MK_TR, x + w / 2 - 100, y, 56, tr);
         ui_menu_add(l, UI_ROW_PAUSE, UI_MK_TR, x + w / 2 - tr / 2, y, tr, tr);
         ui_menu_add(l, UI_ROW_NEXT, UI_MK_TR, x + w / 2 + 44, y, 56, tr);
+        ui_menu_add(l, UI_ROW_REP, UI_MK_TR, x, y, UI_CARD_SIDE, tr);                          /* v103t */
+        ui_menu_add(l, UI_ROW_SHUF, UI_MK_TR, x + w - UI_CARD_SIDE, y, UI_CARD_SIDE, tr);      /* v103t */
     }
 }
 
@@ -14581,10 +14586,19 @@ static void ui_menu_card(int ww, int wh)
                     ui_icon(paused ? UI_IC_T_PLAY : UI_IC_T_PAUSE, cx - 11, c.y + c.h / 2, 22, 24, 26, 32, 255);
                     ui_ink_dark = keep;
                 }
+            } else if (id == UI_ROW_SHUF || id == UI_ROW_REP) {     /* v103t */
+                int on = id == UI_ROW_SHUF ? q_shuffle != 0 : q_repeat != 0;
+                int icon = id == UI_ROW_SHUF ? UI_IC_SHUFFLE : q_repeat == 2 ? UI_IC_REPEAT1 : UI_IC_REPEAT;
+
+                ui_icon(icon, cx - 14, cy - nud / 2, 28, on ? ar : 235, on ? ag : 235, on ? ab : 235,
+                        on || hot ? 255 : 150);
+                if (hot)
+                    ui_tip(&r, id == UI_ROW_SHUF ? (q_shuffle ? "Shuffle: on" : "Shuffle: off") :
+                           q_repeat == 2 ? "Repeat: one" : q_repeat ? "Repeat: all" : "Repeat: off");
             } else {
                 ui_icon(id == UI_ROW_PREV ? UI_IC_T_PREV : UI_IC_T_NEXT, cx - 13, cy - nud / 2, 26, 245, 245, 245, a);
             }
-            if (hot)
+            if (hot && id != UI_ROW_SHUF && id != UI_ROW_REP)
                 ui_tip(&r, id == UI_ROW_PREV ? "Previous  P" : id == UI_ROW_NEXT ? "Next  N" : paused ? "Play  Space" : "Pause  Space");
         } else {
             static const int ic[UI_ROW_N] = { UI_IC_OPEN, UI_IC_QUEUE, UI_IC_INFO, UI_IC_POWER, UI_IC_PLAY, UI_IC_CLOCK, UI_IC_PIP,
@@ -14705,6 +14719,12 @@ static void ui_menu_action(VideoState *is, int item)
     case UI_ROW_PAUSE:
         if (is)
             toggle_pause(is);
+        return;
+    case UI_ROW_SHUF:                               /* v103t */
+        queue_set_shuffle(!q_shuffle);
+        return;
+    case UI_ROW_REP:                                /* v103t: off, all, one */
+        q_repeat = (q_repeat + 1) % 3;
         return;
     case UI_ROW_PREV:
     case UI_ROW_NEXT:
