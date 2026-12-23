@@ -1,5 +1,10 @@
 # Changelog
 
+## v103w
+- Preferences: settings with fixed options (auto-hide duration, volume step, scroll action and others) are cards with
+  a title, a dotted slider and a line about the chosen dot.
+- Playback panel: the Sleep timer uses the same dots, with a line saying what it will do.
+
 ## v103v
 - Right-click menu: the playback controls are right under the header. Preferences and Quit (or Close tab) are two
   boxes side by side at the bottom.
