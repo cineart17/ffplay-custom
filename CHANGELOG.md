@@ -1,5 +1,9 @@
 # Changelog
 
+## v105f
+- Swipes follow the fingers: the card slides off and shows where you are going; short swipes spring back.
+- A swipe only counts when it starts over the panel.
+
 ## v105e
 - Subtitle position picked from small screen cards; colour swatches close together.
 - A two-finger swipe right goes back in panels, Preferences and the file picker.
