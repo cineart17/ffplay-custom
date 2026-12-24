@@ -1,5 +1,11 @@
 # Changelog
 
+## v105k
+
+- Smoother slides: pages and cards glide after the fingers and settle with a soft spring.
+- A card swiped away now fades as it leaves, and fades back if the swipe is reversed.
+- Clicking a folder in the picker sidebar slides the file list.
+
 ## v105j
 
 - Clicking a category in the Preferences pill slides the pages, like a swipe.
