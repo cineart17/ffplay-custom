@@ -9037,7 +9037,8 @@ static void ui_pg_sb_to(const SDL_Rect *view, int y)
 
 /* v103: every size of the Theme panel */
 #define UI_TH_W     600                 /* width */
-#define UI_TH_HEAD  150                 /* title, themes, "Backdrops" and its choices */
+#define UI_TH_HEAD  92                  /* title, then "Backdrops" with its choices: v103z7 */
+#define UI_TH_LBL   92                  /* room for the word "Backdrops" */
 #define UI_TH_BD    7
 #define UI_TH_BDW   84                  /* width of one backdrop choice */
 #define UI_TH_ARW   22                  /* room for a chevron at each side */
@@ -9045,40 +9046,6 @@ static void ui_pg_sb_to(const SDL_Rect *view, int y)
 #define UI_TH_MG    14
 #define UI_TH_EDGE  8                   /* gap to the window's edges */
 #define UI_TH_TOP   34                  /* just under the top bar (its height is 30) */
-#define UI_TH_N     4
-
-typedef struct { const char *name; int accent, glass, tint; } UiTheme;      /* colours only */
-static const UiTheme ui_themes[UI_TH_N] = {
-    { "Rose",     0xF08CB4, -1,       50 },
-    { "Mono",     0xBEBEBE, 0x202020, 55 },
-    { "Midnight", 0x4C6FE0, 0x16204A, 65 },
-    { "Teal",     0x4ED6B0, 0x103C3A, 50 },
-};
-static double ui_th_pop[UI_TH_N];
-
-static int ui_theme_is(int i)           /* the values shown now are this preset's (none = custom) */
-{
-    const UiTheme *t = &ui_themes[i];
-
-    return ((cfg_bar_r << 16) | (cfg_bar_g << 8) | cfg_bar_b) == t->accent && cfg_seekc < 0 && cfg_volc < 0 &&
-           cfg_glassc == t->glass && cfg_tint == t->tint && !cfg_solid;
-}
-
-static void ui_theme_apply(int i)
-{
-    const UiTheme *t = &ui_themes[i];
-
-    cfg_bar_r = (t->accent >> 16) & 255;
-    cfg_bar_g = (t->accent >> 8) & 255;
-    cfg_bar_b = t->accent & 255;
-    cfg_seekc = cfg_volc = -1;
-    cfg_glassc = t->glass;
-    cfg_tint = t->tint;
-    cfg_solid = 0;
-    ui_cp_last = -2;                    /* the picker reads the new colour */
-    settings_save();
-}
-
 #define UI_TH_DOT   5.0f                /* v103b: the preset's dot: radius */
 #define UI_TH_DOTX  11                  /* its centre, from the chip's left edge */
 #define UI_TH_DOTGAP 8                  /* the name moves right by this */
@@ -9115,24 +9082,14 @@ static void ui_theme_dot(float cx, float cy, float rad, int rgb)
     SDL_RenderGeometry(renderer, NULL, v, 1 + 2 * UI_TH_SEG, idx, k);
 }
 
-static SDL_Rect ui_theme_chip(const SDL_Rect *p, int i)
-{
-    SDL_Rect r;
-
-    r.w = (p->w - 2 * UI_TH_MG) / UI_TH_N;
-    r.x = p->x + UI_TH_MG + i * r.w;
-    r.y = p->y + 44;
-    r.h = 32;
-    return r;
-}
-
 static const char *const ui_bd_name[UI_TH_BD] = { "Snow", "Bokeh", "Stars", "Rain", "Fireflies", "Ripples", "None" };
 static const int ui_bd_val[UI_TH_BD] = { 1, 2, 3, 4, 5, 6, 8 };     /* v103k: what settings.conf holds for each */
 static double ui_bd_x, ui_bd_to;        /* how far the choices are scrolled: shown, and where it is heading */
 
 static SDL_Rect ui_theme_strip(const SDL_Rect *p)       /* the window the choices scroll in */
 {
-    SDL_Rect r = { p->x + UI_TH_MG + UI_TH_ARW, p->y + 108, p->w - 2 * (UI_TH_MG + UI_TH_ARW), 32 };
+    SDL_Rect r = { p->x + UI_TH_MG + UI_TH_LBL + UI_TH_ARW, p->y + 48,
+                   p->w - 2 * (UI_TH_MG + UI_TH_ARW) - UI_TH_LBL, 32 };
 
     return r;
 }
@@ -10343,19 +10300,6 @@ static void ui_prefs_draw(void)
     SDL_RenderSetClipRect(renderer, NULL);
     if (ui_theme_mode) {                        /* v103: title and presets */
         ui_label(p.x + UI_TH_MG, p.y + 24, "Theme", ui_pr_tpx, 245, 245, 245, 255);
-        for (i = 0; i < UI_TH_N; i++) {
-            SDL_Rect r = ui_theme_chip(&p, i);
-            int mv = 0, on = ui_theme_is(i), px = r.w < 110 ? 12 : 16;
-            double pe = ui_pop_step(&ui_th_pop[i], ui_pf_in(&r, ui_prefs_mx, ui_prefs_my), dt, &mv);
-            int w = 215 + (int)(40 * pe);
-
-            if (mv)
-                ui_prefs_anim = 1;
-            ui_theme_dot(r.x + UI_TH_DOTX, r.y + r.h / 2.0f, UI_TH_DOT + (float)pe, ui_themes[i].accent);
-            ui_label_cs(r.x + r.w / 2 + UI_TH_DOTGAP, r.y + r.h / 2, ui_themes[i].name, px,
-                        on ? av_clip(cfg_bar_r + 40, 0, 255) : w, on ? av_clip(cfg_bar_g + 40, 0, 255) : w,
-                        on ? av_clip(cfg_bar_b + 40, 0, 255) : w, on ? 255 : 165 + (int)(90 * pe), 1.0 + 0.15 * pe);
-        }
         {                                       /* the Backdrops row */
             SDL_Rect s = ui_theme_strip(&p);
             double max = ui_theme_bd_max(&p);
@@ -10366,7 +10310,7 @@ static void ui_prefs_draw(void)
                 ui_prefs_anim = 1;
             else
                 ui_bd_x = ui_bd_to;
-            ui_label(p.x + UI_TH_MG, p.y + 94, "Backdrops", 16, 245, 245, 245, 180);
+            ui_label(p.x + UI_TH_MG, p.y + 64, "Backdrops", 16, 245, 245, 245, 180);
             SDL_RenderSetClipRect(renderer, &s);
             for (i = 0; i < UI_TH_BD; i++) {
                 SDL_Rect r = ui_theme_bd(&p, i);
@@ -10446,12 +10390,6 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
             int t;
 
             ui_cp_blur();
-            for (t = 0; t < UI_TH_N; t++) {
-                SDL_Rect r = ui_theme_chip(&p, t);
-
-                if (ui_pf_in(&r, x, y))
-                    ui_theme_apply(t);
-            }
             {
                 SDL_Rect s = ui_theme_strip(&p);
 

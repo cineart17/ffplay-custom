@@ -1,5 +1,10 @@
 # Changelog
 
+## v103z7
+
+- Theme panel: the four presets are gone.
+- Backdrops and its choices share one row.
+
 ## v103z6
 
 - Auto-hide duration and Scroll action are two side by side cards in General.
