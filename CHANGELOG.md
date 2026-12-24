@@ -1,5 +1,9 @@
 # Changelog
 
+## v103z12
+
+- The Preferences header (back, title, search) and the category bar float as liquid glass, and settings scroll behind them.
+
 ## v103z11
 
 - Preferences cards rearranged: title, switch and state on the left with a large icon on the right; the auto-hide bar sits beside a boxed clock icon.

@@ -7914,6 +7914,87 @@ static SDL_Rect ui_pg_view(const SDL_Rect *p);
 #define UI_PG_INSET 12                          /* v90c: the page starts this far under the top edge of the panel (the corner is round); its first row is under the header */
 static double ui_ps_t = 0.0;                    /* v90c: the search pill: 0 = only its icon, 1 = grown */
 
+/* v103z12: the floating pieces of Preferences. ui_pr_fb = the blur of the panel as drawn so far, rows and all */
+static SDL_Texture *ui_pr_fb = NULL;
+#define UI_PR_SHRINK 5          /* how much the picture is shrunk: that is the blur */
+
+/* Blur what is on the screen under the header and the bar. Only those two strips are read back. */
+static void ui_pr_grab(const SDL_Rect *p)
+{
+    static SDL_Texture *tex;
+    static SDL_Renderer *made_for;
+    static Uint32 *full, *small;
+    static int tw, th;
+    int w = ui_gw / UI_PR_SHRINK, h = ui_gh / UI_PR_SHRINK, s;
+
+    ui_pr_fb = NULL;
+    if (w < 8 || h < 8)
+        return;
+    if (!tex || made_for != renderer || tw != w || th != h) {
+        if (tex && made_for == renderer)
+            SDL_DestroyTexture(tex);
+        av_freep(&full);
+        av_freep(&small);
+        tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
+        full = av_malloc_array(ui_gw, 4 * (size_t)ui_gh);
+        small = av_malloc_array(w, 4 * (size_t)h);
+        made_for = renderer;
+        tw = w;
+        th = h;
+        if (!tex || !full || !small)
+            return;
+        memset(small, 0, 4 * (size_t)w * h);
+        SDL_UpdateTexture(tex, NULL, small, w * 4);
+        SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
+    }
+    if (!full || !small)
+        return;
+    for (s = 0; s < 2; s++) {
+        int top = s ? p->y + p->h - UI_PREF_FOOT : p->y, high = s ? UI_PREF_FOOT : UI_PREF_HEAD;
+        int x0 = av_clip(p->x / UI_PR_SHRINK, 0, w - 1), y0 = av_clip(top / UI_PR_SHRINK, 0, h - 1);
+        int x1 = av_clip((p->x + p->w) / UI_PR_SHRINK + 1, x0 + 1, w);
+        int y1 = av_clip((top + high) / UI_PR_SHRINK + 1, y0 + 1, h);
+        SDL_Rect from = { x0 * UI_PR_SHRINK, y0 * UI_PR_SHRINK, (x1 - x0) * UI_PR_SHRINK, (y1 - y0) * UI_PR_SHRINK };
+        SDL_Rect to = { x0, y0, x1 - x0, y1 - y0 };
+        int x, y, i, j;
+
+        if (SDL_RenderReadPixels(renderer, &from, SDL_PIXELFORMAT_ARGB8888, full, from.w * 4))
+            return;
+        for (y = 0; y < to.h; y++)
+            for (x = 0; x < to.w; x++) {
+                unsigned r = 0, g = 0, b = 0, n = UI_PR_SHRINK * UI_PR_SHRINK;
+
+                for (j = 0; j < UI_PR_SHRINK; j++)
+                    for (i = 0; i < UI_PR_SHRINK; i++) {
+                        Uint32 c = full[(y * UI_PR_SHRINK + j) * from.w + x * UI_PR_SHRINK + i];
+
+                        r += c >> 16 & 255;
+                        g += c >> 8 & 255;
+                        b += c & 255;
+                    }
+                small[y * to.w + x] = 0xff000000u | r / n << 16 | g / n << 8 | b / n;
+            }
+        SDL_UpdateTexture(tex, &to, small, to.w * 4);
+    }
+    ui_pr_fb = tex;
+}
+static void ui_rr_line(const SDL_Rect *t, int r, int alpha);
+
+static void ui_pr_glass(const SDL_Rect *t)
+{
+    if (cfg_solid) {                            /* Solid: a plain fill, so rows do not show through the text */
+        int r, g, b;
+
+        ui_solid_fill(&r, &g, &b);
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(renderer, r, g, b, 250);
+        ui_pill(t);
+        ui_rr_line(t, (int)(t->h / 2 * ui_round_k() + 0.5), 60);
+        return;
+    }
+    ui_float_glass(t, ui_pr_fb, 255, 0);
+}
+
 /* v90b: a floating pill for a panel (the panels are drawn straight on the window, so it is a smoked, frosted pill, not a blurred one) */
 static void ui_pnl_pill(const SDL_Rect *t, int hot, int focus)
 {
@@ -7983,9 +8064,13 @@ static void ui_ps_draw(const SDL_Rect *p)
     ui_ink_dark = 0;                            /* the pill is smoked: white text on it, in Solid too */
     ui_ps_geom(p, &box, &xb);
     cy = box.y + box.h / 2;
-    SDL_SetRenderDrawColor(renderer, 26, 29, 36, (int)(255.0 * av_clipd(ui_ps_t * 4.0, 0.0, 1.0)));
-    ui_pill(&box);                              /* solid underneath once it grows, so the rows behind do not show through */
-    ui_pnl_pill(&box, ui_pf_in(&box, ui_prefs_mx, ui_prefs_my), ui_ps_focus);
+    if (!ui_theme_mode && ui_ps_t < 0.01) {     /* v103z12 */
+        ui_pr_glass(&box);
+    } else {
+        SDL_SetRenderDrawColor(renderer, 26, 29, 36, (int)(255.0 * av_clipd(ui_ps_t * 4.0, 0.0, 1.0)));
+        ui_pill(&box);                          /* solid underneath once it grows, so the rows behind do not show through */
+        ui_pnl_pill(&box, ui_pf_in(&box, ui_prefs_mx, ui_prefs_my), ui_ps_focus);
+    }
     if (on)
         ui_ib_add(&box);
     {                                           /* v103p2: the closed pill is a button */
@@ -8761,14 +8846,14 @@ static const int ui_cat_ic[SC_N] = { UI_IC_GEAR, UI_IC_PLAY, UI_IC_SUBS, UI_IC_E
 static SDL_Rect ui_cat_rect(const SDL_Rect *p, int c)
 {
     SDL_Rect r = { 0, 0, 0, 0 };
-    int w = (p->w - 16) / (SC_N - 3);
+    int w = (p->w - 28) / (SC_N - 3);           /* v103z12: inside the floating bar */
 
     if (c == SC_APPEARANCE || c == SC_COLOURS || c == SC_BAR)
         return r;
-    r.x = p->x + 8 + (c > SC_COLOURS ? c - 2 : c) * w;
+    r.x = p->x + 14 + (c > SC_COLOURS ? c - 2 : c) * w;
     r.y = p->y + p->h - UI_PREF_FOOT + 3;
     r.w = w;
-    r.h = UI_PREF_FOOT - 6;
+    r.h = UI_PREF_FOOT - 12;
     return r;
 }
 
@@ -9783,7 +9868,7 @@ static void ui_pref_jump(int row)
 
 static void ui_prefs_draw(void)
 {
-    SDL_Rect p, view, body;
+    SDL_Rect p, view, body, pane;
     UiPgItem it[16];
     int ww, wh, i, k, cy, n, total, c;
     double dt, wt;
@@ -9850,59 +9935,6 @@ static void ui_prefs_draw(void)
     }
 
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    if (!ui_theme_mode) {                       /* v103r: the header: back, the page name, a line under it */
-        int bs = FFMIN(40, UI_PREF_HEAD - 10), tx, room, tpx = ui_pr_tpx;
-        SDL_Rect back = { p.x + 18, p.y + (UI_PREF_HEAD - bs) / 2, bs, bs };
-        const char *tt = ui_pref_head_title(&p), *under = "Preferences";
-        char line[128];
-
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pf_in(&back, ui_prefs_mx, ui_prefs_my) ? 40 : 18);
-        ui_pill(&back);
-        ui_rr_line(&back, ui_round_k() > 0.5 ? bs / 2 : (int)(bs * ui_round_k()), 40);
-        ui_ib_add(&back);
-        ui_angle(back.x + bs / 2 - 1, back.y + bs / 2, -1, 235);
-        tx = back.x + bs + 14;
-        room = p.x + p.w - ui_pr_mg - 52 - tx;
-        while (tpx > 14 && ui_text_width(tt, tpx) > room)
-            tpx--;
-        if (ui_prefs_hover >= 0 && ui_prefs_hover < UI_PREF_ROWS && ui_pref_hint[ui_prefs_hover][0] && ui_pref_sub < 0 && !ui_pref_dots(ui_prefs_hover))
-            under = ui_pref_hint[ui_prefs_hover];       /* the help of the row under the mouse */
-        snprintf(line, sizeof(line), "%s", under);
-        ui_fit_text(line, 13, FFMAX(room, 40));
-        if (UI_PREF_HEAD >= 52) {
-            ui_label(tx, p.y + UI_PREF_HEAD / 2 - 9, tt, tpx, 245, 245, 245, 255);
-            ui_label(tx, p.y + UI_PREF_HEAD / 2 + 13, line, 13, 220, 220, 220, 170);
-        } else
-            ui_label(tx, p.y + UI_PREF_HEAD / 2, tt, tpx, 245, 245, 245, 255);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 40);
-        SDL_RenderDrawLine(renderer, p.x + 1, p.y + p.h - UI_PREF_FOOT, p.x + p.w - 2, p.y + p.h - UI_PREF_FOOT);
-    }
-    for (c = 0; c < SC_N && !ui_theme_mode; c++) {      /* v103r: the categories, along the bottom */
-        SDL_Rect r = ui_cat_rect(&p, c), mark;
-        int on, hot, nud, big;
-
-        if (!r.w)
-            continue;
-        on = c == ui_prefs_cat && !ui_ps_q[0];
-        hot = c == ui_prefs_cat_hover;
-        nud = ui_nudge(&ui_cat_nud[c & 15], hot, dt) / 2;
-        big = UI_PREF_FOOT >= 60;               /* room for the name under the icon */
-        mark.w = 42;
-        mark.h = FFMIN(28, r.h);
-        mark.x = r.x + (r.w - mark.w) / 2 + nud;
-        mark.y = big ? r.y + 6 : r.y + (r.h - mark.h) / 2;
-        if (on) {
-            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, UI_SEL_A);    /* v103z11 */
-            ui_pill(&mark);
-        }
-        if (on)
-            ui_icon(ui_cat_ic[c], mark.x + 13, mark.y + mark.h / 2, 16, 255, 255, 255, 255);
-        else
-            ui_icon(ui_cat_ic[c], mark.x + 13, mark.y + mark.h / 2, 16, 245, 245, 245, hot ? 255 : 200);
-        if (big)
-            ui_label_c(r.x + r.w / 2 + nud, r.y + r.h - 11, ui_cat_name[c], 13, 245, 245, 245, on || hot ? 255 : 180);
-    }
-
     n = ui_pg_build(&view, it, 16, &total);     /* the page: it scrolls when it is taller than the room */
     ui_pg_max = FFMAX(total - view.h, 0);
     ui_pg_total = total;
@@ -9919,7 +9951,12 @@ static void ui_prefs_draw(void)
         body.y = p.y + UI_PREF_HEAD;
         body.h = p.h - UI_PREF_HEAD - UI_PREF_FOOT;
     }
-    SDL_RenderSetClipRect(renderer, &body);
+    pane = body;
+    if (!ui_theme_mode) {                       /* v103z12: the whole panel, under the header and the bar */
+        pane.y = p.y + 3;
+        pane.h = p.h - 6;
+    }
+    SDL_RenderSetClipRect(renderer, &pane);
     for (k = 0; k < n && !ui_theme_mode; k++) {        /* v103q: the cards, under the rows */
         int last_k = k, top, bot, m;
         SDL_Rect card;
@@ -10076,7 +10113,7 @@ static void ui_prefs_draw(void)
 
         i = it[k].row;
         cy = ui_pg_ccy(&view, &it[k]);          /* v97 */
-        if (cy + it[k].h / 2 < view.y || cy - it[k].h / 2 > view.y + view.h)
+        if (cy + it[k].h / 2 < p.y || cy - it[k].h / 2 > p.y + p.h)
             continue;                           /* scrolled out of sight */
         if (ui_pref_dots(i)) {                  /* v103w: title, dots, description */
             char text[160];
@@ -10376,23 +10413,82 @@ static void ui_prefs_draw(void)
                                 (int)((165 + 90 * pe) * vis), sc);
             }
             if (scr)
-                SDL_RenderSetClipRect(renderer, &body);
+                SDL_RenderSetClipRect(renderer, &pane);
         }
     }
     SDL_RenderSetClipRect(renderer, NULL);
-    if (!ui_theme_mode) {                       /* v103z11: rows fade out under the header and above the bottom bar */
-        int f, high = 24;
+    if (!ui_theme_mode) {                       /* v103z12 */
+        ui_pr_fb = NULL;
+        if (!cfg_solid)
+            ui_pr_grab(&p);
+        if (!ui_theme_mode) {                       /* v103r: the header: back, the page name, a line under it */
+            int bs = FFMIN(40, UI_PREF_HEAD - 10), tx, room, tpx = ui_pr_tpx;
+            SDL_Rect back = { p.x + 18, p.y + (UI_PREF_HEAD - bs) / 2, bs, bs };
+            const char *tt = ui_pref_head_title(&p), *under = "Preferences";
+            char line[128];
 
-        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        for (f = 0; f < high; f++) {
-            int al = 170 * (high - f) * (high - f) / (high * high);
+            ui_pr_glass(&back);
+            if (ui_pf_in(&back, ui_prefs_mx, ui_prefs_my)) {
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(renderer, 255, 255, 255, 30);
+                ui_pill(&back);
+            }
+            ui_ib_add(&back);
+            ui_angle(back.x + bs / 2 - 1, back.y + bs / 2, -1, 235);
+            tx = back.x + bs + 14;
+            room = p.x + p.w - ui_pr_mg - 52 - tx;
+            while (tpx > 14 && ui_text_width(tt, tpx) > room)
+                tpx--;
+            if (ui_prefs_hover >= 0 && ui_prefs_hover < UI_PREF_ROWS && ui_pref_hint[ui_prefs_hover][0] && ui_pref_sub < 0 && !ui_pref_dots(ui_prefs_hover))
+                under = ui_pref_hint[ui_prefs_hover];       /* the help of the row under the mouse */
+            snprintf(line, sizeof(line), "%s", under);
+            ui_fit_text(line, 13, FFMAX(room, 40));
+            {                                       /* v103z12: a glass capsule as wide as the words */
+                int tw = ui_text_width(tt, tpx), lw = UI_PREF_HEAD >= 52 ? ui_text_width(line, 13) : 0;
+                SDL_Rect cap = { tx - 8, back.y - 4, FFMIN(FFMAX(tw, lw) + 32, room + 16), bs + 8 };
 
-            SDL_SetRenderDrawColor(renderer, 0, 0, 0, al);
-            if (ui_pg_off > 0.5)
-                SDL_RenderDrawLine(renderer, body.x + 2, body.y + f, body.x + body.w - 3, body.y + f);
-            if (ui_pg_off < ui_pg_max - 0.5)
-                SDL_RenderDrawLine(renderer, body.x + 2, body.y + body.h - 1 - f, body.x + body.w - 3, body.y + body.h - 1 - f);
+                if (UI_PREF_HEAD >= 68)
+                    cap.y = back.y - 6, cap.h = bs + 12;
+                ui_pr_glass(&cap);
+                tx += 8;
+            }
+            if (UI_PREF_HEAD >= 52) {
+                ui_label(tx, p.y + UI_PREF_HEAD / 2 - 9, tt, tpx, 245, 245, 245, 255);
+                ui_label(tx, p.y + UI_PREF_HEAD / 2 + 13, line, 13, 220, 220, 220, 170);
+            } else
+                ui_label(tx, p.y + UI_PREF_HEAD / 2, tt, tpx, 245, 245, 245, 255);
+            if (UI_PREF_FOOT > 0) {                 /* v103z12: the bar the categories sit on floats */
+                SDL_Rect dock = { p.x + 14, p.y + p.h - UI_PREF_FOOT + 1, p.w - 28, UI_PREF_FOOT - 9 };
+
+                ui_pr_glass(&dock);
+            }
         }
+        for (c = 0; c < SC_N && !ui_theme_mode; c++) {      /* v103r: the categories, along the bottom */
+            SDL_Rect r = ui_cat_rect(&p, c), mark;
+            int on, hot, nud, big;
+
+            if (!r.w)
+                continue;
+            on = c == ui_prefs_cat && !ui_ps_q[0];
+            hot = c == ui_prefs_cat_hover;
+            nud = ui_nudge(&ui_cat_nud[c & 15], hot, dt) / 2;
+            big = UI_PREF_FOOT >= 60;               /* room for the name under the icon */
+            mark.w = 42;
+            mark.h = FFMIN(28, r.h);
+            mark.x = r.x + (r.w - mark.w) / 2 + nud;
+            mark.y = big ? r.y + 6 : r.y + (r.h - mark.h) / 2;
+            if (on) {
+                SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, UI_SEL_A);    /* v103z11 */
+                ui_pill(&mark);
+            }
+            if (on)
+                ui_icon(ui_cat_ic[c], mark.x + 13, mark.y + mark.h / 2, 16, 255, 255, 255, 255);
+            else
+                ui_icon(ui_cat_ic[c], mark.x + 13, mark.y + mark.h / 2, 16, 245, 245, 245, hot ? 255 : 200);
+            if (big)
+                ui_label_c(r.x + r.w / 2 + nud, r.y + r.h - 11, ui_cat_name[c], 13, 245, 245, 245, on || hot ? 255 : 180);
+        }
+
     }
     if (ui_theme_mode) {                        /* v103: title and presets */
         ui_label(p.x + UI_TH_MG, p.y + 24, "Theme", ui_pr_tpx, 245, 245, 245, 255);
