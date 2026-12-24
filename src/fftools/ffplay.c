@@ -268,6 +268,7 @@ typedef struct VideoState {
     double tempo_now;           /* v93: the speed of the audio that plays now (the clocks run at this speed) */
     int eq_has;                 /* v101: which of the ten bands are in the graph (a bit each; a band above half the sample rate is left out) */
     int eq_rev;                 /* v101: the gains the graph has were the ones of this count (ui_eq_rev) */
+    int norm_built, norm_dyn;   /* v104: the graph has normalizing in it; it is dynaudnorm (holds sound back) */
     int eq_built;               /* v101: 1 = the graph was built with the equaliser in it */
     struct AudioParams audio_src;
     struct AudioParams audio_filter_src;
@@ -1693,6 +1694,7 @@ static int     cfg_sub_op = -1;             /* v103i: how solid the box behind s
 static int     cfg_sub_font = 0, cfg_sub_bold = 0, cfg_sub_shadow = 0;    /* v103i */
 static int     cfg_sub_size = -1;           /* v100m: the old four steps (0 to 3): only read once from an old settings file, to fill cfg_sub_pct */
 static int     cfg_sub_pct = 100;           /* v100m: size of text subtitles: 50 to 200, a percent of the medium size (100). A slider */
+static int     cfg_normalize = 0;           /* v104: 1 = songs play at a similar loudness */
 static int     cfg_eq_on = 0;               /* v101: 1 = the equaliser is in the audio filter graph */
 static int     cfg_eq_preset = 0;           /* v101: 0 Flat, 1 Bass boost, 2 Vocal, 3 Treble, 4 Loudness, 5 Custom */
 static char    cfg_eq_gains[96] = "";       /* v101: the ten gains now, in tenths of a dB, as text */
@@ -1883,6 +1885,7 @@ static const Setting settings_table[] = {
     { "lyrics_scale", ST_INT, &cfg_ly_pct, 100, 60, 180, 0, "v103j: size of the lyrics, a percent (60 to 180). The Lyrics size slider" },
     { "show_lyrics", ST_BOOL, &cfg_show_lyrics, 1, 0, 1, 0,
       "v100d: 1 = a song shows its lyrics (from a .lrc or .txt file beside it, or from its own tags) when it has them, 0 = never" },
+    { "normalize_volume", ST_BOOL, &cfg_normalize, 0, 0, 1, 0, "v104: 1 = normalize volume (Equaliser card)" },
     { "eq_on", ST_BOOL, &cfg_eq_on, 0, 0, 1, 0,
       "v101: 1 = the equaliser is on (Playback panel, Equaliser row)" },
     { "eq_preset", ST_INT, &cfg_eq_preset, 0, 0, 14, 0,
@@ -13659,6 +13662,36 @@ static void ui_eq_apply(VideoState *is)
     }
 }
 
+/* v104: a tagged file gets its own fixed gain, any other is levelled as it plays. The limiter catches the peaks. */
+static void ui_norm_chain(VideoState *is, char *out, size_t size)
+{
+    AVDictionary *d[2] = { is->ic->metadata, is->audio_st ? is->audio_st->metadata : NULL };
+    const AVDictionaryEntry *e;
+    double gain = NAN;
+    size_t n = strlen(out);
+    int i;
+
+    for (i = 0; i < 2 && isnan(gain); i++) {
+        char *end;
+        if ((e = av_dict_get(d[i], "REPLAYGAIN_TRACK_GAIN", NULL, 0))) {
+            double v = strtod(e->value, &end);
+            if (end != e->value)
+                gain = v;
+        } else if ((e = av_dict_get(d[i], "R128_TRACK_GAIN", NULL, 0))) {
+            double v = strtol(e->value, &end, 10) / 256.0 + 5.0;    /* R128 aims 5 dB lower */
+            if (end != e->value)
+                gain = v;
+        }
+    }
+    is->norm_dyn = isnan(gain);
+    if (is->norm_dyn)
+        snprintf(out + n, size - n, "%sdynaudnorm=f=200:g=19:p=0.92", n ? "," : "");
+    else
+        snprintf(out + n, size - n, "%svolume=%.2fdB", n ? "," : "", av_clipd(gain, -24.0, 24.0));
+    n = strlen(out);
+    snprintf(out + n, size - n, ",alimiter=limit=0.95:level=0");
+}
+
 /* The text of the whole chain: the equaliser, the user's own filters (-af), then the speed */
 static const char *ui_af_chain(char *chain, size_t size, const char *eq, const char *user, double tempo)
 {
@@ -13682,7 +13715,7 @@ static const char *ui_af_chain(char *chain, size_t size, const char *eq, const c
 static int ui_pb_scroll = 0;    /* v103i: how far a card taller than the window is scrolled */
 enum { UI_PB_XF, UI_PB_SLEEP, UI_PB_TRANSPORT, UI_PB_AUDIO, UI_PB_VIDEO, UI_PB_SUB, UI_PB_TABHEAD, UI_PB_OPT, UI_PB_SPEED,
        UI_PB_STSIZE, UI_PB_STDLY, UI_PB_LYON, UI_PB_LYDLY, UI_PB_STPICK, UI_PB_STLOAD,
-       UI_PB_EQROW, UI_PB_EQHEAD, UI_PB_EQPRE, UI_PB_EQBANDS, UI_PB_EQBACK,
+       UI_PB_EQROW, UI_PB_EQHEAD, UI_PB_EQPRE, UI_PB_EQBANDS, UI_PB_EQBACK, UI_PB_EQNORM,
        UI_PB_STFONT, UI_PB_STBOLD, UI_PB_STCOL, UI_PB_STSHADOW, UI_PB_STBG, UI_PB_STBGA, UI_PB_STPOS, UI_PB_STAUTO, UI_PB_STRESET, UI_PB_LYSIZE,
        UI_PB_RECENT, UI_PB_RECCLR };      /* v101: the Equaliser row, and the rows of its card */      /* v100d: subtitle size and delay, show lyrics, lyrics timing */
 
@@ -13766,6 +13799,7 @@ static int ui_pb_rows(UiPbRow *r)
 
         SDL_GetWindowSize(cur_tab->window, &ww, &wh);
         ui_pb_add(r, &n, UI_PB_EQHEAD, 0, UI_PB_ROW);
+        ui_pb_add(r, &n, UI_PB_EQNORM, 0, UI_PB_ROW);
         {
             int rows[UI_EQ_P], xs[UI_EQ_P], ws[UI_EQ_P];
             int nrow = FFMIN(ui_eq_flow(FFMIN(450, ww - 16), rows, xs, ws), UI_PB_MAXR - 3);
@@ -14565,18 +14599,18 @@ static void ui_eq_row(const SDL_Rect *r, int hot)       /* the row of the Playba
     ui_chevron(r->x + r->w - 22, cy, hot ? 255 : 170);
 }
 
-static void ui_eq_head(const SDL_Rect *r, int hot)      /* the name and the On / Off switch */
+static void ui_eq_switch(const SDL_Rect *r, int hot, const char *name, int on)      /* the name and the On / Off switch */
 {
     SDL_Rect sw, kn;
     int cy = r->y + r->h / 2;
 
     ui_pb_icon(r, UI_IC_EQ, hot);                       /* v101i */
-    ui_label(r->x + 20 + UI_Q_ICW, cy, "Equaliser", 18, 240, 240, 240, hot ? 255 : 220);
+    ui_label(r->x + 20 + UI_Q_ICW, cy, name, 18, 240, 240, 240, hot ? 255 : 220);
     sw.w = 40;
     sw.h = 20;
     sw.x = r->x + r->w - 20 - sw.w;
     sw.y = cy - sw.h / 2;
-    if (cfg_eq_on)
+    if (on)
         SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 235);
     else
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 70);
@@ -14584,9 +14618,14 @@ static void ui_eq_head(const SDL_Rect *r, int hot)      /* the name and the On /
     kn.w = 14;
     kn.h = 14;
     kn.y = cy - kn.h / 2;
-    kn.x = cfg_eq_on ? sw.x + sw.w - kn.w - 3 : sw.x + 3;
+    kn.x = on ? sw.x + sw.w - kn.w - 3 : sw.x + 3;
     SDL_SetRenderDrawColor(renderer, 245, 245, 245, 255);
     ui_pill(&kn);
+}
+
+static void ui_eq_head(const SDL_Rect *r, int hot)
+{
+    ui_eq_switch(r, hot, "Equaliser", cfg_eq_on);
 }
 
 static void ui_eq_pre(const SDL_Rect *r, int row, int mx, int my)   /* v101g: one row of pills, the one that is on is filled */
@@ -14918,6 +14957,9 @@ static void ui_pb_draw(int ww, int wh)
         case UI_PB_EQHEAD:
             ui_eq_head(&r, hot);
             break;
+        case UI_PB_EQNORM:
+            ui_eq_switch(&r, hot, "Normalize volume", cfg_normalize);
+            break;
         case UI_PB_EQPRE:
             ui_eq_pre(&r, rows[i].idx, mx, my);
             break;
@@ -15043,6 +15085,10 @@ static void ui_pb_click(VideoState *is, const SDL_Rect *p, int x, int y)
             break;
         case UI_PB_EQHEAD:                      /* the switch: the graph is built once more */
             cfg_eq_on = !cfg_eq_on;
+            settings_save();
+            break;
+        case UI_PB_EQNORM:
+            cfg_normalize = !cfg_normalize;
             settings_save();
             break;
         case UI_PB_EQPRE:
@@ -24843,6 +24889,7 @@ static int audio_thread(void *arg)
     int last_serial = -1;
     int reconfigure;
     int got_frame = 0;
+    int flush;                  /* v104 */
     AVRational tb;
     int ret = 0;
 
@@ -24858,10 +24905,13 @@ static int audio_thread(void *arg)
             got_frame = 0;
         }
 
-        if (got_frame) {
+        flush = !got_frame && is->norm_dyn && is->agraph &&     /* v104: the last seconds are still inside */
+                    is->auddec.finished == is->auddec.pkt_serial;
+
+        if (got_frame || flush) {
                 tb = (AVRational){1, frame->sample_rate};
 
-                reconfigure =
+                reconfigure = !flush && (
                     cmp_audio_fmts(is->audio_filter_src.fmt, is->audio_filter_src.ch_layout.nb_channels,
                                    frame->format, frame->ch_layout.nb_channels)    ||
                     av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
@@ -24869,7 +24919,8 @@ static int audio_thread(void *arg)
                     is->auddec.pkt_serial               != last_serial ||
                     (cfg_eq_on != 0) != is->eq_built ||                            /* v101: the equaliser was switched */
                     (is->play_speed > 0.0 && fabs(is->play_speed - is->tempo_graph) > 0.001 &&
-                     av_gettime_relative() - is->play_speed_at > 150000);      /* v93: the speed changed and stayed */
+                     av_gettime_relative() - is->play_speed_at > 150000) ||   /* v93: the speed changed and stayed */
+                    (cfg_normalize != 0) != is->norm_built);
 
                 if (reconfigure) {
                     char buf1[1024], buf2[1024];
@@ -24897,9 +24948,13 @@ static int audio_thread(void *arg)
                         is->eq_has = 0;
                         if (want_eq)
                             ui_eq_chain(is, eqc, sizeof(eqc));
+                        is->norm_dyn = 0;
+                        if (cfg_normalize)
+                            ui_norm_chain(is, eqc, sizeof(eqc));
                         use = ui_af_chain(chain, sizeof(chain), eqc, afilters, tempo);
                         ret = configure_audio_filters(is, use, 1);
-                        if (ret < 0 && eqc[0]) {                /* v101: no equalizer filter in this build: the sound goes on without it */
+                        if (ret < 0 && eqc[0]) {
+                            is->norm_dyn = 0;                /* v101: no equalizer filter in this build: the sound goes on without it */
                             eqc[0] = 0;
                             is->eq_has = 0;
                             use = ui_af_chain(chain, sizeof(chain), eqc, afilters, tempo);
@@ -24912,6 +24967,7 @@ static int audio_thread(void *arg)
                         }
                         if (ret < 0)
                             goto the_end;
+                        is->norm_built = cfg_normalize != 0;
                         is->eq_built = want_eq;                 /* (also when it had to be left out: no rebuild again and again) */
                         is->tempo_graph = tempo;
                         is->tempo_start = NAN;
@@ -24921,7 +24977,11 @@ static int audio_thread(void *arg)
             if (is->eq_has && is->eq_rev != ui_eq_rev)          /* v101: a gain was moved: the running filters get it as a command */
                 ui_eq_apply(is);
 
-            if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
+            if (flush) {
+                is->norm_dyn = 0;
+                last_serial = -1;       /* the graph is used up: the next sound builds a new one */
+            }
+            if ((ret = av_buffersrc_add_frame(is->in_audio_filter, flush ? NULL : frame)) < 0)
                 goto the_end;
 
             while ((ret = av_buffersink_get_frame_flags(is->out_audio_filter, frame, 0)) >= 0) {

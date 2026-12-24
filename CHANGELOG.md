@@ -1,5 +1,8 @@
 # Changelog
 
+## v104
+- Normalize volume switch in the Equaliser card (ReplayGain / R128 tags, otherwise levelled while playing).
+
 ## v103z14
 - Preferences: bigger icons and names in the category pill.
 - Preferences: the accent fill glides between categories.
