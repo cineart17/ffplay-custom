@@ -1,5 +1,9 @@
 # Changelog
 
+## v103z14
+- Preferences: bigger icons and names in the category pill.
+- Preferences: the accent fill glides between categories.
+
 ## v103z13
 - Preferences: category names now sit beside their icons.
 - Preferences: the category pill is only as wide as its contents, centred, and lower.

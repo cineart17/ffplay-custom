@@ -8845,6 +8845,9 @@ static const int ui_cat_ic[SC_N] = { UI_IC_GEAR, UI_IC_PLAY, UI_IC_SUBS, UI_IC_E
 
 #define UI_CAT_PAD 6            /* v103z13: space between the edge of the pill and the categories */
 #define UI_CAT_GAP 4            /* space between two categories */
+#define UI_CAT_BIG (UI_PREF_FOOT >= 62)         /* v103z14: full size panel */
+#define UI_CAT_ICON (UI_CAT_BIG ? 19 : 16)      /* size of the icons */
+#define UI_CAT_TEXT (UI_CAT_BIG ? 15 : 13)      /* size of the names */
 
 static int ui_cat_shown(int c)
 {
@@ -8854,7 +8857,7 @@ static int ui_cat_shown(int c)
 /* Width of one category: icon and name side by side, or the icon alone */
 static int ui_cat_w(int c, int names)
 {
-    return names ? 14 + 16 + 8 + ui_text_width(ui_cat_name[c], 13) + 14 : 44;
+    return names ? 16 + UI_CAT_ICON + 8 + ui_text_width(ui_cat_name[c], UI_CAT_TEXT) + 16 : 48;
 }
 
 /* Width of the whole pill */
@@ -8898,7 +8901,7 @@ static SDL_Rect ui_cat_rect(const SDL_Rect *p, int c)
             x += ui_cat_w(i, names) + UI_CAT_GAP;
     r.x = x;
     r.w = ui_cat_w(c, names);
-    r.h = FFMIN(34, d.h - 6);
+    r.h = FFMIN(40, d.h - 8);
     r.y = d.y + (d.h - r.h) / 2;
     return r;
 }
@@ -9322,7 +9325,7 @@ static SDL_Rect ui_prefs_rect(int ww, int wh)
     if (avail >= 560) {                                 /* v103z2 */         /* v103r: full size: the bar has icons and names */
         ui_pr_head = 76;
         ui_pr_row = 52;
-        ui_pr_foot = 56;
+        ui_pr_foot = 62;
         ui_pr_px = 18;
         ui_pr_tpx = 24;
     } else if (avail >= 52 + UI_PREF_SHOWN * 34 + 44) {  /* a shorter window: smaller rows, icons only */
@@ -10509,6 +10512,33 @@ static void ui_prefs_draw(void)
                 ui_pr_glass(&dock);
             }
         }
+        if (!ui_theme_mode) {                   /* v103z14: the accent fill glides to the category that shows */
+            static double gx, gw;               /* where it is now: from the pill's left edge, and its width */
+            SDL_Rect d = ui_cat_dock(&p), to = ui_cat_rect(&p, ui_prefs_cat);
+
+            if (ui_ps_q[0] || !to.w)
+                gw = 0;                         /* no fill while searching; it comes back in place */
+            else {
+                double tx = to.x - d.x + (ui_prefs_cat_hover == ui_prefs_cat ? UI_PREF_NUDGE / 2 : 0);
+                double k = 1.0 - exp(-dt / 0.07);       /* same speed at any frame rate */
+                SDL_Rect fill;
+
+                if (gw <= 0)
+                    gx = tx, gw = to.w;         /* first time: no slide */
+                gx += (tx - gx) * k;
+                gw += (to.w - gw) * k;
+                if (fabs(tx - gx) > 0.5 || fabs(to.w - gw) > 0.5)
+                    ui_prefs_anim = 1;          /* keep drawing until it arrives */
+                else
+                    gx = tx, gw = to.w;
+                fill.x = d.x + (int)(gx + 0.5);
+                fill.y = to.y;
+                fill.w = (int)(gw + 0.5);
+                fill.h = to.h;
+                SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, UI_SEL_A);
+                ui_pill(&fill);
+            }
+        }
         for (c = 0; c < SC_N && !ui_theme_mode; c++) {      /* v103r: the categories, along the bottom */
             SDL_Rect r = ui_cat_rect(&p, c), mark;
             int on, hot, nud, ix, cy;
@@ -10520,18 +10550,14 @@ static void ui_prefs_draw(void)
             nud = ui_nudge(&ui_cat_nud[c & 15], hot, dt) / 2;
             mark = r;                               /* v103z13: the fill holds icon and name */
             mark.x += nud;
-            ix = mark.x + (ui_cat_names(&p) ? 14 + 8 : mark.w / 2);     /* middle of the icon */
+            ix = mark.x + (ui_cat_names(&p) ? 16 + UI_CAT_ICON / 2 : mark.w / 2);       /* middle of the icon */
             cy = mark.y + mark.h / 2;
-            if (on) {
-                SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, UI_SEL_A);    /* v103z11 */
-                ui_pill(&mark);
-            }
             if (on)
-                ui_icon(ui_cat_ic[c], ix, cy, 16, 255, 255, 255, 255);
+                ui_icon(ui_cat_ic[c], ix, cy, UI_CAT_ICON, 255, 255, 255, 255);
             else
-                ui_icon(ui_cat_ic[c], ix, cy, 16, 245, 245, 245, hot ? 255 : 200);
+                ui_icon(ui_cat_ic[c], ix, cy, UI_CAT_ICON, 245, 245, 245, hot ? 255 : 200);
             if (ui_cat_names(&p))
-                ui_label(ix + 16, cy, ui_cat_name[c], 13, 245, 245, 245, on || hot ? 255 : 180);
+                ui_label(ix + UI_CAT_ICON / 2 + 8, cy, ui_cat_name[c], UI_CAT_TEXT, 245, 245, 245, on || hot ? 255 : 180);
         }
 
     }
