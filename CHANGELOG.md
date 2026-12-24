@@ -1,5 +1,10 @@
 # Changelog
 
+## v105d
+- Preferences: a roomier card; descriptions under their settings.
+- Subtitle font chosen from "Aa" pills; round colour swatches.
+- A two-finger sideways swipe changes page.
+
 ## v105c
 - Fix: the A-B loop ended itself in videos with few key frames.
 
