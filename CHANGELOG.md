@@ -1,5 +1,10 @@
 # Changelog
 
+## v105l
+
+- Vertical scrolls stretch like a rubber band at their ends and spring back: Preferences, the file picker and its
+  folder tree, the menu, the Playback panel, the queue, the List view and search results.
+
 ## v105k
 
 - Smoother slides: pages and cards glide after the fingers and settle with a soft spring.

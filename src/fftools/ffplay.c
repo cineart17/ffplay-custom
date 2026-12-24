@@ -1224,6 +1224,83 @@ static int ui_sfm_fits(VideoState *is);
 static void ui_ms_big(VideoState *is, double ep, int64_t now);
 static SDL_Rect ui_ms_cov;                      /* where the cover was on the music screen */
 static int64_t ui_vi_until;                     /* v99b: a speaker is still moving until then */
+
+/* v105l: rubber band for the vertical scrolls. A wheel step past an end stretches the content, less and less the
+   further it goes, and it springs back once the hand stops. The scroll positions themselves stay inside their ends. */
+enum { UI_RB_PAGE, UI_RB_PICK, UI_RB_TREE, UI_RB_MENU, UI_RB_PB, UI_RB_Q, UI_RB_TV, UI_RB_N };
+#define UI_RB_ROOM   200.0      /* the stretch never gets past this (px) */
+#define UI_RB_GIVE   0.45       /* how much of a step shows at first, as on the sideways slides */
+#define UI_RB_SPRING 22.0       /* how briskly it comes back (bigger = quicker) */
+static struct { double raw, x, v; int64_t hit, step; } ui_rb[UI_RB_N];
+static double ui_rb_pg, ui_rb_pk, ui_rb_tr;     /* real positions while a page is drawn stretched; the tree's stretch */
+
+static void ui_rb_set(int k, double raw)
+{
+    ui_rb[k].raw = av_clipd(raw, -500.0, 500.0);
+    ui_rb[k].x = ui_rb[k].raw * UI_RB_GIVE * UI_RB_ROOM / (UI_RB_ROOM + UI_RB_GIVE * fabs(ui_rb[k].raw));
+    ui_rb[k].v = 0.0;
+    ui_rb[k].hit = ui_rb[k].step = av_gettime_relative();
+}
+
+/* a wheel step of d px from pos, between 0 and max: returns the new position, the rest goes into the band */
+static double ui_rb_scroll(int k, double pos, double d, double max)
+{
+    double want, in;
+
+    if (max <= 0.0)             /* nothing to scroll: no bounce */
+        return 0.0;
+    if (ui_rb[k].raw * d < 0.0) {       /* turned back while stretched: the stretch goes first */
+        double r = ui_rb[k].raw + d;
+
+        if (r * ui_rb[k].raw > 0.0) {
+            ui_rb_set(k, r);
+            return pos;
+        }
+        ui_rb_set(k, 0.0);
+        d = r;
+    }
+    want = pos + d;
+    in = av_clipd(want, 0.0, max);
+    if (want != in)
+        ui_rb_set(k, ui_rb[k].raw + want - in);
+    return in;
+}
+
+/* how far the content is off its place now; drawing adds it to the scroll position */
+static double ui_rb_get(int k)
+{
+    int64_t now;
+    double dt, b, e;
+
+    if (ui_rb[k].x == 0.0 && ui_rb[k].v == 0.0)
+        return 0.0;
+    now = av_gettime_relative();
+    dt = av_clipd((now - ui_rb[k].step) / 1000000.0, 0.0, 0.05);
+    ui_rb[k].step = now;
+    if (now - ui_rb[k].hit > 1000000) {         /* closed in the middle of a bounce */
+        ui_rb[k].raw = ui_rb[k].x = ui_rb[k].v = 0.0;
+    } else if (now - ui_rb[k].hit > 90000) {    /* the hand stopped: a critically damped spring back */
+        b = ui_rb[k].v + UI_RB_SPRING * ui_rb[k].x;
+        e = exp(-UI_RB_SPRING * dt);
+        ui_rb[k].x = (ui_rb[k].x + b * dt) * e;
+        ui_rb[k].v = (ui_rb[k].v - UI_RB_SPRING * b * dt) * e;
+        ui_rb[k].raw = ui_rb[k].x * UI_RB_ROOM / (UI_RB_GIVE * (UI_RB_ROOM - fabs(ui_rb[k].x)));
+        if (fabs(ui_rb[k].x) < 0.6 && fabs(ui_rb[k].v) < 30.0)
+            ui_rb[k].raw = ui_rb[k].x = ui_rb[k].v = 0.0;
+    }
+    return ui_rb[k].x;
+}
+
+static int ui_rb_busy(void)     /* keep drawing until every band is back */
+{
+    int64_t now = av_gettime_relative();
+    int k;
+
+    for (k = 0; k < UI_RB_N; k++)
+        if (ui_rb[k].hit && now - ui_rb[k].hit < 900000)
+            return 1;
+    return 0;
+}
 static void ui_vol_anim(double cx, double cy, double k, double level, int a);
 static void ui_vol_line(int x, int cy, int len, double frac, int a);
 static int ui_ms_mouse(VideoState *is, SDL_Event *ev);
@@ -10058,6 +10135,8 @@ static void ui_prefs_draw(void)
     else
         ui_prefs_anim = 1;
     ui_pg_off = av_clipd(ui_pg_off, 0.0, (double)ui_pg_max);
+    ui_rb_pg = ui_pg_off;                       /* v105l: the rows are drawn stretched */
+    ui_pg_off += ui_rb_get(UI_RB_PAGE);
     ui_cp_sync();
     body = view;
     {                                           /* v103: the rows stay under the header (v103r: on every page) */
@@ -10738,6 +10817,7 @@ static void ui_prefs_draw(void)
         ui_label_c(view.x + view.w / 2, p.y + UI_PREF_HEAD + 36, "No matching settings", 20, 245, 245, 245, 210);
         ui_label_c(view.x + view.w / 2, p.y + UI_PREF_HEAD + 66, "Try a different search term or clear the filter", 15, 245, 245, 245, 130);
     }
+    ui_pg_off = ui_rb_pg;                       /* v105l */
     if (ui_pg_max > 0) {                        /* a thin scroll bar at the right edge of the page */
         SDL_Rect tr, th, vt, vh;
         int hot = ui_pg_sbdrag || (ui_prefs_mx >= view.x + view.w - UI_SB_HIT && ui_prefs_mx < view.x + view.w &&
@@ -11212,7 +11292,7 @@ static int ui_prefs_event(VideoState *is, SDL_Event *ev)
                 ui_sl_nudge(r, steps > 0 ? -1 : 1);     /* the same way round as the volume swipe: up = more */
             }
         } else if (ui_pg_max > 0) {
-            ui_pg_tgt = av_clipd(ui_pg_tgt - ay * 48.0, 0.0, (double)ui_pg_max);     /* the page scrolls (a slider keeps the wheel only when the page fits) */
+            ui_pg_tgt = ui_rb_scroll(UI_RB_PAGE, ui_pg_tgt, -ay * 48.0, ui_pg_max);  /* the page scrolls (a slider keeps the wheel only when the page fits) */
         }
         ui_wake();
         if (is)
@@ -11694,7 +11774,7 @@ static void ui_menu_layout(int ww, int wh, UiMenuLay *l)
     ui_menu_scroll = av_clip(ui_menu_scroll, 0, ui_menu_max);
     x = l->card.x + UI_CARD_PAD;
     w = l->card.w - 2 * UI_CARD_PAD;
-    y = l->card.y + UI_CARD_PAD - ui_menu_scroll;
+    y = l->card.y + UI_CARD_PAD - ui_menu_scroll - (int)lround(ui_rb_get(UI_RB_MENU));    /* v105l */
     if (l->playing) {
         /* the header */
         l->head.x = x;
@@ -12321,7 +12401,7 @@ static void ui_q_draw(int ww, int wh)
         if (ui_q_scroll + i < 0)
             continue;
         item = ui_q_slot_item(ui_q_scroll + i, drop);
-        cy = top + (int)((i + ui_q_off) * UI_Q_ROW) + UI_Q_ROW / 2;
+        cy = top + (int)((i + ui_q_off) * UI_Q_ROW - ui_rb_get(UI_RB_Q)) + UI_Q_ROW / 2;    /* v105l */
         ui_fade = ui_cascade(FFMAX(i, 0) + 1);
         lit = ui_q_drag < 0 && item == ui_q_hover_idx &&
               (hk == UI_Q_ITEM || hk == UI_Q_DOT || hk == UI_Q_DEL);
@@ -14213,7 +14293,7 @@ static SDL_Rect ui_pb_rect(const SDL_Rect *p, const UiPbRow *r, int i)     /* wh
     int k;
 
     q.x = p->x;
-    q.y = p->y + UI_CARD_HEAD + UI_I_PAD - ui_pb_scroll;
+    q.y = p->y + UI_CARD_HEAD + UI_I_PAD - ui_pb_scroll - (int)lround(ui_rb_get(UI_RB_PB));   /* v105l */
     q.w = p->w;
     for (k = 0; k < i; k++)
         q.y += r[k].h;
@@ -15454,7 +15534,7 @@ static int ui_pb_wheel(SDL_Event *ev)
                           rows[i].type == UI_PB_SLEEP || rows[i].type == UI_PB_TRANSPORT || rows[i].type == UI_PB_EQBANDS;
         }
         if (!adjusts) {
-            ui_pb_scroll = av_clip(ui_pb_scroll - ev->wheel.y * 40, 0, ui_pb_h() + UI_CARD_HEAD - p.h);
+            ui_pb_scroll = lround(ui_rb_scroll(UI_RB_PB, ui_pb_scroll, -ev->wheel.y * 40.0, ui_pb_h() + UI_CARD_HEAD - p.h));
             if (is)
                 is->force_refresh = 1;
             return 1;
@@ -16451,13 +16531,14 @@ static int ui_queue_wheel(SDL_Event *ev)
     if (ui_info_open && ui_info_mode && (ui_idle || ui_menu_open) && !ui_prefs_open && ev->wheel.y && ui_pb_wheel(ev))
         return 1;                               /* v92: the sliders and the volume bar of the Playback panel */
     if (!ui_q_open && !ui_info_open && ui_menu_open && !ui_idle && !ui_prefs_open && ev->wheel.y && ui_menu_max > 0) {
-        ui_menu_scroll = av_clip(ui_menu_scroll - ev->wheel.y * 32, 0, ui_menu_max);    /* v103s: a short window */
+        ui_menu_scroll = lround(ui_rb_scroll(UI_RB_MENU, ui_menu_scroll, -ev->wheel.y * 32.0, ui_menu_max));     /* v103s: a short window */
         return 1;
     }
     if (!ui_q_open || (!ui_idle && !ui_menu_open) || ui_prefs_open || !ev->wheel.y)
         return 0;
     SDL_GetWindowSize(cur_tab->window, &ww, &wh);
-    ui_q_scroll = av_clip(ui_q_scroll - ev->wheel.y, 0, FFMAX(q_count - ui_q_visible(wh), 0));
+    ui_q_scroll = lround(ui_rb_scroll(UI_RB_Q, ui_q_scroll * (double)UI_Q_ROW, -ev->wheel.y * (double)UI_Q_ROW,     /* v105l */
+                                      (q_count - ui_q_visible(wh)) * (double)UI_Q_ROW) / UI_Q_ROW);
     return 1;
 }
 
@@ -21315,7 +21396,7 @@ static void ui_tv_list_browse(VideoState *is, double dt, int64_t now, double ep,
     pclip.w = W;
     pclip.h = cbot;
     SDL_RenderSetClipRect(renderer, &pclip);
-    ui_tv_list_items(is, -1, q_count, ctop + 6 - (int)ui_tv_lbs, &L, ui_tv_focus, ui_tv_born, hs, hi, dt, now, ep, 0, cbot, sm);
+    ui_tv_list_items(is, -1, q_count, ctop + 6 - (int)(ui_tv_lbs + ui_rb_get(UI_RB_TV)), &L, ui_tv_focus, ui_tv_born, hs, hi, dt, now, ep, 0, cbot, sm);
     SDL_RenderSetClipRect(renderer, NULL);
     ui_tv_list_cull(h0, 0, cbot);
     ui_tv_list_bar(W, ctop, avail, total, ui_tv_lbs, maxs);
@@ -21375,7 +21456,7 @@ static void ui_tv_list_search(VideoState *is, double dt, int64_t now, double ep,
     SDL_RenderSetClipRect(renderer, &pclip);
     for (s = 0; s < 4; s++) {
         UiTvSec *sec = &ui_tv_sec[s];
-        int top = ctop + (int)(topv[s] - ui_tv_vs), hy = top + 12, a = s == ui_tv_act ? 235 : 150;
+        int top = ctop + (int)(topv[s] - ui_tv_vs - ui_rb_get(UI_RB_TV)), hy = top + 12, a = s == ui_tv_act ? 235 : 150;
         char head[96];
         SDL_Rect mark = { 24, hy - 7, 3, 14 };
 
@@ -21423,7 +21504,7 @@ static int ui_tv_list_wheel(double ay)
     last = now;
     if (ay > 0.0 && from_top && *vt <= 0.5)     /* v98c: also with a search open: the swipe goes on to the code that parks the search and leaves the view */
         return 0;
-    *vt = av_clipd(*vt - ay * 60.0, 0.0, maxs); /* a wheel up (or fingers down) goes up the page */
+    *vt = ui_rb_scroll(UI_RB_TV, *vt, -ay * 60.0, maxs);    /* a wheel up (or fingers down) goes up the page */
     return 1;
 }
 
@@ -21598,6 +21679,7 @@ static void ui_tv_draw(VideoState *is)
             total += hv[s];
         }
         maxs = FFMAX(total - avail, 0.0);
+        ui_tv_vmax = maxs;                      /* v105l */
         if (ui_tv_act != ui_tv_last_act) {      /* the section the keys moved to comes into sight */
             ui_tv_last_act = ui_tv_act;
             if (topv[ui_tv_act] < ui_tv_vt)
@@ -21620,7 +21702,7 @@ static void ui_tv_draw(VideoState *is)
         for (s = 0; s < 4; s++) {
             UiTvSec *sec = &ui_tv_sec[s];
             UiTvRow row;
-            int top = ctop + (int)(topv[s] - ui_tv_vs), hy = top + 12, a = s == ui_tv_act ? 235 : 150;
+            int top = ctop + (int)(topv[s] - ui_tv_vs - ui_rb_get(UI_RB_TV)), hy = top + 12, a = s == ui_tv_act ? 235 : 150;
             char head[96];
             SDL_Rect mark;
 
@@ -31419,9 +31501,10 @@ static void ui_pk_draw(void)
         }
         clip = L.side;
         SDL_RenderSetClipRect(renderer, &clip);
+        ui_rb_tr = ui_rb_get(UI_RB_TREE);           /* v105l */
         for (i = 0; i < ui_pk_ntn; i++) {
             UiPkNode *nd = &ui_pk_tn[i];
-            int ry = L.side.y + 6 + i * UI_PK_TROW - (int)ui_pk_ssc, ix, on, mounted = nd->kind == 0 || nd->kind == 3 || nd->kind == 4;
+            int ry = L.side.y + 6 + i * UI_PK_TROW - (int)(ui_pk_ssc + ui_rb_tr), ix, on, mounted = nd->kind == 0 || nd->kind == 3 || nd->kind == 4;
 
             if (ry + UI_PK_TROW < L.side.y || ry > L.side.y + L.side.h)
                 continue;
@@ -31469,6 +31552,8 @@ static void ui_pk_draw(void)
     cbud = av_gettime_relative() + 3000;
     selecting = ui_pk_mode == 2 || ui_pk_ticked(NULL) > 0;    /* v52: a tick box appears once files are ticked */
     ui_pk_thumb_begin();
+    ui_rb_pk = ui_pk_sc;                        /* v105l */
+    ui_pk_sc += ui_rb_get(UI_RB_PICK);
     for (i = ui_pk_first_vis(); i < ui_pk_nrw; i++) {
         UiPkRow *w = &ui_pk_rw[i];
         const UiPkEnt *e;
@@ -31612,6 +31697,7 @@ static void ui_pk_draw(void)
         ui_fit_text(tmp, 17, FFMAX(right - tx - 10, 40));
         ui_label(tx, cy, tmp, 17, 245, 245, 245, 255);
     }
+    ui_pk_sc = ui_rb_pk;                        /* v105l */
     if (!ui_pk_grid)
         ui_pk_nwant = 0;                        /* the list view asks for no pictures */
     ui_pk_thumb_flush();
@@ -32323,12 +32409,13 @@ static int ui_pk_event(VideoState *is, SDL_Event *ev)
             dy = -dy;
         SDL_GetMouseState(&mx, &my);
         if (L.side_on && ui_pk_in(&L.side, mx, my))
-            ui_pk_ssc -= dy * UI_PK_TROW * 2.0;         /* the tree (clamped when it is drawn) */
+            ui_pk_ssc = ui_rb_scroll(UI_RB_TREE, ui_pk_ssc, -dy * UI_PK_TROW * 2.0,     /* v105l */
+                                     ui_pk_ntn * (double)UI_PK_TROW + 12 - L.side.h);
         else {
             double mxs = ui_pk_maxsc(&L);
             double base = ui_pk_goal >= 0.0 ? ui_pk_goal : ui_pk_sc;
 
-            ui_pk_goal = av_clipd(base - dy * UI_PK_ROW * 2.5, 0.0, mxs);
+            ui_pk_goal = ui_rb_scroll(UI_RB_PICK, base, -dy * UI_PK_ROW * 2.5, mxs);    /* v105l */
         }
         return 1;
     }
@@ -33029,7 +33116,7 @@ static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
         UI_TIMED(ui_cover_tick(is));
         UI_TIMED(ui_mpris_tick(is));
         UI_TIMED(ui_pk_scan_tick(is));
-        if (ui_q_autoscroll() || ui_pk_busy() || ui_apl_busy())
+        if (ui_q_autoscroll() || ui_pk_busy() || ui_apl_busy() || ui_rb_busy())
             is->force_refresh = 1;
         if (is->paused && !is->force_refresh) {     /* paused: the picture is still, but the bars show, move and hide, so keep drawing while they are active */
             static int64_t forced_at = 0;
@@ -37755,7 +37842,7 @@ static void ui_wheel_action(VideoState *is, SDL_Event *ev)
             return;
         }
         if (ui_tv_q[0])
-            ui_tv_vt -= ay * 60.0;              /* a wheel up (or fingers down) goes up the page; fingers up goes down it */
+            ui_tv_vt = ui_rb_scroll(UI_RB_TV, ui_tv_vt, -ay * 60.0, ui_tv_vmax);    /* v105l */
         ui_tv_moving = 1;                       /* v65: with nothing typed yet there are no sections, and the swipe still never closes the view */
         is->force_refresh = 1;
         return;
