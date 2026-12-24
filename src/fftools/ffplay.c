@@ -5111,6 +5111,7 @@ enum { UI_IC_OPEN, UI_IC_FOLDER, UI_IC_FILE, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR
        UI_IC_T_PREV, UI_IC_T_NEXT, UI_IC_T_PLAY, UI_IC_T_PAUSE,     /* v101x: previous, next, play, pause (solid) */
        UI_IC_THEME,
        UI_IC_SELALL, UI_IC_CUT, UI_IC_COPY, UI_IC_PASTE,      /* v103o */
+       UI_IC_AB_A, UI_IC_AB_B, UI_IC_CAMERA,                  /* v105b */
        UI_IC_N };
 #define UI_IC_MAXS 80
 typedef struct { float a, b, c, d, e, f; int arc; } UiStroke;       /* a line (a,b to c,d) or an arc (centre a,b, radius c, angles e to f) */
@@ -5522,6 +5523,31 @@ static void ui_icon_build(int id)
         ic_poly(c3, 3, 0);
         ic_poly(c4, 3, 0);
         ic_poly(in, 4, 1);
+        break;
+    }
+    case UI_IC_AB_A: {                          /* v105b: "A-" of the A-B loop, so A can light up on its own */
+        static const float a[] = { 2.5f, 17, 6, 7, 9.5f, 17 };
+
+        ic_poly(a, 3, 0);
+        ic_seg(3.9f, 13.5f, 8.1f, 13.5f);
+        ic_seg(11, 12.5f, 13, 12.5f);
+        break;
+    }
+    case UI_IC_AB_B: {                          /* v105b: the "B" */
+        static const float top[] = { 15, 7, 18.8f, 7, 20.3f, 8.5f, 20.3f, 10.3f, 18.8f, 11.8f, 15, 11.8f };
+        static const float bot[] = { 18.8f, 11.8f, 21.2f, 13.6f, 21.2f, 15.3f, 19.4f, 17, 15, 17 };
+
+        ic_poly(top, 6, 0);
+        ic_poly(bot, 5, 0);
+        ic_seg(15, 7, 15, 17);
+        break;
+    }
+    case UI_IC_CAMERA: {                        /* v105b: the screenshot button */
+        static const float hump[] = { 8, 7, 9.5f, 4.5f, 14.5f, 4.5f, 16, 7 };
+
+        ic_rrect(3, 7, 18, 12.5f, 2.5f);
+        ic_poly(hump, 4, 0);
+        ic_arc(12, 13.2f, 3.4f, 0, 360);
         break;
     }
     case UI_IC_CUT:                             /* v103o: scissors */
@@ -6845,7 +6871,7 @@ static int ui_nudge(double *v, int hot, double dt)      /* how many pixels this 
 /* v103p2: the nudge of buttons and chips (rows move UI_PREF_NUDGE px; small things move less). One number for each button. */
 #define UI_BTN_NUDGE 3
 enum { UI_BN_TB = 0, UI_BN_TAB = 8, UI_BN_PLUS = 104, UI_BN_HOME, UI_BN_PB, UI_BN_BAR = 110, UI_BN_EQ = 150, UI_BN_CP = 170,
-       UI_BN_PS = 174, UI_BN_BE = 176, UI_BN_PK = 240, UI_BN_FL = 256, UI_BN_N = 264 };
+       UI_BN_PS = 174, UI_BN_BE = 176, UI_BN_PK = 240, UI_BN_FL = 256, UI_BN_PB2 = 264, UI_BN_N = 266 };
 
 static int ui_bnudge(int id, int hot)
 {
@@ -13958,11 +13984,6 @@ static int ui_pb_rows(UiPbRow *r)
     ui_pb_add(r, &n, UI_PB_XF, 0, UI_PB_ROW);
     ui_pb_add(r, &n, UI_PB_SLEEP, 1, UI_PB_ROW + 36);       /* v103w: room for the description */
     ui_pb_add(r, &n, UI_PB_EQROW, 0, UI_PB_ROW);            /* v101 */
-    if (is) {                                               /* v105 */
-        ui_pb_add(r, &n, UI_PB_ABLOOP, 0, UI_PB_ROW);
-        if (ui_st_real_video(is))
-            ui_pb_add(r, &n, UI_PB_SHOT, 0, UI_PB_ROW);
-    }
     ui_pb_add(r, &n, UI_PB_TRANSPORT, 0, UI_PB_TRANS);
     if (ui_pb_count(is, AVMEDIA_TYPE_AUDIO) >= 2)           /* nothing to choose between with one stream */
         ui_pb_add(r, &n, UI_PB_AUDIO, 0, UI_PB_ROW);
@@ -14068,25 +14089,29 @@ static int ui_pb_avtype(int type)               /* the kind of stream a track ro
     return type == UI_PB_AUDIO ? AVMEDIA_TYPE_AUDIO : type == UI_PB_VIDEO ? AVMEDIA_TYPE_VIDEO : AVMEDIA_TYPE_SUBTITLE;
 }
 
-/* The transport row: the Repeat and Shuffle buttons, the speaker, and the volume bar to the right margin */
+/* The transport row: Repeat, Shuffle, PiP, the speaker and the volume bar; v105b: A-B loop and Screenshot at the right
+   margin. The buttons get narrower on a narrow card. */
 static void ui_pb_trans_geom(const SDL_Rect *r, SDL_Rect *rep, SDL_Rect *shu, SDL_Rect *spk, SDL_Rect *bar)
 {
     int cy = r->y + r->h / 2;
+    int cw = r->w >= 430 ? 46 : r->w >= 360 ? 38 : 30, gap = cw == 46 ? 8 : cw == 38 ? 6 : 4;
+    int n = cur_tab->is ? (ui_st_real_video(cur_tab->is) ? 2 : 1) : 0;     /* the buttons after the bar */
+    int end = r->x + r->w - 20 - (n ? n * (cw + gap) - gap + 10 : 0);
 
     rep->x = r->x + 20;
     rep->y = cy - 15;
-    rep->w = 46;
+    rep->w = cw;
     rep->h = 30;
     *shu = *rep;
-    shu->x = rep->x + 54;
-    spk->x = shu->x + 54 + 54;                  /* v96: the PiP button sits between Shuffle and the speaker (v101za: as wide as they are) */
+    shu->x = rep->x + cw + gap;
+    spk->x = shu->x + 2 * (cw + gap);           /* v96: the PiP button sits between Shuffle and the speaker */
     spk->y = cy - 15;
     spk->w = 38;
     spk->h = 30;
     bar->x = spk->x + spk->w + 4;
-    bar->w = av_clip(r->x + r->w - 20 - bar->x, 40, 96);       /* v101za: not the whole rest of the row: room for more buttons */
-    bar->y = cy - 3;
-    bar->h = 6;
+    bar->w = av_clip(end - bar->x, 40, 128);
+    bar->h = 22;                                /* v105b: as tall as the speaker */
+    bar->y = cy - bar->h / 2;
 }
 
 /* v96: the PiP button of the transport row: before the speaker */
@@ -14095,10 +14120,22 @@ static SDL_Rect ui_pb_pip_rect(const SDL_Rect *r)
     SDL_Rect rep, shu, spk, bar, q;
 
     ui_pb_trans_geom(r, &rep, &shu, &spk, &bar);
-    q.x = shu.x + 54;
-    q.y = spk.y;
-    q.w = 46;
-    q.h = 30;
+    q = shu;
+    q.x = shu.x + (shu.x - rep.x);
+    return q;
+}
+
+/* v105b: the button for A-B loop (which = 0) or Screenshot (1), packed to the right margin; w = 0 when it is not there */
+static SDL_Rect ui_pb_extra_rect(const SDL_Rect *r, int which)
+{
+    SDL_Rect rep, shu, spk, bar, q;
+    int video = cur_tab->is && ui_st_real_video(cur_tab->is);
+
+    ui_pb_trans_geom(r, &rep, &shu, &spk, &bar);
+    q = rep;
+    q.x = r->x + r->w - 20 - rep.w - (which == 0 && video ? shu.x - rep.x : 0);
+    if (!cur_tab->is || (which == 1 && !video))
+        q.w = 0;
     return q;
 }
 
@@ -14128,7 +14165,7 @@ static void ui_pb_vol_to(VideoState *is, const SDL_Rect *p, int x)      /* the b
     double t;
 
     ui_pb_trans_geom(&r, &a, &b, &c, &bar);
-    t = av_clipd((double)(x - bar.x) / FFMAX(bar.w, 1), 0.0, 1.0);
+    t = av_clipd((double)(x - bar.x - bar.h / 2) / FFMAX(bar.w - bar.h, 1), 0.0, 1.0);     /* v105b */
     ui_pb_vol_set(is, (int)(t * SDL_MIX_MAXVOLUME / cfg_vol_step + 0.5) * cfg_vol_step);
 }
 
@@ -14286,15 +14323,38 @@ static void ui_pb_transport(const SDL_Rect *r, int mx, int my)
     ui_vol_anim(spk.x + 17 + ui_bnudge(UI_BN_PB + 3, hot), cy, 1.2, is && !is->muted ? is->audio_volume / 128.0 : 0, is ? (hot ? 255 : 210) : 90);       /* v101za: as big as Repeat and Shuffle */
 
     hot = ui_pb_vdrag || (mx >= bar.x - 8 && mx < bar.x + bar.w + 8 && my >= cy - 14 && my < cy + 14);
-    bar.h = hot ? 8 : 6;
-    bar.y = cy - bar.h / 2;
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45);
     ui_pill(&bar);
-    fill = bar;
-    fill.w = vol > 0 ? FFMAX((int)(bar.w * vol / (double)SDL_MIX_MAXVOLUME), bar.h) : 0;
+    fill = bar;                                 /* v105b: from a round dot (quietest) to the whole bar */
+    fill.w = vol > 0 ? bar.h + (int)((bar.w - bar.h) * vol / (double)SDL_MIX_MAXVOLUME) : 0;
     SDL_SetRenderDrawColor(renderer, vr, vg, vb, hot ? 235 : 200);
     if (fill.w > 0)
         ui_pill(&fill);
+
+    {                                           /* v105b: A-B loop and Screenshot */
+        int ab = ui_ab_mine(is) ? ui_ab_state : 0, k;
+
+        for (k = 0; k < 2; k++) {
+            SDL_Rect q = ui_pb_extra_rect(r, k);
+            int x;
+
+            if (!q.w)
+                continue;
+            hot = ui_pf_in(&q, mx, my);
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
+            ui_pill(&q);
+            if (hot)
+                ui_tip(&q, k ? "Screenshot" : ab == 2 ? "Clear A-B loop" : ab == 1 ? "A-B loop: set B" : "A-B loop: set A");
+            x = q.x + (q.w - 26) / 2 + ui_bnudge(UI_BN_PB2 + k, hot);
+            if (k) {
+                ui_icon(UI_IC_CAMERA, x, cy, 26, 245, 245, 245, hot ? 255 : 210);
+            } else {
+                ui_icon(UI_IC_AB_A, x, cy, 26, ab ? vr : 245, ab ? vg : 245, ab ? vb : 245, ab || hot ? 255 : 210);
+                ui_icon(UI_IC_AB_B, x, cy, 26, ab == 2 ? vr : 245, ab == 2 ? vg : 245, ab == 2 ? vb : 245,
+                        ab == 2 ? 255 : ab == 1 ? 110 : hot ? 255 : 210);
+            }
+        }
+    }
 }
 
 /* v101i: the small icon before the name of a row (the sliders have had one since v93); the name then starts UI_Q_ICW further right */
@@ -15067,16 +15127,6 @@ static void ui_pb_draw(int ww, int wh)
         case UI_PB_EQHEAD:
             ui_eq_head(&r, hot);
             break;
-        case UI_PB_ABLOOP:
-        case UI_PB_SHOT: {
-            int ab = ui_ab_mine(cur_tab->is) ? ui_ab_state : 0;
-            const char *t = rows[i].type == UI_PB_SHOT ? "Screenshot" :
-                            ab == 2 ? "Clear A-B loop" : ab == 1 ? "A-B loop: set B" : "A-B loop: set A";
-
-            ui_pb_icon(&r, rows[i].type == UI_PB_SHOT ? UI_IC_FILE : UI_IC_CLOCK, hot);
-            ui_label(r.x + 20 + UI_Q_ICW, r.y + r.h / 2, t, 18, 240, 240, 240, hot ? 255 : 220);
-            break;
-        }
         case UI_PB_EQNORM:
             ui_eq_switch(&r, hot, "Normalize volume", cfg_normalize);
             break;
@@ -15141,8 +15191,14 @@ static void ui_pb_click(VideoState *is, const SDL_Rect *p, int x, int y)
         case UI_PB_TRANSPORT: {
             SDL_Rect rep, shu, spk, bar, pp = ui_pb_pip_rect(&r);
 
+            SDL_Rect abr = ui_pb_extra_rect(&r, 0), shr = ui_pb_extra_rect(&r, 1);     /* v105b */
+
             ui_pb_trans_geom(&r, &rep, &shu, &spk, &bar);
-            if (ui_pf_in(&rep, x, y)) {
+            if (abr.w && ui_pf_in(&abr, x, y)) {
+                ui_ab_click(is);
+            } else if (shr.w && ui_pf_in(&shr, x, y)) {
+                ui_screenshot(is);
+            } else if (ui_pf_in(&rep, x, y)) {
                 q_repeat = (q_repeat + 1) % 3;
             } else if (ui_pf_in(&shu, x, y)) {
                 queue_set_shuffle(!q_shuffle);
@@ -15206,12 +15262,6 @@ static void ui_pb_click(VideoState *is, const SDL_Rect *p, int x, int y)
         case UI_PB_EQHEAD:                      /* the switch: the graph is built once more */
             cfg_eq_on = !cfg_eq_on;
             settings_save();
-            break;
-        case UI_PB_ABLOOP:
-            ui_ab_click(cur_tab->is);
-            break;
-        case UI_PB_SHOT:
-            ui_screenshot(cur_tab->is);
             break;
         case UI_PB_EQNORM:
             cfg_normalize = !cfg_normalize;

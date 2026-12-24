@@ -1,5 +1,10 @@
 # Changelog
 
+## v105b
+
+- Playback panel: A-B loop and Screenshot are now icons in the Repeat, Shuffle, PiP and volume row. The A and B light up as each point is set.
+- Playback panel: the volume bar is as thick as the speaker icon.
+
 ## v105
 - A-B loop and Screenshot rows in the Playback panel.
 
