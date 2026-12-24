@@ -1646,6 +1646,8 @@ static int     cfg_tv_size = 2;             /* v79: three sizes of the List view
 static int     cfg_tv_list = 0;             /* v74: the small tiles: 0 = Grid view (rows that scroll sideways), 1 = List view (scrolls up and down) */
 static int     cfg_pk_grid = 0, cfg_pk_sort = 0, cfg_pk_desc = 0, cfg_pk_thumbs = 1;      /* picker view and order; all of them are saved between runs */
 static int     cfg_picker = 1;              /* 1 = our own file picker, 0 = the system's dialog (zenity) (v44) */
+static int     cfg_remember_recent = 1;     /* v103z9 */
+static int     cfg_privacy_button = 0;      /* v103z9: the Clear rows have nothing to keep */
 static int     cfg_exact_seek = 1;          /* 1 = in a file with close key frames the Left/Right steps land exactly on their time (v41) */
 #define UI_ACCENT_DEF 0xE8488C          /* v82: the accent a new settings file starts with (Hot Pink); a saved bar_color is kept */
 static int     cfg_bar_r = 0xE8, cfg_bar_g = 0x48, cfg_bar_b = 0x8C;   /* the accent color (the bar_color line) */
@@ -1909,7 +1911,13 @@ static const Setting settings_table[] = {
     { "video_folder", ST_STR, cfg_video_dir, 0, 0, 0, sizeof(cfg_video_dir),
       "Folder the search of the tiled queue view looks in for videos (empty = the system's Videos folder)" },
     { "font", ST_STR, cfg_font, 0, 0, 0, sizeof(cfg_font),
-      "Font file for the text (leave empty to use the system font)" }
+      "Font file for the text (leave empty to use the system font)" },
+    { "remember_recent", ST_BOOL, &cfg_remember_recent, 1, 0, 1, 0,
+      "Privacy: 1 = the files and folders played last are remembered, 0 = nothing new is added to those lists",
+      "Remember recent files", SC_GENERAL, 33 },
+    { "clear_recents", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Recent files and folders", SC_GENERAL, 34 },
+    { "clear_resume", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Resume positions", SC_GENERAL, 35 },
+    { "clear_covers", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Cached covers", SC_GENERAL, 36 },
 };
 #define SETTINGS_N ((int)FF_ARRAY_ELEMS(settings_table))
 
@@ -2345,8 +2353,12 @@ static void ui_note_size(int w, int h)
     ui_keep_h = h;
 }
 
+static void ui_pick_close(void);                /* v103z9 */
+static void ui_covers_clear(void);
 static void do_exit(VideoState *is)
 {
+    ui_pick_close();
+    ui_covers_clear();
     ui_th_stop();
     ui_pip_save();                              /* a miniplayer that is still open is remembered where it is */
     {                                           /* v94: resume per file: every tab that plays (the shown one included) */
@@ -4541,6 +4553,12 @@ static int ui_pick_attach_thread(void *arg)
     return 0;
 }
 
+static void ui_pick_close(void)                 /* v103z9: the system dialog does not outlive the player */
+{
+    if (SDL_AtomicGet(&ui_pick_busy) && ui_pick_pid > 0)
+        kill((pid_t)ui_pick_pid, SIGKILL);        /* SDL's threads block SIGTERM, and the dialog inherits that */
+}
+
 static int ui_pick_thread(void *arg)
 {
     int item = (int)(intptr_t)arg, first = 1;
@@ -4575,6 +4593,7 @@ static int ui_pick_thread(void *arg)
             if (line[0])
                 ui_inbox_send(what, line);
         }
+        ui_pick_pid = 0;                        /* v103z9 */
         status = pclose(p);
         if (status != -1 && ((status >> 8) & 0xff) == 127)
             fprintf(stderr, "ffplay-custom: zenity is needed for the file dialogs (sudo apt install zenity)\n");
@@ -6789,7 +6808,7 @@ static void ui_blobs(void)
 }
 
 /* ----- the Preferences panel ----- */
-#define UI_PREF_ROWS 33                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
+#define UI_PREF_ROWS 37                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
 #define UI_ROW_BAR 13                   /* v84: the row that is the control bar editor */
 static int ui_be_height(int qw);
 #define UI_PREF_SHOWN 7                 /* v83: the rows of the page that show at the full size (the page scrolls when it has more) */
@@ -6953,7 +6972,8 @@ static const char *ui_pref_name[UI_PREF_ROWS] = {
     "Close tab at queue end", "Pause playback on tab switch", "Continue in PiP when switching tabs",               /* v96b */
     "Continue in PiP when closing a tab"                                                              /* v97 */,
     [24] = "Subtitle text size", [25] = "Subtitle background", [26] = "Subtitle position", [27] = "Subtitle text colour", [28] = "Load subtitle files found beside videos",
-    [29] = "Subtitle background opacity", [30] = "Subtitle font", [31] = "Bold subtitles", [32] = "Subtitle outline"
+    [29] = "Subtitle background opacity", [30] = "Subtitle font", [31] = "Bold subtitles", [32] = "Subtitle outline",
+    [33] = "Remember recent files", [34] = "Recent files and folders", [35] = "Resume positions", [36] = "Cached covers"
 };
 
 /* v97: the line under the name of a row: what it does, in a few plain words (by row number, "" = none). It shows when the panel
@@ -6983,7 +7003,11 @@ static const char *const ui_pref_hint[UI_PREF_ROWS] = {
     "Leaving the tab moves it to a picture in picture window.",
     "Closing a tab that is playing leaves its picture in picture window playing.",
     [24] = "", [25] = "", [26] = "", [27] = "", [28] = "Applies to videos without subtitles of their own.",
-    [29] = "", [30] = "", [31] = "", [32] = ""
+    [29] = "", [30] = "", [31] = "", [32] = "",
+    [33] = "Off: nothing new is added to the recent lists.",
+    [34] = "Empties the recent files and recent folders lists.",
+    [35] = "Forgets where every file was left.",
+    [36] = "Deletes the artwork saved for the system's media controls."
 };
 /* v103q: the pages are cards of rows. A row that starts a card has a title here (NULL = it goes on in the same card) */
 #define UI_PG_GRP 34                    /* room for the title of a card */
@@ -7000,6 +7024,7 @@ static const char *ui_pg_head(int row)
     case 24: return "Size and background";
     case 30: return "Text";
     case 26: return "Position, colour and files";
+    case 33: return "Privacy";
     }
     return NULL;
 }
@@ -7208,6 +7233,18 @@ static int ui_pref_choices(int row, const char *names[10], char store[10][32], i
         n = 6;
         *sel = b;
         break;
+    case 34:                                    /* v103z9: Remember recent files */
+        snprintf(store[0], 20, "Off");
+        snprintf(store[1], 20, "On");
+        n = 2;
+        *sel = cfg_remember_recent ? 1 : 0;
+        break;
+    case 35:                                    /* v103z9: the Clear buttons */
+    case 36:
+    case 37:
+        snprintf(store[0], 20, "Clear");
+        n = 1;
+        break;
     case 22:                                    /* Pause when I leave a tab */
     case 23:                                    /* Keep playing in PiP when I switch tabs */
     case 24:                                    /* v97: ... when I close a tab */
@@ -7365,6 +7402,7 @@ static void ui_pref_scr_tick(int row, double dt, int sel, const SDL_Rect *r)
 }
 
 /* Pick choice number idx of a row and save the file */
+static void ui_privacy_clear(int what);
 static void ui_pref_choose(int row, int idx)
 {
     if (row == 15 && !cfg_tabs)
@@ -7394,6 +7432,10 @@ static void ui_pref_choose(int row, int idx)
     case 20: cfg_resume_min = ui_res_mins[av_clip(idx, 0, 5)]; break;   /* v94c: Resume files longer than */
     case 22: cfg_tab_pause_switch = idx != 0; break;    /* v96b: what new tabs start with */
     case 23: cfg_tab_pip_cont = idx != 0; break;
+    case 34: cfg_remember_recent = idx != 0; break;    /* v103z9 */
+    case 35: ui_privacy_clear(0); break;
+    case 36: ui_privacy_clear(1); break;
+    case 37: ui_privacy_clear(2); break;
     case 25: break;                                     /* v100m: Subtitle text size is a slider now */
     case 26: cfg_sub_back = idx; break;
     case 27: cfg_sub_pos = idx; break;
@@ -7631,7 +7673,9 @@ static const char *const ui_pref_keys[UI_PREF_ROWS] = {
     "tab pip picture window small continue keep playing close closing new tabs default"          /* 23 Keep playing in PiP when I close a tab (v97) */,
     [24] = "subtitle caption text size", [25] = "subtitle caption background box", [26] = "subtitle caption position top bottom", [27] = "subtitle caption colour color yellow", [28] = "subtitle caption file load automatic srt",
     [29] = "subtitle caption background box opacity transparency", [30] = "subtitle caption font typeface serif mono sans",
-    [31] = "subtitle caption bold weight", [32] = "subtitle caption outline border shadow"
+    [31] = "subtitle caption bold weight", [32] = "subtitle caption outline border shadow",
+    [33] = "privacy recent history remember files folders", [34] = "privacy clear delete recent history files folders places",
+    [35] = "privacy clear delete resume positions history", [36] = "privacy clear delete cached covers artwork cache"
 };
 
 static int ui_ps_active(void)                   /* search is on: the box has the focus or something is typed */
@@ -9987,7 +10031,8 @@ static void ui_prefs_draw(void)
                                                UI_IC_HOME, UI_IC_OPEN, UI_IC_BOOKMARK, UI_IC_BOOKMARK, UI_IC_VIDEO,
                                                UI_IC_POWER, UI_IC_MOON, UI_IC_PIP, UI_IC_PIP,
     [24] = UI_IC_EXPAND, [25] = UI_IC_DROP, [26] = UI_IC_VIDEO, [27] = UI_IC_DROP, [28] = UI_IC_FILE,
-    [29] = UI_IC_DROP, [30] = UI_IC_TSIZE, [31] = UI_IC_TSIZE, [32] = UI_IC_SUBS
+    [29] = UI_IC_DROP, [30] = UI_IC_TSIZE, [31] = UI_IC_TSIZE, [32] = UI_IC_SUBS,
+    [33] = UI_IC_CLOCK, [34] = UI_IC_TRASH, [35] = UI_IC_TRASH, [36] = UI_IC_TRASH
 };       /* v96b: the three tab defaults */    /* v96: row 15 (Home button) is the house */
         double hv;
         int nudge, gr;
@@ -10254,7 +10299,7 @@ static void ui_prefs_draw(void)
                 ui_pill(&dot);
                 continue;
             }
-            if (!scr && n2 > 1) {               /* v103q: a track behind the choices, the one that is on filled */
+            if (!scr && (n2 > 1 || (i >= 34 && i <= 36))) {   /* v103q: a track behind the choices (v103z9: and behind a Clear button) */
                 SDL_Rect seg = { r[0].x - 3, r[0].y - 1, r[n2 - 1].x + r[n2 - 1].w - r[0].x + 6, r[0].h + 2 };
 
                 SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -12096,8 +12141,12 @@ static void ui_tm_file(char *out, size_t size)
     snprintf(out, size, "%s/.config/ffplay-custom/timing.conf", home ? home : "/tmp");
 }
 
+static int ui_path_hidden(const char *path);    /* v103z9 */
+static int ui_path_gone(const char *path);
+static void ui_tm_write(void);
 static void ui_tm_load(void)                    /* once, the first time it is needed */
 {
+    int dropped = 0;
     char file[1024], line[PATH_MAX + 64], *tab, *tab2;
     FILE *f;
 
@@ -12114,6 +12163,10 @@ static void ui_tm_load(void)                    /* once, the first time it is ne
         tab2 = tab ? strchr(tab + 1, '\t') : NULL;
         if ((line[0] != 'S' && line[0] != 'L') || !tab2 || !atoi(tab + 1))
             continue;
+        if (ui_path_hidden(tab2 + 1) || ui_path_gone(tab2 + 1)) {      /* v103z9 */
+            dropped = 1;
+            continue;
+        }
         ui_tm_path_v[ui_tm_n] = av_strdup(tab2 + 1);
         if (!ui_tm_path_v[ui_tm_n])
             break;
@@ -12122,6 +12175,8 @@ static void ui_tm_load(void)                    /* once, the first time it is ne
         ui_tm_n++;
     }
     fclose(f);
+    if (dropped)
+        ui_tm_write();
 }
 
 static void ui_tm_write(void)                   /* the whole list (it is small) */
@@ -12170,6 +12225,8 @@ static void ui_tm_set(int kind, const char *path, double sec)
     if (!path || !*path)
         return;
     ui_tm_load();
+    if (ui_path_hidden(path))                   /* v103z9 */
+        ms = 0;
     i = ui_tm_find(kind, path);
     if (i >= 0) {
         if (ui_tm_ms_v[i] == ms)
@@ -15255,6 +15312,105 @@ static void ui_menu_action(VideoState *is, int item)
     }
 }
 
+/* v103z9: Remove missing files. A dead network drive can hold access() for minutes, so a thread does the looking
+   at a copy of the names; the main loop then takes out of that tab what was not found. */
+typedef struct {
+    char **path;                /* the copy; NULL once a file was found to be there */
+    int n, slot;
+    SDL_atomic_t done;
+} UiMiss;
+static UiMiss *ui_miss;         /* one check at a time */
+
+static int ui_miss_thread(void *arg)
+{
+    UiMiss *m = arg;
+    int i;
+
+    for (i = 0; i < m->n; i++)
+        if (m->path[i] && !ui_file_missing(m->path[i]))
+            av_freep(&m->path[i]);
+    SDL_AtomicSet(&m->done, 1);
+    return 0;
+}
+
+static void ui_miss_free(UiMiss *m)
+{
+    int i;
+
+    for (i = 0; i < m->n; i++)
+        av_free(m->path[i]);
+    av_free(m->path);
+    av_free(m);
+}
+
+static void ui_miss_start(void)
+{
+    UiMiss *m;
+    SDL_Thread *t;
+    int i;
+
+    if (ui_miss) {
+        ui_apl_say("Still checking for missing files");
+        return;
+    }
+    if (q_count <= 0 || !(m = av_mallocz(sizeof(*m)))) {
+        ui_apl_say("No missing files");
+        return;
+    }
+    m->path = av_calloc(q_count, sizeof(*m->path));
+    if (!m->path) {
+        av_free(m);
+        return;
+    }
+    m->n = q_count;
+    m->slot = (int)(cur_tab - ui_tabs);
+    for (i = 0; i < q_count; i++)
+        m->path[i] = av_strdup(q_items[i]);
+    ui_miss = m;
+    t = SDL_CreateThread(ui_miss_thread, "missing files", m);
+    if (!t) {
+        ui_miss = NULL;
+        ui_miss_free(m);
+        ui_apl_say("Could not check for missing files");
+        return;
+    }
+    SDL_DetachThread(t);
+    ui_apl_say("Checking for missing files...");
+}
+
+static void ui_miss_tick(VideoState *is)
+{
+    UiMiss *m = ui_miss;
+    Tab *keep = cur_tab;
+    int i, j, n = 0;
+
+    if (!m || !SDL_AtomicGet(&m->done) || ui_drag)
+        return;
+    ui_miss = NULL;
+    if (ui_tabs[m->slot].used) {
+        cur_tab = &ui_tabs[m->slot];            /* the queue code works on the current tab */
+        for (i = q_count - 1; i >= 0; i--) {
+            if (i == q_pos)
+                continue;                       /* never the playing item */
+            for (j = 0; j < m->n; j++)
+                if (m->path[j] && !strcmp(q_items[i], m->path[j])) {
+                    queue_remove(i);
+                    n++;
+                    break;
+                }
+        }
+        cur_tab = keep;
+    }
+    if (n) {
+        ui_q_hover_kind = UI_Q_NONE;
+        ui_q_hover_idx = -1;
+    }
+    ui_apl_say(n ? "Removed %d missing file%s" : "No missing files", n, n == 1 ? "" : "s");
+    if (is)
+        is->force_refresh = 1;
+    ui_miss_free(m);
+}
+
 /* v102b: what a row of the Queue options does. x, y = the mouse (the playlist chooser opens there). */
 static void ui_q_option(int which, int x, int y)
 {
@@ -15267,15 +15423,17 @@ static void ui_q_option(int which, int x, int y)
             ui_apl_say("The queue is empty");
         return;
     }
-    n = queue_drop(which == 0 ? 0 : which == 1 ? 1 : which == 3 ? 2 : 3);
+    if (which == 3) {                           /* v103z9 */
+        ui_miss_start();
+        return;
+    }
+    n = queue_drop(which == 0 ? 0 : which == 1 ? 1 : 3);
     ui_q_hover_kind = UI_Q_NONE;
     ui_q_hover_idx = -1;
     if (which == 0)
         ui_apl_say(n ? "Cleared %d upcoming item%s" : "No upcoming items to clear", n, n == 1 ? "" : "s");
     else if (which == 1)
         ui_apl_say(n ? "Cleared %d played item%s" : "No played items to clear", n, n == 1 ? "" : "s");
-    else if (which == 3)
-        ui_apl_say(n ? "Removed %d missing file%s" : "No missing files", n, n == 1 ? "" : "s");
     else
         ui_apl_say(n ? "Removed %d duplicate%s" : "No duplicates", n, n == 1 ? "" : "s");
 }
@@ -25611,7 +25769,7 @@ static void ui_recent_add(const char *name)
     char *copy;
     int i, at;
 
-    if (!name || !strcmp(name, "-") || !strncmp(name, "pipe:", 5) || strchr(name, '\n'))
+    if (!cfg_remember_recent || !name || !strcmp(name, "-") || !strncmp(name, "pipe:", 5) || strchr(name, '\n'))
         return;
     if (realpath(name, full))           /* a file: its whole path, so it opens from anywhere (an address stays as it is) */
         name = full;
@@ -26168,7 +26326,7 @@ static void ui_mpris_meta(VideoState *is, int track)
         if (dot && dot != title)
             *dot = 0;
     }
-    if (home && is->ic) {
+    if (home && is->ic && !ui_path_hidden(is->filename)) {      /* v103z9 */
         for (i = 0; i < is->ic->nb_streams; i++) {
             AVStream *st = is->ic->streams[i];
 
@@ -29000,6 +29158,7 @@ static int ui_pk_rec_file(char *out, size_t size)
     return 1;
 }
 
+static void ui_pk_rec_save(void);
 static void ui_pk_rec_load(void)
 {
     char path[PATH_MAX + 64], line[PATH_MAX + 8];
@@ -29012,10 +29171,11 @@ static void ui_pk_rec_load(void)
         return;
     while (ui_pk_nrec < UI_PK_NREC && fgets(line, sizeof(line), f)) {
         line[strcspn(line, "\n")] = 0;
-        if (line[0] == '/')
+        if (line[0] == '/' && !ui_path_hidden(line) && !ui_path_gone(line))     /* v103z9 */
             ui_pk_rec[ui_pk_nrec++] = strdup(line);
     }
     fclose(f);
+    ui_pk_rec_save();
 }
 
 static void ui_pk_rec_save(void)
@@ -29033,9 +29193,22 @@ static void ui_pk_rec_save(void)
 
 static void ui_pk_rec_add(const char *dir)
 {
-    int i, at = ui_pk_nrec;
+    int i, n, at;
 
     ui_pk_rec_load();
+    for (i = n = 0; i < ui_pk_nrec; i++) {      /* v103z9: deleted folders go */
+        if (ui_path_gone(ui_pk_rec[i]))
+            free(ui_pk_rec[i]);
+        else
+            ui_pk_rec[n++] = ui_pk_rec[i];
+    }
+    ui_pk_nrec = n;
+    if (!cfg_remember_recent || ui_path_hidden(dir)) {
+        ui_pk_rec_save();
+        ui_pk_tree_recents();
+        return;
+    }
+    at = ui_pk_nrec;
     for (i = 0; i < ui_pk_nrec; i++)
         if (!strcmp(ui_pk_rec[i], dir)) {
             at = i;
@@ -31578,6 +31751,7 @@ static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
         UI_TIMED(ui_sleep_tick(is));
         ui_pip_tick();                          /* v95: the PiP window of this tab */
         ui_bg_tick();                           /* v94: the tabs in the background */
+        ui_miss_tick(is);                       /* v103z9 */
         ui_rp_tick(is);                         /* v94b: the resume prompt */
         UI_TIMED(ui_xfade_tick(is));
         UI_TIMED(ui_pause_tick(is));
@@ -34268,6 +34442,47 @@ static void ui_res_set(const char *path, double pos)
     ui_res_write();
 }
 
+/* v103z9: the artwork written for the system's media controls */
+static void ui_covers_clear(void)
+{
+    const char *home = getenv("HOME");
+    char file[PATH_MAX];
+    int i;
+
+    if (!home)
+        return;
+    for (i = 0; i < 8; i++) {
+        snprintf(file, sizeof(file), "%s/.cache/ffplay-custom/cover-%d.%s", home, i / 2, i & 1 ? "png" : "jpg");
+        unlink(file);
+    }
+}
+
+/* v103z9: Preferences > Privacy. 0 = recent files and folders, 1 = resume positions, 2 = cached covers */
+static void ui_privacy_clear(int what)
+{
+    int i;
+
+    if (what == 0) {
+        ui_recent_clear();
+        ui_pk_rec_load();
+        for (i = 0; i < ui_pk_nrec; i++)
+            free(ui_pk_rec[i]);
+        ui_pk_nrec = 0;
+        ui_pk_rec_save();
+        ui_apl_say("Recent files and folders cleared");
+    } else if (what == 1) {
+        ui_res_load();
+        for (i = 0; i < ui_res_n; i++)
+            av_freep(&ui_res_path_v[i]);
+        ui_res_n = 0;
+        ui_res_write();
+        ui_apl_say("Resume positions cleared");
+    } else {
+        ui_covers_clear();
+        ui_apl_say("Cached covers cleared");
+    }
+}
+
 /* A stream is closed: remember where it was (or forget it, if it was played to the end or only just started) */
 static void ui_resume_save(VideoState *is)
 {
@@ -36064,6 +36279,7 @@ static void ui_idle_loop(void)
         ui_sleep_tick(NULL);
         ui_pip_tick();              /* v95: a tab on its idle screen has no PiP: it closes */
         ui_bg_tick();               /* v94: the tabs in the background */
+        ui_miss_tick(NULL);         /* v103z9 */
         ui_mpris_tick(NULL);
         ui_pk_scan_tick(NULL);
         ui_q_autoscroll();

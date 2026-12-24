@@ -501,7 +501,7 @@
      av_free(is->filename);
      if (is->vis_texture)
          SDL_DestroyTexture(is->vis_texture);
-@@ -1282,15 +1628,758 @@
+@@ -1282,15 +1628,770 @@
      av_free(is);
  }
  
@@ -523,6 +523,8 @@
 +static int     cfg_tv_list = 0;             /* v74: the small tiles: 0 = Grid view (rows that scroll sideways), 1 = List view (scrolls up and down) */
 +static int     cfg_pk_grid = 0, cfg_pk_sort = 0, cfg_pk_desc = 0, cfg_pk_thumbs = 1;      /* picker view and order; all of them are saved between runs */
 +static int     cfg_picker = 1;              /* 1 = our own file picker, 0 = the system's dialog (zenity) (v44) */
++static int     cfg_remember_recent = 1;     /* v103z9 */
++static int     cfg_privacy_button = 0;      /* v103z9: the Clear rows have nothing to keep */
 +static int     cfg_exact_seek = 1;          /* 1 = in a file with close key frames the Left/Right steps land exactly on their time (v41) */
 +#define UI_ACCENT_DEF 0xE8488C          /* v82: the accent a new settings file starts with (Hot Pink); a saved bar_color is kept */
 +static int     cfg_bar_r = 0xE8, cfg_bar_g = 0x48, cfg_bar_b = 0x8C;   /* the accent color (the bar_color line) */
@@ -786,7 +788,13 @@
 +    { "video_folder", ST_STR, cfg_video_dir, 0, 0, 0, sizeof(cfg_video_dir),
 +      "Folder the search of the tiled queue view looks in for videos (empty = the system's Videos folder)" },
 +    { "font", ST_STR, cfg_font, 0, 0, 0, sizeof(cfg_font),
-+      "Font file for the text (leave empty to use the system font)" }
++      "Font file for the text (leave empty to use the system font)" },
++    { "remember_recent", ST_BOOL, &cfg_remember_recent, 1, 0, 1, 0,
++      "Privacy: 1 = the files and folders played last are remembered, 0 = nothing new is added to those lists",
++      "Remember recent files", SC_GENERAL, 33 },
++    { "clear_recents", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Recent files and folders", SC_GENERAL, 34 },
++    { "clear_resume", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Resume positions", SC_GENERAL, 35 },
++    { "clear_covers", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Cached covers", SC_GENERAL, 36 },
 +};
 +#define SETTINGS_N ((int)FF_ARRAY_ELEMS(settings_table))
 +
@@ -1222,8 +1230,12 @@
 +    ui_keep_h = h;
 +}
 +
++static void ui_pick_close(void);                /* v103z9 */
++static void ui_covers_clear(void);
  static void do_exit(VideoState *is)
  {
++    ui_pick_close();
++    ui_covers_clear();
 +    ui_th_stop();
 +    ui_pip_save();                              /* a miniplayer that is still open is remembered where it is */
 +    {                                           /* v94: resume per file: every tab that plays (the shown one included) */
@@ -1262,7 +1274,7 @@
      uninit_opts();
      av_freep(&vfilters_list);
      avformat_network_deinit();
-@@ -1298,7 +2387,7 @@
+@@ -1298,7 +2399,7 @@
          printf("\n");
      SDL_Quit();
      av_log(NULL, AV_LOG_QUIET, "%s", "");
@@ -1271,7 +1283,7 @@
  }
  
  static void sigterm_handler(int sig)
-@@ -1318,6 +2407,121 @@
+@@ -1318,6 +2419,121 @@
      default_height = rect.h;
  }
  
@@ -1393,22 +1405,22 @@
  static int video_open(VideoState *is)
  {
      int w,h;
-@@ -1327,13 +2531,44 @@
+@@ -1327,13 +2543,44 @@
  
      if (!window_title)
          window_title = input_filename;
 -    SDL_SetWindowTitle(window, window_title);
 +    ui_set_title(window_title);
-+
-+    {
-+        int tiled = 0, cw = 0, ch = 0;
-+        SDL_Rect ub;
  
 -    SDL_SetWindowSize(window, w, h);
 -    SDL_SetWindowPosition(window, screen_left, screen_top);
 -    if (is_full_screen)
 -        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 -    SDL_ShowWindow(window);
++    {
++        int tiled = 0, cw = 0, ch = 0;
++        SDL_Rect ub;
++
 +        if (ui_shown_once && !is_full_screen && SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(cur_tab->window), &ub) == 0) {
 +            SDL_GetWindowSize(cur_tab->window, &cw, &ch);
 +            tiled = ch >= ub.h - 8 || cw >= ub.w - 8;       /* maximized or tiled by the window manager: its size stays */
@@ -1444,7 +1456,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2576,21035 @@
+@@ -1341,19 +2588,21181 @@
      return 0;
  }
  
@@ -3417,6 +3429,12 @@
 +    return 0;
 +}
 +
++static void ui_pick_close(void)                 /* v103z9: the system dialog does not outlive the player */
++{
++    if (SDL_AtomicGet(&ui_pick_busy) && ui_pick_pid > 0)
++        kill((pid_t)ui_pick_pid, SIGKILL);        /* SDL's threads block SIGTERM, and the dialog inherits that */
++}
++
 +static int ui_pick_thread(void *arg)
 +{
 +    int item = (int)(intptr_t)arg, first = 1;
@@ -3451,6 +3469,7 @@
 +            if (line[0])
 +                ui_inbox_send(what, line);
 +        }
++        ui_pick_pid = 0;                        /* v103z9 */
 +        status = pclose(p);
 +        if (status != -1 && ((status >> 8) & 0xff) == 127)
 +            fprintf(stderr, "ffplay-custom: zenity is needed for the file dialogs (sudo apt install zenity)\n");
@@ -3490,7 +3509,7 @@
 +
 +/* ----- the menu: right-click panel while playing, next to the logo on the idle screen ----- */
 +#define UI_MENU_SCALE 2         /* text size: 2 = twice the 8x16 font */
-+
+ 
 +#define UI_CARD_W 340           /* v103s: the menu card */
 +#define UI_CARD_HEAD 50         /* v103s: the header of a panel in the card: back arrow and title */
 +#define UI_CARD_PAD 12
@@ -3993,7 +4012,7 @@
 +static void ic_poly(const float *p, int n, int closed)
 +{
 +    int i;
- 
++
 +    for (i = 0; i + 1 < n; i++)
 +        ic_seg(p[i * 2], p[i * 2 + 1], p[i * 2 + 2], p[i * 2 + 3]);
 +    if (closed && n > 2)
@@ -5666,7 +5685,7 @@
 +}
 +
 +/* ----- the Preferences panel ----- */
-+#define UI_PREF_ROWS 33                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
++#define UI_PREF_ROWS 37                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
 +#define UI_ROW_BAR 13                   /* v84: the row that is the control bar editor */
 +static int ui_be_height(int qw);
 +#define UI_PREF_SHOWN 7                 /* v83: the rows of the page that show at the full size (the page scrolls when it has more) */
@@ -5830,7 +5849,8 @@
 +    "Close tab at queue end", "Pause playback on tab switch", "Continue in PiP when switching tabs",               /* v96b */
 +    "Continue in PiP when closing a tab"                                                              /* v97 */,
 +    [24] = "Subtitle text size", [25] = "Subtitle background", [26] = "Subtitle position", [27] = "Subtitle text colour", [28] = "Load subtitle files found beside videos",
-+    [29] = "Subtitle background opacity", [30] = "Subtitle font", [31] = "Bold subtitles", [32] = "Subtitle outline"
++    [29] = "Subtitle background opacity", [30] = "Subtitle font", [31] = "Bold subtitles", [32] = "Subtitle outline",
++    [33] = "Remember recent files", [34] = "Recent files and folders", [35] = "Resume positions", [36] = "Cached covers"
 +};
 +
 +/* v97: the line under the name of a row: what it does, in a few plain words (by row number, "" = none). It shows when the panel
@@ -5860,7 +5880,11 @@
 +    "Leaving the tab moves it to a picture in picture window.",
 +    "Closing a tab that is playing leaves its picture in picture window playing.",
 +    [24] = "", [25] = "", [26] = "", [27] = "", [28] = "Applies to videos without subtitles of their own.",
-+    [29] = "", [30] = "", [31] = "", [32] = ""
++    [29] = "", [30] = "", [31] = "", [32] = "",
++    [33] = "Off: nothing new is added to the recent lists.",
++    [34] = "Empties the recent files and recent folders lists.",
++    [35] = "Forgets where every file was left.",
++    [36] = "Deletes the artwork saved for the system's media controls."
 +};
 +/* v103q: the pages are cards of rows. A row that starts a card has a title here (NULL = it goes on in the same card) */
 +#define UI_PG_GRP 34                    /* room for the title of a card */
@@ -5877,6 +5901,7 @@
 +    case 24: return "Size and background";
 +    case 30: return "Text";
 +    case 26: return "Position, colour and files";
++    case 33: return "Privacy";
 +    }
 +    return NULL;
 +}
@@ -6085,6 +6110,18 @@
 +        n = 6;
 +        *sel = b;
 +        break;
++    case 34:                                    /* v103z9: Remember recent files */
++        snprintf(store[0], 20, "Off");
++        snprintf(store[1], 20, "On");
++        n = 2;
++        *sel = cfg_remember_recent ? 1 : 0;
++        break;
++    case 35:                                    /* v103z9: the Clear buttons */
++    case 36:
++    case 37:
++        snprintf(store[0], 20, "Clear");
++        n = 1;
++        break;
 +    case 22:                                    /* Pause when I leave a tab */
 +    case 23:                                    /* Keep playing in PiP when I switch tabs */
 +    case 24:                                    /* v97: ... when I close a tab */
@@ -6242,6 +6279,7 @@
 +}
 +
 +/* Pick choice number idx of a row and save the file */
++static void ui_privacy_clear(int what);
 +static void ui_pref_choose(int row, int idx)
 +{
 +    if (row == 15 && !cfg_tabs)
@@ -6271,6 +6309,10 @@
 +    case 20: cfg_resume_min = ui_res_mins[av_clip(idx, 0, 5)]; break;   /* v94c: Resume files longer than */
 +    case 22: cfg_tab_pause_switch = idx != 0; break;    /* v96b: what new tabs start with */
 +    case 23: cfg_tab_pip_cont = idx != 0; break;
++    case 34: cfg_remember_recent = idx != 0; break;    /* v103z9 */
++    case 35: ui_privacy_clear(0); break;
++    case 36: ui_privacy_clear(1); break;
++    case 37: ui_privacy_clear(2); break;
 +    case 25: break;                                     /* v100m: Subtitle text size is a slider now */
 +    case 26: cfg_sub_back = idx; break;
 +    case 27: cfg_sub_pos = idx; break;
@@ -6508,7 +6550,9 @@
 +    "tab pip picture window small continue keep playing close closing new tabs default"          /* 23 Keep playing in PiP when I close a tab (v97) */,
 +    [24] = "subtitle caption text size", [25] = "subtitle caption background box", [26] = "subtitle caption position top bottom", [27] = "subtitle caption colour color yellow", [28] = "subtitle caption file load automatic srt",
 +    [29] = "subtitle caption background box opacity transparency", [30] = "subtitle caption font typeface serif mono sans",
-+    [31] = "subtitle caption bold weight", [32] = "subtitle caption outline border shadow"
++    [31] = "subtitle caption bold weight", [32] = "subtitle caption outline border shadow",
++    [33] = "privacy recent history remember files folders", [34] = "privacy clear delete recent history files folders places",
++    [35] = "privacy clear delete resume positions history", [36] = "privacy clear delete cached covers artwork cache"
 +};
 +
 +static int ui_ps_active(void)                   /* search is on: the box has the focus or something is typed */
@@ -8864,7 +8908,8 @@
 +                                               UI_IC_HOME, UI_IC_OPEN, UI_IC_BOOKMARK, UI_IC_BOOKMARK, UI_IC_VIDEO,
 +                                               UI_IC_POWER, UI_IC_MOON, UI_IC_PIP, UI_IC_PIP,
 +    [24] = UI_IC_EXPAND, [25] = UI_IC_DROP, [26] = UI_IC_VIDEO, [27] = UI_IC_DROP, [28] = UI_IC_FILE,
-+    [29] = UI_IC_DROP, [30] = UI_IC_TSIZE, [31] = UI_IC_TSIZE, [32] = UI_IC_SUBS
++    [29] = UI_IC_DROP, [30] = UI_IC_TSIZE, [31] = UI_IC_TSIZE, [32] = UI_IC_SUBS,
++    [33] = UI_IC_CLOCK, [34] = UI_IC_TRASH, [35] = UI_IC_TRASH, [36] = UI_IC_TRASH
 +};       /* v96b: the three tab defaults */    /* v96: row 15 (Home button) is the house */
 +        double hv;
 +        int nudge, gr;
@@ -9131,7 +9176,7 @@
 +                ui_pill(&dot);
 +                continue;
 +            }
-+            if (!scr && n2 > 1) {               /* v103q: a track behind the choices, the one that is on filled */
++            if (!scr && (n2 > 1 || (i >= 34 && i <= 36))) {   /* v103q: a track behind the choices (v103z9: and behind a Clear button) */
 +                SDL_Rect seg = { r[0].x - 3, r[0].y - 1, r[n2 - 1].x + r[n2 - 1].w - r[0].x + 6, r[0].h + 2 };
 +
 +                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -10974,8 +11019,12 @@
 +    snprintf(out, size, "%s/.config/ffplay-custom/timing.conf", home ? home : "/tmp");
 +}
 +
++static int ui_path_hidden(const char *path);    /* v103z9 */
++static int ui_path_gone(const char *path);
++static void ui_tm_write(void);
 +static void ui_tm_load(void)                    /* once, the first time it is needed */
 +{
++    int dropped = 0;
 +    char file[1024], line[PATH_MAX + 64], *tab, *tab2;
 +    FILE *f;
 +
@@ -10992,6 +11041,10 @@
 +        tab2 = tab ? strchr(tab + 1, '\t') : NULL;
 +        if ((line[0] != 'S' && line[0] != 'L') || !tab2 || !atoi(tab + 1))
 +            continue;
++        if (ui_path_hidden(tab2 + 1) || ui_path_gone(tab2 + 1)) {      /* v103z9 */
++            dropped = 1;
++            continue;
++        }
 +        ui_tm_path_v[ui_tm_n] = av_strdup(tab2 + 1);
 +        if (!ui_tm_path_v[ui_tm_n])
 +            break;
@@ -11000,6 +11053,8 @@
 +        ui_tm_n++;
 +    }
 +    fclose(f);
++    if (dropped)
++        ui_tm_write();
 +}
 +
 +static void ui_tm_write(void)                   /* the whole list (it is small) */
@@ -11048,6 +11103,8 @@
 +    if (!path || !*path)
 +        return;
 +    ui_tm_load();
++    if (ui_path_hidden(path))                   /* v103z9 */
++        ms = 0;
 +    i = ui_tm_find(kind, path);
 +    if (i >= 0) {
 +        if (ui_tm_ms_v[i] == ms)
@@ -14133,6 +14190,105 @@
 +    }
 +}
 +
++/* v103z9: Remove missing files. A dead network drive can hold access() for minutes, so a thread does the looking
++   at a copy of the names; the main loop then takes out of that tab what was not found. */
++typedef struct {
++    char **path;                /* the copy; NULL once a file was found to be there */
++    int n, slot;
++    SDL_atomic_t done;
++} UiMiss;
++static UiMiss *ui_miss;         /* one check at a time */
++
++static int ui_miss_thread(void *arg)
++{
++    UiMiss *m = arg;
++    int i;
++
++    for (i = 0; i < m->n; i++)
++        if (m->path[i] && !ui_file_missing(m->path[i]))
++            av_freep(&m->path[i]);
++    SDL_AtomicSet(&m->done, 1);
++    return 0;
++}
++
++static void ui_miss_free(UiMiss *m)
++{
++    int i;
++
++    for (i = 0; i < m->n; i++)
++        av_free(m->path[i]);
++    av_free(m->path);
++    av_free(m);
++}
++
++static void ui_miss_start(void)
++{
++    UiMiss *m;
++    SDL_Thread *t;
++    int i;
++
++    if (ui_miss) {
++        ui_apl_say("Still checking for missing files");
++        return;
++    }
++    if (q_count <= 0 || !(m = av_mallocz(sizeof(*m)))) {
++        ui_apl_say("No missing files");
++        return;
++    }
++    m->path = av_calloc(q_count, sizeof(*m->path));
++    if (!m->path) {
++        av_free(m);
++        return;
++    }
++    m->n = q_count;
++    m->slot = (int)(cur_tab - ui_tabs);
++    for (i = 0; i < q_count; i++)
++        m->path[i] = av_strdup(q_items[i]);
++    ui_miss = m;
++    t = SDL_CreateThread(ui_miss_thread, "missing files", m);
++    if (!t) {
++        ui_miss = NULL;
++        ui_miss_free(m);
++        ui_apl_say("Could not check for missing files");
++        return;
++    }
++    SDL_DetachThread(t);
++    ui_apl_say("Checking for missing files...");
++}
++
++static void ui_miss_tick(VideoState *is)
++{
++    UiMiss *m = ui_miss;
++    Tab *keep = cur_tab;
++    int i, j, n = 0;
++
++    if (!m || !SDL_AtomicGet(&m->done) || ui_drag)
++        return;
++    ui_miss = NULL;
++    if (ui_tabs[m->slot].used) {
++        cur_tab = &ui_tabs[m->slot];            /* the queue code works on the current tab */
++        for (i = q_count - 1; i >= 0; i--) {
++            if (i == q_pos)
++                continue;                       /* never the playing item */
++            for (j = 0; j < m->n; j++)
++                if (m->path[j] && !strcmp(q_items[i], m->path[j])) {
++                    queue_remove(i);
++                    n++;
++                    break;
++                }
++        }
++        cur_tab = keep;
++    }
++    if (n) {
++        ui_q_hover_kind = UI_Q_NONE;
++        ui_q_hover_idx = -1;
++    }
++    ui_apl_say(n ? "Removed %d missing file%s" : "No missing files", n, n == 1 ? "" : "s");
++    if (is)
++        is->force_refresh = 1;
++    ui_miss_free(m);
++}
++
 +/* v102b: what a row of the Queue options does. x, y = the mouse (the playlist chooser opens there). */
 +static void ui_q_option(int which, int x, int y)
 +{
@@ -14145,15 +14301,17 @@
 +            ui_apl_say("The queue is empty");
 +        return;
 +    }
-+    n = queue_drop(which == 0 ? 0 : which == 1 ? 1 : which == 3 ? 2 : 3);
++    if (which == 3) {                           /* v103z9 */
++        ui_miss_start();
++        return;
++    }
++    n = queue_drop(which == 0 ? 0 : which == 1 ? 1 : 3);
 +    ui_q_hover_kind = UI_Q_NONE;
 +    ui_q_hover_idx = -1;
 +    if (which == 0)
 +        ui_apl_say(n ? "Cleared %d upcoming item%s" : "No upcoming items to clear", n, n == 1 ? "" : "s");
 +    else if (which == 1)
 +        ui_apl_say(n ? "Cleared %d played item%s" : "No played items to clear", n, n == 1 ? "" : "s");
-+    else if (which == 3)
-+        ui_apl_say(n ? "Removed %d missing file%s" : "No missing files", n, n == 1 ? "" : "s");
 +    else
 +        ui_apl_say(n ? "Removed %d duplicate%s" : "No duplicates", n, n == 1 ? "" : "s");
 +}
@@ -22486,7 +22644,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +23707,14 @@
+@@ -1456,9 +23865,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -22501,7 +22659,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +23723,20 @@
+@@ -1467,6 +23881,20 @@
      }
  }
  
@@ -22522,7 +22680,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +23764,11 @@
+@@ -1494,9 +23922,11 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -22537,7 +22695,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +23853,7 @@
+@@ -1581,7 +24011,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -22546,7 +22704,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +23871,12 @@
+@@ -1599,9 +24029,12 @@
              if (is->paused)
                  goto display;
  
@@ -22560,7 +22718,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +23895,7 @@
+@@ -1620,7 +24053,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -22569,7 +22727,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1638,10 +23913,10 @@
+@@ -1638,10 +24071,10 @@
                          sp2 = NULL;
  
                      if (sp->serial != is->subtitleq.serial
@@ -22583,7 +22741,7 @@
                              int i;
                              for (i = 0; i < sp->sub.num_rects; i++) {
                                  AVSubtitleRect *sub_rect = sp->sub.rects[i];
-@@ -1757,6 +24032,30 @@
+@@ -1757,6 +24190,30 @@
      return 0;
  }
  
@@ -22614,7 +22772,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +24071,11 @@
+@@ -1772,6 +24229,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -22626,7 +22784,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2041,6 +24345,11 @@
+@@ -2041,6 +24503,11 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -22638,7 +22796,7 @@
          if (got_frame) {
                  tb = (AVRational){1, frame->sample_rate};
  
-@@ -2049,7 +24358,10 @@
+@@ -2049,7 +24516,10 @@
                                     frame->format, frame->ch_layout.nb_channels)    ||
                      av_channel_layout_compare(&is->audio_filter_src.ch_layout, &frame->ch_layout) ||
                      is->audio_filter_src.freq           != frame->sample_rate ||
@@ -22650,7 +22808,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,10 +24379,40 @@
+@@ -2067,10 +24537,40 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -22693,7 +22851,7 @@
              if ((ret = av_buffersrc_add_frame(is->in_audio_filter, frame)) < 0)
                  goto the_end;
  
-@@ -2081,6 +24423,12 @@
+@@ -2081,6 +24581,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -22706,7 +22864,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2231,7 +24579,7 @@
+@@ -2231,7 +24737,7 @@
  
          pts = 0;
  
@@ -22715,7 +22873,7 @@
              if (sp->sub.pts != AV_NOPTS_VALUE)
                  pts = sp->sub.pts / (double)AV_TIME_BASE;
              sp->pts = pts;
-@@ -2410,9 +24758,10 @@
+@@ -2410,9 +24916,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -22727,7 +22885,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +24779,7 @@
+@@ -2430,7 +24937,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -22736,7 +22894,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2442,8 +24791,7 @@
+@@ -2442,8 +24949,7 @@
                 is->audio_buf = NULL;
                 is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
             } else {
@@ -22746,7 +22904,7 @@
                 is->audio_buf_size = audio_size;
             }
             is->audio_buf_index = 0;
-@@ -2451,12 +24799,24 @@
+@@ -2451,12 +24957,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -22773,7 +22931,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +24825,8 @@
+@@ -2465,7 +24983,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -22783,7 +22941,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +25030,8 @@
+@@ -2669,7 +25188,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -22793,7 +22951,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +25096,48 @@
+@@ -2734,6 +25254,48 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -22842,7 +23000,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +25253,7 @@
+@@ -2849,6 +25411,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -22850,7 +23008,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +25351,10 @@
+@@ -2946,6 +25509,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -22861,7 +23019,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +25374,19 @@
+@@ -2965,6 +25532,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -22881,7 +23039,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +25422,14 @@
+@@ -3000,8 +25580,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -22898,7 +23056,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +25485,11 @@
+@@ -3057,6 +25643,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -22910,7 +23068,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3065,6 +25498,157 @@
+@@ -3065,6 +25656,157 @@
      return 0;
  }
  
@@ -23027,7 +23185,7 @@
 +    char *copy;
 +    int i, at;
 +
-+    if (!name || !strcmp(name, "-") || !strncmp(name, "pipe:", 5) || strchr(name, '\n'))
++    if (!cfg_remember_recent || !name || !strcmp(name, "-") || !strncmp(name, "pipe:", 5) || strchr(name, '\n'))
 +        return;
 +    if (realpath(name, full))           /* a file: its whole path, so it opens from anywhere (an address stays as it is) */
 +        name = full;
@@ -23068,7 +23226,7 @@
  static VideoState *stream_open(const char *filename,
                                 const AVInputFormat *iformat)
  {
-@@ -3111,8 +25695,17 @@
+@@ -3111,8 +25853,17 @@
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
      startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
@@ -23087,7 +23245,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3121,10 +25714,11 @@
+@@ -3121,10 +25872,11 @@
          stream_close(is);
          return NULL;
      }
@@ -23100,7 +23258,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +25797,83 @@
+@@ -3203,13 +25955,83 @@
  }
  
  
@@ -23186,7 +23344,7 @@
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +25885,5729 @@
+@@ -3221,24 +26043,5745 @@
      }
  }
  
@@ -23473,7 +23631,7 @@
 +        if (dot && dot != title)
 +            *dot = 0;
 +    }
-+    if (home && is->ic) {
++    if (home && is->ic && !ui_path_hidden(is->filename)) {      /* v103z9 */
 +        for (i = 0; i < is->ic->nb_streams; i++) {
 +            AVStream *st = is->ic->streams[i];
 +
@@ -26305,6 +26463,7 @@
 +    return 1;
 +}
 +
++static void ui_pk_rec_save(void);
 +static void ui_pk_rec_load(void)
 +{
 +    char path[PATH_MAX + 64], line[PATH_MAX + 8];
@@ -26317,10 +26476,11 @@
 +        return;
 +    while (ui_pk_nrec < UI_PK_NREC && fgets(line, sizeof(line), f)) {
 +        line[strcspn(line, "\n")] = 0;
-+        if (line[0] == '/')
++        if (line[0] == '/' && !ui_path_hidden(line) && !ui_path_gone(line))     /* v103z9 */
 +            ui_pk_rec[ui_pk_nrec++] = strdup(line);
 +    }
 +    fclose(f);
++    ui_pk_rec_save();
 +}
 +
 +static void ui_pk_rec_save(void)
@@ -26338,9 +26498,22 @@
 +
 +static void ui_pk_rec_add(const char *dir)
 +{
-+    int i, at = ui_pk_nrec;
++    int i, n, at;
 +
 +    ui_pk_rec_load();
++    for (i = n = 0; i < ui_pk_nrec; i++) {      /* v103z9: deleted folders go */
++        if (ui_path_gone(ui_pk_rec[i]))
++            free(ui_pk_rec[i]);
++        else
++            ui_pk_rec[n++] = ui_pk_rec[i];
++    }
++    ui_pk_nrec = n;
++    if (!cfg_remember_recent || ui_path_hidden(dir)) {
++        ui_pk_rec_save();
++        ui_pk_tree_recents();
++        return;
++    }
++    at = ui_pk_nrec;
 +    for (i = 0; i < ui_pk_nrec; i++)
 +        if (!strcmp(ui_pk_rec[i], dir)) {
 +            at = i;
@@ -28884,6 +29057,7 @@
 +        UI_TIMED(ui_sleep_tick(is));
 +        ui_pip_tick();                          /* v95: the PiP window of this tab */
 +        ui_bg_tick();                           /* v94: the tabs in the background */
++        ui_miss_tick(is);                       /* v103z9 */
 +        ui_rp_tick(is);                         /* v94b: the resume prompt */
 +        UI_TIMED(ui_xfade_tick(is));
 +        UI_TIMED(ui_pause_tick(is));
@@ -28919,7 +29093,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +31635,4673 @@
+@@ -3266,6 +31809,4715 @@
  }
  
  /* handle an event sent by the GUI */
@@ -31556,6 +31730,47 @@
 +    ui_res_write();
 +}
 +
++/* v103z9: the artwork written for the system's media controls */
++static void ui_covers_clear(void)
++{
++    const char *home = getenv("HOME");
++    char file[PATH_MAX];
++    int i;
++
++    if (!home)
++        return;
++    for (i = 0; i < 8; i++) {
++        snprintf(file, sizeof(file), "%s/.cache/ffplay-custom/cover-%d.%s", home, i / 2, i & 1 ? "png" : "jpg");
++        unlink(file);
++    }
++}
++
++/* v103z9: Preferences > Privacy. 0 = recent files and folders, 1 = resume positions, 2 = cached covers */
++static void ui_privacy_clear(int what)
++{
++    int i;
++
++    if (what == 0) {
++        ui_recent_clear();
++        ui_pk_rec_load();
++        for (i = 0; i < ui_pk_nrec; i++)
++            free(ui_pk_rec[i]);
++        ui_pk_nrec = 0;
++        ui_pk_rec_save();
++        ui_apl_say("Recent files and folders cleared");
++    } else if (what == 1) {
++        ui_res_load();
++        for (i = 0; i < ui_res_n; i++)
++            av_freep(&ui_res_path_v[i]);
++        ui_res_n = 0;
++        ui_res_write();
++        ui_apl_say("Resume positions cleared");
++    } else {
++        ui_covers_clear();
++        ui_apl_say("Cached covers cleared");
++    }
++}
++
 +/* A stream is closed: remember where it was (or forget it, if it was played to the end or only just started) */
 +static void ui_resume_save(VideoState *is)
 +{
@@ -33352,6 +33567,7 @@
 +        ui_sleep_tick(NULL);
 +        ui_pip_tick();              /* v95: a tab on its idle screen has no PiP: it closes */
 +        ui_bg_tick();               /* v94: the tabs in the background */
++        ui_miss_tick(NULL);         /* v103z9 */
 +        ui_mpris_tick(NULL);
 +        ui_pk_scan_tick(NULL);
 +        ui_q_autoscroll();
@@ -33593,7 +33809,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +36310,116 @@
+@@ -3274,86 +36526,116 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -33760,7 +33976,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +36436,86 @@
+@@ -3370,40 +36652,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -33859,7 +34075,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +36552,23 @@
+@@ -3440,9 +36768,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -33883,7 +34099,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +36578,32 @@
+@@ -3452,9 +36794,32 @@
              }
              break;
          case SDL_QUIT:
@@ -33917,7 +34133,7 @@
          default:
              break;
          }
-@@ -3524,17 +36673,70 @@
+@@ -3524,17 +36889,70 @@
      return 0;
  }
  
@@ -33995,7 +34211,7 @@
  
      return 0;
  }
-@@ -3678,13 +36880,7 @@
+@@ -3678,13 +37096,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -34010,7 +34226,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +36896,35 @@
+@@ -3700,13 +37112,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -34047,7 +34263,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +36935,155 @@
+@@ -3717,40 +37151,155 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
@@ -34093,11 +34309,11 @@
 +    /* Play the queue. The window stays open between files and when the queue is empty. */
 +    {
 +    int missing_run = 0;                        /* v47: how many items in a row were skipped */
-+
-+    for (;;) {
-+        int next, skip_dir;
  
 -    event_loop(is);
++    for (;;) {
++        int next, skip_dir;
++
 +        ui_tab_apply();                         /* v87: another tab was asked for: it is the current one now */
 +        if (cur_tab->is) {                      /* v87: its stream was parked: carry on with it */
 +            is = cur_tab->is;

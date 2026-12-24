@@ -1,5 +1,13 @@
 # Changelog
 
+## v103z9
+
+- Lyrics and subtitle timing, and recent folders, no longer keep hidden or deleted entries.
+- No cover is cached for a hidden file, and cached covers are deleted on quit.
+- Preferences > General > Privacy: Remember recent files, and Clear for recents, resume positions and cached covers.
+- The system file dialog (Zenity) closes when the player quits.
+- Remove missing files checks in the background.
+
 ## v103z8
 
 - Hidden files, and files in hidden folders, are left out of Recents and resume.
