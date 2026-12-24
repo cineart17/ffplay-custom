@@ -8843,17 +8843,63 @@ static int ui_cp_mouse(const SDL_Rect *q, int x, int y)
 static void ui_fit_text(char *s, int px, int max_w);        /* v90c: the category names are fitted */
 static const int ui_cat_ic[SC_N] = { UI_IC_GEAR, UI_IC_PLAY, UI_IC_SUBS, UI_IC_EYE, UI_IC_DROP, UI_IC_SKIP };      /* v90c, v96b: General, Playback, Appearance, Colours, Control bar */
 
+#define UI_CAT_PAD 6            /* v103z13: space between the edge of the pill and the categories */
+#define UI_CAT_GAP 4            /* space between two categories */
+
+static int ui_cat_shown(int c)
+{
+    return c != SC_APPEARANCE && c != SC_COLOURS && c != SC_BAR;
+}
+
+/* Width of one category: icon and name side by side, or the icon alone */
+static int ui_cat_w(int c, int names)
+{
+    return names ? 14 + 16 + 8 + ui_text_width(ui_cat_name[c], 13) + 14 : 44;
+}
+
+/* Width of the whole pill */
+static int ui_cat_total(int names)
+{
+    int c, w = 2 * UI_CAT_PAD - UI_CAT_GAP;
+
+    for (c = 0; c < SC_N; c++)
+        if (ui_cat_shown(c))
+            w += ui_cat_w(c, names) + UI_CAT_GAP;
+    return w;
+}
+
+/* The names show when the panel is wide enough for them */
+static int ui_cat_names(const SDL_Rect *p)
+{
+    return ui_cat_total(1) <= p->w - 28;
+}
+
+/* The floating pill: only as wide as its categories, centred in the panel */
+static SDL_Rect ui_cat_dock(const SDL_Rect *p)
+{
+    SDL_Rect d;
+
+    d.w = ui_cat_total(ui_cat_names(p));
+    d.h = UI_PREF_FOOT - 9;
+    d.x = p->x + (p->w - d.w) / 2;
+    d.y = p->y + p->h - UI_PREF_FOOT + 1;
+    return d;
+}
+
 static SDL_Rect ui_cat_rect(const SDL_Rect *p, int c)
 {
-    SDL_Rect r = { 0, 0, 0, 0 };
-    int w = (p->w - 28) / (SC_N - 3);           /* v103z12: inside the floating bar */
+    SDL_Rect r = { 0, 0, 0, 0 }, d = ui_cat_dock(p);
+    int i, names = ui_cat_names(p), x = d.x + UI_CAT_PAD;
 
-    if (c == SC_APPEARANCE || c == SC_COLOURS || c == SC_BAR)
+    if (!ui_cat_shown(c))
         return r;
-    r.x = p->x + 14 + (c > SC_COLOURS ? c - 2 : c) * w;
-    r.y = p->y + p->h - UI_PREF_FOOT + 3;
-    r.w = w;
-    r.h = UI_PREF_FOOT - 12;
+    for (i = 0; i < c; i++)                     /* after the ones before it */
+        if (ui_cat_shown(i))
+            x += ui_cat_w(i, names) + UI_CAT_GAP;
+    r.x = x;
+    r.w = ui_cat_w(c, names);
+    r.h = FFMIN(34, d.h - 6);
+    r.y = d.y + (d.h - r.h) / 2;
     return r;
 }
 
@@ -9276,7 +9322,7 @@ static SDL_Rect ui_prefs_rect(int ww, int wh)
     if (avail >= 560) {                                 /* v103z2 */         /* v103r: full size: the bar has icons and names */
         ui_pr_head = 76;
         ui_pr_row = 52;
-        ui_pr_foot = 66;
+        ui_pr_foot = 56;
         ui_pr_px = 18;
         ui_pr_tpx = 24;
     } else if (avail >= 52 + UI_PREF_SHOWN * 34 + 44) {  /* a shorter window: smaller rows, icons only */
@@ -10458,35 +10504,34 @@ static void ui_prefs_draw(void)
             } else
                 ui_label(tx, p.y + UI_PREF_HEAD / 2, tt, tpx, 245, 245, 245, 255);
             if (UI_PREF_FOOT > 0) {                 /* v103z12: the bar the categories sit on floats */
-                SDL_Rect dock = { p.x + 14, p.y + p.h - UI_PREF_FOOT + 1, p.w - 28, UI_PREF_FOOT - 9 };
+                SDL_Rect dock = ui_cat_dock(&p);        /* v103z13 */
 
                 ui_pr_glass(&dock);
             }
         }
         for (c = 0; c < SC_N && !ui_theme_mode; c++) {      /* v103r: the categories, along the bottom */
             SDL_Rect r = ui_cat_rect(&p, c), mark;
-            int on, hot, nud, big;
+            int on, hot, nud, ix, cy;
 
             if (!r.w)
                 continue;
             on = c == ui_prefs_cat && !ui_ps_q[0];
             hot = c == ui_prefs_cat_hover;
             nud = ui_nudge(&ui_cat_nud[c & 15], hot, dt) / 2;
-            big = UI_PREF_FOOT >= 60;               /* room for the name under the icon */
-            mark.w = 42;
-            mark.h = FFMIN(28, r.h);
-            mark.x = r.x + (r.w - mark.w) / 2 + nud;
-            mark.y = big ? r.y + 6 : r.y + (r.h - mark.h) / 2;
+            mark = r;                               /* v103z13: the fill holds icon and name */
+            mark.x += nud;
+            ix = mark.x + (ui_cat_names(&p) ? 14 + 8 : mark.w / 2);     /* middle of the icon */
+            cy = mark.y + mark.h / 2;
             if (on) {
                 SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, UI_SEL_A);    /* v103z11 */
                 ui_pill(&mark);
             }
             if (on)
-                ui_icon(ui_cat_ic[c], mark.x + 13, mark.y + mark.h / 2, 16, 255, 255, 255, 255);
+                ui_icon(ui_cat_ic[c], ix, cy, 16, 255, 255, 255, 255);
             else
-                ui_icon(ui_cat_ic[c], mark.x + 13, mark.y + mark.h / 2, 16, 245, 245, 245, hot ? 255 : 200);
-            if (big)
-                ui_label_c(r.x + r.w / 2 + nud, r.y + r.h - 11, ui_cat_name[c], 13, 245, 245, 245, on || hot ? 255 : 180);
+                ui_icon(ui_cat_ic[c], ix, cy, 16, 245, 245, 245, hot ? 255 : 200);
+            if (ui_cat_names(&p))
+                ui_label(ix + 16, cy, ui_cat_name[c], 13, 245, 245, 245, on || hot ? 255 : 180);
         }
 
     }
@@ -10548,7 +10593,7 @@ static void ui_prefs_draw(void)
 /* Mouse events while the panel is open. It uses every mouse event. */
 static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
 {
-    SDL_Rect p, view;
+    SDL_Rect p, view, dock;
     UiPgItem it[16];
     int ww, wh, x, y, row = -1, cat, n, total, k, cy = 0;
 
@@ -10558,7 +10603,9 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
     x = (ev->type == SDL_MOUSEMOTION) ? ev->motion.x : ev->button.x;
     y = (ev->type == SDL_MOUSEMOTION) ? ev->motion.y : ev->button.y;
     n = ui_pg_build(&view, it, 16, &total);
-    if (x >= view.x && x < view.x + view.w && y >= p.y + UI_PREF_HEAD && y < view.y + view.h)   /* v103r */
+    dock = ui_cat_dock(&p);                     /* v103z13 */
+    if (x >= view.x && x < view.x + view.w && y >= p.y + UI_PREF_HEAD && y < p.y + p.h - 3 &&
+        (ui_theme_mode ? y < view.y + view.h : !ui_pf_in(&dock, x, y)))     /* v103r, v103z13 */
         for (k = 0; k < n; k++)
             if (y >= ui_pg_cy(&view, &it[k]) - it[k].h / 2 && y < ui_pg_cy(&view, &it[k]) - it[k].h / 2 + it[k].h) {
                 row = it[k].row;

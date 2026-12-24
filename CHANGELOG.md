@@ -1,5 +1,9 @@
 # Changelog
 
+## v103z13
+- Preferences: category names now sit beside their icons.
+- Preferences: the category pill is only as wide as its contents, centred, and lower.
+
 ## v103z12
 
 - The Preferences header (back, title, search) and the category bar float as liquid glass, and settings scroll behind them.
