@@ -1,5 +1,8 @@
 # Changelog
 
+## v105c
+- Fix: the A-B loop ended itself in videos with few key frames.
+
 ## v105b
 
 - Playback panel: A-B loop and Screenshot are now icons in the Repeat, Shuffle, PiP and volume row. The A and B light up as each point is set.

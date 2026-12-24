@@ -13815,6 +13815,7 @@ static void ui_ab_tick(VideoState *is)
         ui_ab_state = 0;
     else if (t >= ui_ab_b) {
         ui_ab_at = av_gettime_relative();
+        ui_precise_next = 1;                    /* v105c: land on A, not on the key frame before it */
         stream_seek(is, (int64_t)(ui_ab_a * AV_TIME_BASE), 0, 0);
     }
 }
