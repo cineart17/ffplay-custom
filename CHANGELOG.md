@@ -1,5 +1,9 @@
 # Changelog
 
+## v103z5
+
+- Cleared the compiler warnings in ffplay.c.
+
 ## v103z4
 
 - The glass darkens on its own over bright video.

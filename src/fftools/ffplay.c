@@ -9136,6 +9136,9 @@ static SDL_Rect ui_theme_bd(const SDL_Rect *p, int i)
 
 static SDL_Rect ui_prefs_rect(int ww, int wh)
 {
+    SDL_Rect p;                                 /* v103z5 */
+    int avail;
+
     if (ui_theme_mode) {                /* v103: a drop-down under the top bar, at the right */
         SDL_Rect d, view;
         UiPgItem it[16];
@@ -9159,8 +9162,7 @@ static SDL_Rect ui_prefs_rect(int ww, int wh)
         d.h = FFMAX(FFMIN(total + UI_PG_INSET, wh - d.y - UI_TH_EDGE), UI_TH_HEAD + UI_TH_ROW);
         return d;
     }
-    SDL_Rect p;
-    int avail = wh - 16;
+    avail = wh - 16;
 
     if (avail >= 560) {                                 /* v103z2 */         /* v103r: full size: the bar has icons and names */
         ui_pr_head = 76;
@@ -9757,7 +9759,7 @@ static void ui_pref_jump(int row)
 
 static void ui_prefs_draw(void)
 {
-    SDL_Rect p, view;
+    SDL_Rect p, view, body;
     UiPgItem it[16];
     int ww, wh, i, k, cy, n, total, c;
     double dt, wt;
@@ -9888,7 +9890,7 @@ static void ui_prefs_draw(void)
         ui_prefs_anim = 1;
     ui_pg_off = av_clipd(ui_pg_off, 0.0, (double)ui_pg_max);
     ui_cp_sync();
-    SDL_Rect body = view;
+    body = view;
     {                                           /* v103: the rows stay under the header (v103r: on every page) */
         body.y = p.y + UI_PREF_HEAD;
         body.h = p.h - UI_PREF_HEAD - UI_PREF_FOOT;
@@ -21619,7 +21621,7 @@ static void ui_ms_volbar(int x, int cy, int len, int full, int h, double frac)
     int r, g, bl, dark, px = FFMAX(h * 13 / 20, 11), tx;
     int clipped = SDL_RenderIsClipEnabled(renderer);
     int fw = (int)(len * av_clipd(frac, 0.0, 1.0) + 0.5), al = 255 * len / FFMAX(full, 1);
-    char s[8];
+    char s[16];
 
     ui_col_pick(cfg_volc, &r, &g, &bl);
     dark = r * 299 + g * 587 + bl * 114 > 110000;
@@ -22100,8 +22102,8 @@ static void ui_ms_draw(VideoState *is)
     double k = av_clipd(H / 720.0, 0.85, 1.5);
     int hh = av_clip(H * 11 / 100, 36, 110), top = av_clip(H * 9 / 100, 50, 110), ctrl = (int)(92 * k);
     int side = tall ? FFMIN(W * 58 / 100, H * 36 / 100) : FFMIN(H - top - ctrl - hh - 72, W * 34 / 100);
-    int pad, cx, cy, discr, right, tc, tw, ty, by, gap, sy, i, x, cw = 0, ch = 0;
-    int px = av_clip(H / 18, 18, 44), bx, lybot;
+    int pad, cx, cy, discr, right, tc, tw, ty, by, sy, i, cw = 0, ch = 0;
+    int px = av_clip(H / 18, 18, 44), lybot;
     SDL_Rect card;
     int vol = is->muted ? 0 : is->audio_volume, hov, spk;
     int64_t now = av_gettime_relative();
@@ -22128,8 +22130,6 @@ static void ui_ms_draw(VideoState *is)
     lybot = tall ? H - hh - 44 : H - 28;
     sy = cy + side + (int)(26 * k);                 /* the seek line, and the buttons under it */
     by = sy + (int)(40 * k);
-    gap = av_clip((side - 36) / 4, 28, 92);
-    bx = card.x + card.w / 2 - (4 * gap + 38) / 2;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     if (ui_ms_layer == 2) {                     /* v100f: the lyrics alone */
         ui_ly_draw(is, tc, tw, ty + px * 4, lybot,
@@ -22715,7 +22715,6 @@ static void ui_flow_draw(VideoState *is)
     SDL_Rect sk, vo, tile, bar;
     char name[320], num[48];
     int al, md, b0, b1, q, mid, chh, nal;
-    float wv[UI_WAVE_N];
 
     ui_ms_on = 0;
     if (ui_vflow_by_audio && !ui_tv_audio && is->video_st && !(is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
