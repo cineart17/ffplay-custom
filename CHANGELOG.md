@@ -1,5 +1,9 @@
 # Changelog
 
+## v105e
+- Subtitle position picked from small screen cards; colour swatches close together.
+- A two-finger swipe right goes back in panels, Preferences and the file picker.
+
 ## v105d
 - Preferences: a roomier card; descriptions under their settings.
 - Subtitle font chosen from "Aa" pills; round colour swatches.

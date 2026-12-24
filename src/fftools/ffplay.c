@@ -4674,6 +4674,29 @@ static void ui_card_go(int dir)
     ui_card_dir = dir;
     ui_card_t0 = av_gettime_relative();
 }
+/* v105e: a two-finger sideways swipe. 2 = this wheel event is not a sideways one; 0 = sideways, nothing to do (yet);
+   -1 = swiped right (back), 1 = swiped left (on). One answer for each swipe. */
+static int ui_swipe(const SDL_Event *ev)
+{
+    static double sum;
+    static int64_t last;
+    static int done;
+    double ax = ev->wheel.preciseX, ay = ev->wheel.preciseY;
+    int64_t now = av_gettime_relative();
+
+    if (ev->wheel.direction == SDL_MOUSEWHEEL_FLIPPED)
+        ax = -ax;
+    if (fabs(ax) <= 1.5 * fabs(ay))
+        return 2;
+    if (now - last > 250000)            /* a new swipe */
+        sum = 0.0, done = 0;
+    last = now;
+    sum += ax;
+    if (done || fabs(sum) < 2.0)
+        return 0;
+    done = 1;
+    return sum > 0 ? 1 : -1;
+}
 static int ui_idle = 0;         /* 1 while the idle screen is showing */
 static int ui_menu_open = 0;    /* 1 while the right-click menu is showing */
 static int ui_menu_x, ui_menu_y;    /* where the right-click menu was opened */
@@ -9047,6 +9070,7 @@ static SDL_Rect ui_ch_rect(int x0, int x1, int top, int k, int n)
 
 #define UI_FONT_H 102           /* v105d: the subtitle font row: its name, then four pills */
 #define UI_FONT_BOX 48
+#define UI_POS_H 124            /* v105e: the subtitle position row: its name, then three cards */
 /* v103z: auto-hide (row 1) is a short smooth slider; subtitle font (row 30) is four cards */
 #define UI_HIDE_ROW 1
 #define UI_HIDE_W 320           /* longest the auto-hide bar gets */
@@ -9217,7 +9241,7 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
         it[n].y = y;
         it[n].h = s->row == UI_ROW_PICKER ? ui_cp_height(view->w - 2 * ui_pr_mg) :
                   s->row == UI_ROW_BAR ? ui_be_height(view->w - 2 * ui_pr_mg) :
-                  ui_pref_dots(s->row) ? (s->row == UI_CH_ROW ? UI_CH_H : s->row == UI_FONT_ROW ? UI_FONT_H : s->row <= 1 ? UI_DOT_H : 84) : UI_PREF_ROW;
+                  ui_pref_dots(s->row) ? (s->row == UI_CH_ROW ? UI_CH_H : s->row == UI_FONT_ROW ? UI_FONT_H : s->row == 26 ? UI_POS_H : s->row <= 1 ? UI_DOT_H : 84) : UI_PREF_ROW;
         if (ui_pg_hinted(s->row) && s->row != 0)        /* v105d: the volume step card has its line already */
             it[n].h += UI_HINT_ADD;
         y += it[n++].h;
@@ -10301,6 +10325,41 @@ static void ui_prefs_draw(void)
                 ui_label(x0, top + UI_CH_TOP + UI_CH_BOX + 17, text, 13, 220, 220, 220, 180);
                 continue;
             }
+            if (i == 26) {                      /* v105e: where the line will be, on a small screen */
+                static const char *const name[3] = { "Bottom", "Raised", "Top" };
+                static double nv[3];
+                int c, ar = av_clip(cfg_bar_r + 40, 0, 255), ag = av_clip(cfg_bar_g + 40, 0, 255), ab = av_clip(cfg_bar_b + 40, 0, 255);
+
+                for (c = 0; c < 3; c++) {
+                    SDL_Rect r = ui_ch_rect(x0, x1, top, c, 3), scr, sub;
+                    int hot = ui_pf_in(&r, ui_prefs_mx, ui_prefs_my) && ui_prefs_my >= body.y && ui_prefs_my < body.y + body.h;
+                    int up = ui_nudge(&nv[c], hot, dt) / 2, on = c == sel, a = on || hot ? 255 : 200;
+                    int radius = (int)(16 * ui_round_k() + 0.5);
+
+                    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                    if (on)
+                        SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 80);
+                    else
+                        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 17);
+                    ui_rr_fill(&r, radius);
+                    ui_rr_line(&r, radius, on ? 140 : 38);
+                    scr.w = 76, scr.h = 43;
+                    scr.x = r.x + (r.w - scr.w) / 2, scr.y = r.y + 7 - up;
+                    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 110);
+                    ui_rr_fill(&scr, (int)(7 * ui_round_k() + 0.5));
+                    ui_rr_line(&scr, (int)(7 * ui_round_k() + 0.5), on ? 200 : 90);
+                    sub.w = 38, sub.h = 5;
+                    sub.x = scr.x + (scr.w - sub.w) / 2;
+                    sub.y = c == 0 ? scr.y + scr.h - 9 : c == 1 ? scr.y + scr.h - 18 : scr.y + 5;
+                    if (on)
+                        SDL_SetRenderDrawColor(renderer, ar, ag, ab, 255);
+                    else
+                        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 210);
+                    ui_pill(&sub);
+                    ui_label_c(r.x + r.w / 2, r.y + 62, name[c], 13, 245, 245, 245, a);
+                }
+                continue;
+            }
             {                                   /* v103z3 */
                 static const int sw[5][3] = { { 255, 255, 255 }, { 255, 226, 64 }, { 110, 225, 255 }, { 130, 240, 140 }, { 255, 150, 200 } };
                 const char *names[10];
@@ -10326,8 +10385,8 @@ static void ui_prefs_draw(void)
                     }
                     if (i == 27) {              /* v105d: glass beads; the chosen one is bigger, inside a ring */
                         static double nv[6];
-                        int cx = l + w / 2, cy2 = tr.y + 16;
-                        int hot = i == ui_prefs_hover && ui_prefs_mx >= l && ui_prefs_mx < l + w &&
+                        int cx = x0 + 18 + m * 50, cy2 = tr.y + 16;    /* v105e: side by side */
+                        int hot = i == ui_prefs_hover && ui_prefs_mx >= cx - 25 && ui_prefs_mx < cx + 25 &&
                                   ui_prefs_my >= tr.y && ui_prefs_my < tr.y + tr.h;
                         int up = ui_nudge(&nv[m], hot, dt) / 2, rad = on ? 13 : 11;
                         int rgb = m < 5 ? sw[m][0] << 16 | sw[m][1] << 8 | sw[m][2] : cfg_bar_r << 16 | cfg_bar_g << 8 | cfg_bar_b;
@@ -10847,6 +10906,20 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
                         SDL_CaptureMouse(SDL_TRUE);
                         ui_sl_drag_to(&view, row, x);
                     }
+                } else if (row == 26) {         /* v105e: the screen card under the mouse */
+                    int c;
+
+                    for (c = 0; c < 3; c++) {
+                        SDL_Rect r = ui_ch_rect(view.x + ui_pr_mg, view.x + view.w - ui_pr_mg, top, c, 3);
+
+                        if (ui_pf_in(&r, x, y))
+                            ui_pref_choose(row, c);
+                    }
+                } else if (row == 27) {         /* v105e: the beads stand together at the left */
+                    int c = (x - x0 + 7) / 50;
+
+                    if (y >= top + 34 && y < top + 70 && x >= x0 - 7 && c < nd)
+                        ui_pref_choose(row, c);
                 } else if (row == UI_FONT_ROW) {
                     int c;
 
@@ -11101,38 +11174,43 @@ static int ui_prefs_event(VideoState *is, SDL_Event *ev)
             ay = -ay;
             ax = -ax;
         }
-        if (!ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0] && ui_pref_drag < 0 && !ui_be_drag &&
-            fabs(ax) > 1.5 * fabs(ay)) {        /* v105d: one page for each sideways swipe */
-            static double sum;
-            static int64_t last_x;
-            static int turned;
-            int64_t tnow = av_gettime_relative();
+        if (!ui_theme_mode && ui_pref_drag < 0 && !ui_be_drag) {        /* v105d, v105e */
+            int turn = ui_swipe(ev);
 
-            if (tnow - last_x > 250000)         /* a new swipe */
-                sum = 0.0, turned = 0;
-            last_x = tnow;
-            sum += ax;
-            if (!turned && fabs(sum) >= 2.0) {
-                int dir = sum > 0 ? 1 : -1, c;
+            if (turn != 2) {
+                if (turn && ui_pref_sub >= 0) {
+                    if (turn < 0) {             /* from a page of choices to the page it came from */
+                        ui_pref_sub = -1;
+                        ui_pg_off = ui_pg_tgt = ui_pref_sub_back;
+                    }
+                } else if (turn && ui_ps_q[0]) {
+                    if (turn < 0)
+                        ui_ps_close();
+                } else if (turn) {
+                    int c;
 
-                for (c = ui_prefs_cat + dir; c >= 0 && c < SC_N; c += dir) {
-                    SDL_Rect tab = ui_cat_rect(&p, c);
+                    for (c = ui_prefs_cat + turn; c >= 0 && c < SC_N; c += turn) {
+                        SDL_Rect tab = ui_cat_rect(&p, c);
 
-                    if (!tab.w)
-                        continue;               /* not a page of this panel */
-                    ui_cp_blur();
-                    ui_prefs_cat = c;
-                    ui_pg_off = ui_pg_tgt = 0.0;
-                    ui_prefs_hover = -1;
-                    ui_pg_slide = 90.0 * dir;
-                    break;
+                        if (!tab.w)
+                            continue;           /* not a page of this panel */
+                        ui_cp_blur();
+                        ui_prefs_cat = c;
+                        ui_pg_off = ui_pg_tgt = 0.0;
+                        ui_prefs_hover = -1;
+                        ui_pg_slide = 90.0 * turn;
+                        break;
+                    }
+                    if (turn < 0 && c < 0) {    /* back from the first page: as the back button */
+                        ui_cp_blur();
+                        ui_prefs_open = 0;
+                    }
                 }
-                turned = 1;
+                ui_wake();
+                if (is)
+                    is->force_refresh = 1;
+                return 1;
             }
-            ui_wake();
-            if (is)
-                is->force_refresh = 1;
-            return 1;
         }
         if (ui_pg_tiles_on()) {                 /* v103z6 */
             SDL_Rect v = ui_pg_view(&p), a = ui_pg_pair(&v, 0);
@@ -16384,6 +16462,15 @@ static int ui_queue_wheel(SDL_Event *ev)
 {
     int ww, wh;
 
+    if ((ui_q_open || ui_info_open) && (ui_idle || ui_menu_open) && !ui_prefs_open && ui_q_drag < 0) {  /* v105e */
+        int turn = ui_swipe(ev);
+
+        if (turn != 2) {
+            if (turn < 0)
+                ui_card_back();
+            return 1;
+        }
+    }
     if (ui_info_open && ui_info_mode && (ui_idle || ui_menu_open) && !ui_prefs_open && ev->wheel.y && ui_pb_wheel(ev))
         return 1;                               /* v92: the sliders and the volume bar of the Playback panel */
     if (!ui_q_open && !ui_info_open && ui_menu_open && !ui_idle && !ui_prefs_open && ev->wheel.y && ui_menu_max > 0) {
@@ -31714,7 +31801,13 @@ static int ui_pk_event(VideoState *is, SDL_Event *ev)
     }
     if (ev->type == SDL_MOUSEWHEEL) {
         float dy = ev->wheel.preciseY;
-        int mx, my;
+        int mx, my, turn = ui_swipe(ev);
+
+        if (turn != 2) {                        /* v105e */
+            if (turn && !ui_pk_cm_open && !ui_pk_loc_on)
+                ui_pk_back(turn);
+            return 1;
+        }
 
         if (ev->wheel.direction == SDL_MOUSEWHEEL_FLIPPED)
             dy = -dy;
