@@ -1,5 +1,10 @@
 # Changelog
 
+## v103z6
+
+- Auto-hide duration and Scroll action are two side by side cards in General.
+- Scroll action choices are picked directly on the card.
+
 ## v103z5
 
 - Cleared the compiler warnings in ffplay.c.
