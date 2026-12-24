@@ -1,5 +1,11 @@
 # Changelog
 
+## v105h
+
+- Swiping between Preferences pages slides them side by side, like home screen pages. The header and category pill stay in place.
+- In the file picker only the file list slides. The sidebar, header and footer stay in place.
+- In the file picker, a back or forward swipe now starts over the file list.
+
 ## v105g
 - A held swipe stays put until the fingers leave the touchpad (needs the touchpad udev rule).
 

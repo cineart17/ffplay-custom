@@ -2799,6 +2799,7 @@ static int ui_sw_busy(void);
 static int ui_sw_wheel(int kind, const SDL_Rect *card, const SDL_Event *ev);
 static void ui_sw_move(const SDL_Event *ev);
 static void ui_sw_frame(void);
+static void ui_sw_page(int kind, const SDL_Rect *reg);      /* v105h */
 
 #ifdef __linux__                    /* v105g: to ask the touchpad about the fingers */
 #include <fcntl.h>
@@ -10584,6 +10585,12 @@ static void ui_prefs_draw(void)
         }
     }
     SDL_RenderSetClipRect(renderer, NULL);
+    if (!ui_theme_mode) {                       /* v105h: between the round corners */
+        int rad = (int)(28 * ui_round_k() + 0.5) + 2;
+        SDL_Rect reg = { p.x + 3, p.y + rad, p.w - 6, p.h - 2 * rad };
+
+        ui_sw_page(UI_SW_PREFS, &reg);
+    }
     if (!ui_theme_mode) {                       /* v103z12 */
         ui_pr_fb = NULL;
         if (!cfg_solid)
@@ -29167,6 +29174,10 @@ static struct {
     double dx, tgt, v;              /* where the card is, where it settles, its speed */
     SDL_Rect r;                     /* the card as it was */
     SDL_Texture *tex;               /* its picture */
+    int pg;                         /* v105h: 1 = two pages side by side, not a card on top */
+    SDL_Rect reg;                   /* v105h: the part that slides */
+    SDL_Texture *next;              /* v105h: the page coming in */
+    double shown;                   /* v105h: where the pages were last drawn */
     int64_t last, frame;
     Uint32 stamp;
     void *tab;
@@ -29351,6 +29362,10 @@ static void ui_sw_end(void)
     if (ui_sw.tex)
         SDL_DestroyTexture(ui_sw.tex);
     ui_sw.tex = NULL;
+    if (ui_sw.next)
+        SDL_DestroyTexture(ui_sw.next);
+    ui_sw.next = NULL;
+    ui_sw.pg = 0;
     ui_sw.phase = UI_SW_NONE;
 }
 
@@ -29369,6 +29384,54 @@ static int ui_sw_snap(void)
     }
     av_free(px);
     return ok;
+}
+
+/* v105h: copy the sliding part of the frame being drawn into a texture (made on first use) */
+static int ui_sw_read(SDL_Texture **t)
+{
+    SDL_Rect *r = &ui_sw.reg;
+    Uint8 *px = av_malloc((size_t)r->w * r->h * 4);
+    int ok = 0;
+
+    if (px && !SDL_RenderReadPixels(renderer, r, SDL_PIXELFORMAT_ARGB8888, px, r->w * 4)) {
+        if (!*t && (*t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, r->w, r->h)))
+            SDL_SetTextureBlendMode(*t, SDL_BLENDMODE_NONE);
+        ok = *t && !SDL_UpdateTexture(*t, NULL, px, r->w * 4);
+    }
+    av_free(px);
+    return ok;
+}
+
+/* v105h: called by a panel after its content is drawn and before its header and footer, so those stay put */
+static void ui_sw_page(int kind, const SDL_Rect *reg)
+{
+    SDL_Rect screen = { 0, 0, 0, 0 }, a, b;
+    int ww, wh;
+
+    if (!ui_sw.phase || ui_sw.kind != kind || ui_sw.tab != cur_tab)
+        return;
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
+    if (ww != ui_sw.ww || wh != ui_sw.wh)
+        return;
+    if (ui_sw.phase == UI_SW_GRAB) {    /* keep the page that is leaving */
+        if (kind == UI_SW_PREFS && ui_sw.dir < 0 && ui_pref_sub < 0 && !ui_ps_q[0] && ui_sw_cat(&ui_sw.r, -1) < 0)
+            return;                     /* this swipe closes Preferences: the whole card leaves, as before */
+        screen.w = ww, screen.h = wh;
+        if (SDL_IntersectRect(reg, &screen, &ui_sw.reg))
+            ui_sw.pg = ui_sw_read(&ui_sw.tex);
+        return;
+    }
+    if (!ui_sw.pg || !ui_sw_read(&ui_sw.next))
+        return;
+    a = ui_sw.reg;
+    a.x += (int)lround(ui_sw.dx * ui_sw.reg.w / ui_sw.r.w);     /* the old page, under the fingers */
+    b = a;
+    b.x += ui_sw.dir * ui_sw.reg.w;                             /* the new one, right beside it */
+    SDL_RenderSetClipRect(renderer, &ui_sw.reg);
+    SDL_RenderCopy(renderer, ui_sw.tex, NULL, &a);
+    SDL_RenderCopy(renderer, ui_sw.next, NULL, &b);
+    SDL_RenderSetClipRect(renderer, NULL);
+    ui_sw.shown = ui_sw.dx;
 }
 
 /* called just before each frame is shown */
@@ -29390,7 +29453,7 @@ static void ui_sw_frame(void)
         screen.x = screen.y = 0, screen.w = ww, screen.h = wh;
         if (SDL_IntersectRect(&ui_sw.r, &screen, &d))
             ui_sw.r = d;
-        if (ui_sw_snap()) {
+        if (ui_sw.pg || ui_sw_snap()) {     /* v105h */
             ui_sw_go();
             ui_sw.phase = UI_SW_DRAG;
             ui_sw.last = ui_sw.frame = av_gettime_relative();    /* going there may take a while */
@@ -29427,6 +29490,7 @@ static void ui_sw_frame(void)
             ui_sw.dx = ui_sw.tgt;
     }
 
+    if (!ui_sw.pg) {                            /* v105h: a card on top (pages are drawn by ui_sw_page) */
     part = fabs(ui_sw.dx) / ui_sw.r.w;
     SDL_RenderSetClipRect(renderer, &ui_sw.r);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -29446,8 +29510,9 @@ static void ui_sw_frame(void)
     SDL_RenderCopy(renderer, ui_sw.tex, NULL, &d);
     SDL_RenderSetClipRect(renderer, NULL);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    }
 
-    if (ui_sw.phase == UI_SW_SETTLE && ui_sw.dx == ui_sw.tgt) {
+    if (ui_sw.phase == UI_SW_SETTLE && ui_sw.dx == ui_sw.tgt && (!ui_sw.pg || ui_sw.shown == ui_sw.tgt)) {
         if (ui_sw.tgt == 0.0)
             ui_sw_undo();
         ui_sw_end();
@@ -31450,6 +31515,12 @@ static void ui_pk_draw(void)
         ui_pill(&r);
     }
     SDL_RenderSetClipRect(renderer, NULL);
+    {                                           /* v105h: right of the sidebar, above the footer */
+        int rad = (int)(28 * ui_round_k() + 0.5) + 2;
+        SDL_Rect reg = { L.list.x + 3, L.p.y + rad, L.list.w - 6, L.list.y + L.list.h - L.p.y - rad };
+
+        ui_sw_page(UI_SW_PICKER, &reg);
+    }
     /* ---- v90c: the header is split in two: the folder tree has its own (the title), the list has floating pills over it, and its rows scroll behind them ---- */
     if (!cfg_solid && ui_pk_sc > 0.0) {         /* a soft veil under the pills, once rows pass behind them */
         int vh = UI_PK_TOP - 2;
@@ -32098,7 +32169,7 @@ static int ui_pk_event(VideoState *is, SDL_Event *ev)
         float dy = ev->wheel.preciseY;
         int mx, my;
 
-        if (ui_sw_wheel(UI_SW_PICKER, &L.p, ev))    /* v105f */
+        if (ui_sw_wheel(UI_SW_PICKER, &L.list, ev))    /* v105f */
             return 1;
 
         if (ev->wheel.direction == SDL_MOUSEWHEEL_FLIPPED)
