@@ -2800,6 +2800,7 @@ static int ui_sw_wheel(int kind, const SDL_Rect *card, const SDL_Event *ev);
 static void ui_sw_move(const SDL_Event *ev);
 static void ui_sw_frame(void);
 static void ui_sw_page(int kind, const SDL_Rect *reg);      /* v105h */
+static double ui_sw_pill(int *from);                        /* v105i */
 
 #ifdef __linux__                    /* v105g: to ask the touchpad about the fingers */
 #include <fcntl.h>
@@ -10658,6 +10659,17 @@ static void ui_prefs_draw(void)
                 fill.y = to.y;
                 fill.w = (int)(gw + 0.5);
                 fill.h = to.h;
+                {                                       /* v105i: under the fingers during a swipe */
+                    int from;
+                    double part = ui_sw_pill(&from);
+                    SDL_Rect a = part < 0.0 ? to : ui_cat_rect(&p, from);
+
+                    if (part >= 0.0 && a.w) {
+                        fill.x = a.x + (int)lround((to.x - a.x) * part);
+                        fill.w = a.w + (int)lround((to.w - a.w) * part);
+                        gx = fill.x - d.x, gw = fill.w;
+                    }
+                }
                 SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, UI_SEL_A);
                 ui_pill(&fill);
             }
@@ -10668,7 +10680,12 @@ static void ui_prefs_draw(void)
 
             if (!r.w)
                 continue;
-            on = c == ui_prefs_cat && !ui_ps_q[0];
+            {                                       /* v105i */
+                int from;
+                double part = ui_sw_pill(&from);
+
+                on = c == (part >= 0.0 && part < 0.5 ? from : ui_prefs_cat) && !ui_ps_q[0];
+            }
             hot = c == ui_prefs_cat_hover;
             nud = ui_nudge(&ui_cat_nud[c & 15], hot, dt) / 2;
             mark = r;                               /* v103z13: the fill holds icon and name */
@@ -29175,6 +29192,7 @@ static struct {
     SDL_Rect r;                     /* the card as it was */
     SDL_Texture *tex;               /* its picture */
     int pg;                         /* v105h: 1 = two pages side by side, not a card on top */
+    int band;                       /* v105i: 1 = no page that way: stretch and spring back */
     SDL_Rect reg;                   /* v105h: the part that slides */
     SDL_Texture *next;              /* v105h: the page coming in */
     double shown;                   /* v105h: where the pages were last drawn */
@@ -29318,8 +29336,15 @@ static int ui_sw_wheel(int kind, const SDL_Rect *card, const SDL_Event *ev)
         return 1;                   /* too little to tell yet */
     dir = sx > 0 ? 1 : -1;
     SDL_GetMouseState(&mx, &my);
-    if (!ui_pf_in(card, mx, my) || !ui_sw_can(kind, card, dir))
-        return 1;                   /* not over the card, or nowhere to go */
+    if (!ui_pf_in(card, mx, my))
+        return 1;                   /* not over the card */
+    {
+        int band = !ui_sw_can(kind, card, dir);     /* v105i */
+
+        if (band && (kind == UI_SW_PANEL || (kind == UI_SW_PICKER && (ui_pk_cm_open || ui_pk_loc_on))))
+            return 1;               /* nowhere to go, and not a page */
+        ui_sw.band = band;
+    }
 
     ui_sw.phase = UI_SW_GRAB;
     ui_sw.kind = kind;
@@ -29365,7 +29390,7 @@ static void ui_sw_end(void)
     if (ui_sw.next)
         SDL_DestroyTexture(ui_sw.next);
     ui_sw.next = NULL;
-    ui_sw.pg = 0;
+    ui_sw.pg = ui_sw.band = 0;
     ui_sw.phase = UI_SW_NONE;
 }
 
@@ -29384,6 +29409,15 @@ static int ui_sw_snap(void)
     }
     av_free(px);
     return ok;
+}
+
+/* v105i: how far a swipe has gone from one category to another (0 to 1), or -1 when it is not doing that */
+static double ui_sw_pill(int *from)
+{
+    *from = ui_sw.cat;
+    if (!ui_sw.pg || ui_sw.band || ui_sw.kind != UI_SW_PREFS || ui_sw.phase < UI_SW_DRAG || ui_sw.cat == ui_prefs_cat)
+        return -1.0;
+    return av_clipd(fabs(ui_sw.dx) / ui_sw.r.w, 0.0, 1.0);
 }
 
 /* v105h: copy the sliding part of the frame being drawn into a texture (made on first use) */
@@ -29421,7 +29455,27 @@ static void ui_sw_page(int kind, const SDL_Rect *reg)
             ui_sw.pg = ui_sw_read(&ui_sw.tex);
         return;
     }
-    if (!ui_sw.pg || !ui_sw_read(&ui_sw.next))
+    if (!ui_sw.pg)
+        return;
+    if (ui_sw.band) {           /* v105i: the page gives less and less, the strip behind it is plain background */
+        double w = ui_sw.reg.w, m = fabs(ui_sw.dx) * w / ui_sw.r.w;
+        int off = (int)lround(m * 0.45 * w / (w + 0.45 * m));
+        SDL_Rect edge = { ui_sw.dir < 0 ? 0 : ui_sw.reg.w - 1, 0, 1, ui_sw.reg.h };     /* its empty margin */
+
+        a = b = ui_sw.reg;
+        a.x += ui_sw.dir < 0 ? off : -off;
+        b.w = off;
+        if (ui_sw.dir > 0)
+            b.x = ui_sw.reg.x + ui_sw.reg.w - off;
+        SDL_RenderSetClipRect(renderer, &ui_sw.reg);
+        if (off > 0)
+            SDL_RenderCopy(renderer, ui_sw.tex, &edge, &b);
+        SDL_RenderCopy(renderer, ui_sw.tex, NULL, &a);
+        SDL_RenderSetClipRect(renderer, NULL);
+        ui_sw.shown = ui_sw.dx;
+        return;
+    }
+    if (!ui_sw_read(&ui_sw.next))
         return;
     a = ui_sw.reg;
     a.x += (int)lround(ui_sw.dx * ui_sw.reg.w / ui_sw.r.w);     /* the old page, under the fingers */
@@ -29453,8 +29507,9 @@ static void ui_sw_frame(void)
         screen.x = screen.y = 0, screen.w = ww, screen.h = wh;
         if (SDL_IntersectRect(&ui_sw.r, &screen, &d))
             ui_sw.r = d;
-        if (ui_sw.pg || ui_sw_snap()) {     /* v105h */
-            ui_sw_go();
+        if (ui_sw.pg || (!ui_sw.band && ui_sw_snap())) {    /* v105h, v105i */
+            if (!ui_sw.band)
+                ui_sw_go();
             ui_sw.phase = UI_SW_DRAG;
             ui_sw.last = ui_sw.frame = av_gettime_relative();    /* going there may take a while */
         } else {
@@ -29477,6 +29532,8 @@ static void ui_sw_frame(void)
         go = fabs(ui_sw.dx) > FFMIN(UI_SW_PART * ui_sw.r.w, UI_SW_FAR) ||
                  (ui_sw.v * sign > UI_SW_FLICK && fabs(ui_sw.dx) > 25.0);
         go = go && ui_sw.v * sign > -UI_SW_FLICK;       /* v105g */
+        if (ui_sw.band)
+            go = 0, ui_sw.v = 0.0;                      /* v105i */
 
         ui_sw.tgt = go ? sign * ui_sw.r.w : 0.0;
         ui_sw.phase = UI_SW_SETTLE;
@@ -29513,7 +29570,7 @@ static void ui_sw_frame(void)
     }
 
     if (ui_sw.phase == UI_SW_SETTLE && ui_sw.dx == ui_sw.tgt && (!ui_sw.pg || ui_sw.shown == ui_sw.tgt)) {
-        if (ui_sw.tgt == 0.0)
+        if (ui_sw.tgt == 0.0 && !ui_sw.band)
             ui_sw_undo();
         ui_sw_end();
     }

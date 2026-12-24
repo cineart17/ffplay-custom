@@ -1,5 +1,10 @@
 # Changelog
 
+## v105i
+
+- The Preferences category highlight follows the fingers during a swipe.
+- A rubber band bounce where there is no further page, in Preferences and the file picker.
+
 ## v105h
 
 - Swiping between Preferences pages slides them side by side, like home screen pages. The header and category pill stay in place.
