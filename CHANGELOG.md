@@ -1,5 +1,10 @@
 # Changelog
 
+## v103z10
+
+- A network drive that stops answering no longer stalls the checks for recent files, resume positions, subtitle timing and queued files.
+- Clearing resume positions also covers files that are playing: they are not saved again when closed.
+
 ## v103z9
 
 - Lyrics and subtitle timing, and recent folders, no longer keep hidden or deleted entries.
