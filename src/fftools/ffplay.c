@@ -2801,6 +2801,8 @@ static void ui_sw_move(const SDL_Event *ev);
 static void ui_sw_frame(void);
 static void ui_sw_page(int kind, const SDL_Rect *reg);      /* v105h */
 static double ui_sw_pill(int *from);                        /* v105i */
+static int ui_sw_click(const SDL_Rect *p, int cat);         /* v105j */
+static void ui_sw_end(void);
 
 #ifdef __linux__                    /* v105g: to ask the touchpad about the fingers */
 #include <fcntl.h>
@@ -10842,6 +10844,8 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
             ui_pg_sb_to(&view, y);
         } else if (cat >= 0) {
             ui_cp_blur();
+            if ((cat != ui_prefs_cat || ui_pref_sub >= 0 || ui_ps_q[0]) && ui_sw_click(&p, cat))
+                return 1;                       /* v105j: the page slides there */
             if (ui_ps_q[0])
                 ui_ps_close();                  /* v83: a category puts the search away */
             if (cat != ui_prefs_cat || ui_pref_sub >= 0) {     /* another category: its page starts at the top */
@@ -29193,6 +29197,7 @@ static struct {
     SDL_Texture *tex;               /* its picture */
     int pg;                         /* v105h: 1 = two pages side by side, not a card on top */
     int band;                       /* v105i: 1 = no page that way: stretch and spring back */
+    int click;                      /* v105j: a click started this slide: the category + 1 (0 = a swipe) */
     SDL_Rect reg;                   /* v105h: the part that slides */
     SDL_Texture *next;              /* v105h: the page coming in */
     double shown;                   /* v105h: where the pages were last drawn */
@@ -29248,6 +29253,27 @@ static void ui_sw_save(void)
     snprintf(ui_sw.pk_filter, sizeof(ui_sw.pk_filter), "%s", ui_pk_filter);
 }
 
+/* v105j: slide to a category that was clicked. 0 = cannot, the caller changes it at once */
+static int ui_sw_click(const SDL_Rect *p, int cat)
+{
+    if (ui_theme_mode || (ui_sw.phase && !ui_sw.click))     /* not while fingers hold a page */
+        return 0;
+    if (ui_sw.phase)
+        ui_sw_end();                /* another click during a slide: start again from here */
+    ui_sw.click = cat + 1;
+    ui_sw.phase = UI_SW_GRAB;
+    ui_sw.kind = UI_SW_PREFS;
+    ui_sw.dir = cat > ui_prefs_cat ? 1 : -1;    /* later categories come from the right */
+    ui_sw.r = *p;
+    ui_sw.dx = ui_sw.tgt = ui_sw.shown = 0.0;
+    ui_sw.v = 3.5 * p->w;           /* sets how fast it settles */
+    ui_sw.touch = 0;
+    ui_sw.last = ui_sw.frame = av_gettime_relative();
+    ui_sw.tab = cur_tab;
+    SDL_GetWindowSize(cur_tab->window, &ui_sw.ww, &ui_sw.wh);
+    return 1;
+}
+
 /* go where the swipe leads (the card's picture is already kept) */
 static void ui_sw_go(void)
 {
@@ -29264,7 +29290,13 @@ static void ui_sw_go(void)
 
         ui_cp_blur();
         ui_prefs_hover = -1;
-        if (ui_pref_sub >= 0) {
+        if (ui_sw.click) {                  /* v105j */
+            if (ui_ps_q[0])
+                ui_ps_close();
+            ui_pref_sub = -1;
+            ui_prefs_cat = ui_sw.click - 1;
+            ui_pg_off = ui_pg_tgt = 0.0;
+        } else if (ui_pref_sub >= 0) {
             ui_pref_sub = -1;
             ui_pg_off = ui_pg_tgt = ui_pref_sub_back;
         } else if (ui_ps_q[0]) {
@@ -29367,7 +29399,7 @@ static void ui_sw_move(const SDL_Event *ev)
 
     if (ev->wheel.direction == SDL_MOUSEWHEEL_FLIPPED)
         ax = -ax;
-    if (ax == 0.0)
+    if (ax == 0.0 || ui_sw.click)       /* v105j */
         return;
     if (ui_sw.touch && ui_sw.phase == UI_SW_SETTLE && ui_tp_two() == 0)     /* v105g */
         return;
@@ -29390,7 +29422,7 @@ static void ui_sw_end(void)
     if (ui_sw.next)
         SDL_DestroyTexture(ui_sw.next);
     ui_sw.next = NULL;
-    ui_sw.pg = ui_sw.band = 0;
+    ui_sw.pg = ui_sw.band = ui_sw.click = 0;
     ui_sw.phase = UI_SW_NONE;
 }
 
@@ -29448,7 +29480,7 @@ static void ui_sw_page(int kind, const SDL_Rect *reg)
     if (ww != ui_sw.ww || wh != ui_sw.wh)
         return;
     if (ui_sw.phase == UI_SW_GRAB) {    /* keep the page that is leaving */
-        if (kind == UI_SW_PREFS && ui_sw.dir < 0 && ui_pref_sub < 0 && !ui_ps_q[0] && ui_sw_cat(&ui_sw.r, -1) < 0)
+        if (kind == UI_SW_PREFS && !ui_sw.click && ui_sw.dir < 0 && ui_pref_sub < 0 && !ui_ps_q[0] && ui_sw_cat(&ui_sw.r, -1) < 0)
             return;                     /* this swipe closes Preferences: the whole card leaves, as before */
         screen.w = ww, screen.h = wh;
         if (SDL_IntersectRect(reg, &screen, &ui_sw.reg))
@@ -29503,14 +29535,25 @@ static void ui_sw_frame(void)
         ui_sw_end();                /* the window or the tab changed under the swipe */
         return;
     }
+    if (ui_sw.pg && ui_sw.phase != UI_SW_GRAB &&    /* v105j: the pages are gone, nothing would finish the slide */
+        (ui_sw.kind == UI_SW_PREFS ? !ui_prefs_open || ui_theme_mode : !ui_pk_open)) {
+        ui_sw_end();
+        return;
+    }
     if (ui_sw.phase == UI_SW_GRAB) {    /* this frame still shows the old card: keep it, then move on */
         screen.x = screen.y = 0, screen.w = ww, screen.h = wh;
         if (SDL_IntersectRect(&ui_sw.r, &screen, &d))
             ui_sw.r = d;
-        if (ui_sw.pg || (!ui_sw.band && ui_sw_snap())) {    /* v105h, v105i */
+        if (ui_sw.pg || ui_sw.click || (!ui_sw.band && ui_sw_snap())) {    /* v105h, v105i, v105j */
             if (!ui_sw.band)
                 ui_sw_go();
             ui_sw.phase = UI_SW_DRAG;
+            if (ui_sw.click) {                  /* v105j: no fingers: straight to the end */
+                ui_sw.tgt = ui_sw.dir < 0 ? ui_sw.r.w : -ui_sw.r.w;
+                ui_sw.phase = UI_SW_SETTLE;
+                if (!ui_sw.pg)
+                    ui_sw_end();                /* no picture: the change is already made */
+            }
             ui_sw.last = ui_sw.frame = av_gettime_relative();    /* going there may take a while */
         } else {
             ui_sw_end();

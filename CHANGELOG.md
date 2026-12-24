@@ -1,5 +1,10 @@
 # Changelog
 
+## v105j
+
+- Clicking a category in the Preferences pill slides the pages, like a swipe.
+- Fixed: swipes could stop working if Preferences or the file picker closed while pages were sliding.
+
 ## v105i
 
 - The Preferences category highlight follows the fingers during a swipe.
