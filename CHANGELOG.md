@@ -1,5 +1,11 @@
 # Changelog
 
+## v103z11
+
+- Preferences cards rearranged: title, switch and state on the left with a large icon on the right; the auto-hide bar sits beside a boxed clock icon.
+- One accent-tinted style for whatever is selected, and one switch shape.
+- Rows fade out under the header and above the bottom bar.
+
 ## v103z10
 
 - A network drive that stops answering no longer stalls the checks for recent files, resume positions, subtitle timing and queued files.
