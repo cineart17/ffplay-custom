@@ -1,5 +1,8 @@
 # Changelog
 
+## v105g
+- A held swipe stays put until the fingers leave the touchpad (needs the touchpad udev rule).
+
 ## v105f
 - Swipes follow the fingers: the card slides off and shows where you are going; short swipes spring back.
 - A swipe only counts when it starts over the panel.

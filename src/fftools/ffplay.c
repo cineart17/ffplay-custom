@@ -2800,6 +2800,12 @@ static int ui_sw_wheel(int kind, const SDL_Rect *card, const SDL_Event *ev);
 static void ui_sw_move(const SDL_Event *ev);
 static void ui_sw_frame(void);
 
+#ifdef __linux__                    /* v105g: to ask the touchpad about the fingers */
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <linux/input.h>
+#endif
+
 static void ui_present(void)
 {
     static int64_t last_present = 0;
@@ -29118,7 +29124,45 @@ static void ui_pk_back(int step)
 
 enum { UI_SW_NONE, UI_SW_GRAB, UI_SW_DRAG, UI_SW_SETTLE };
 
+/* v105g: are two fingers on the touchpad? 1 = yes, 0 = no, -1 = cannot tell (no touchpad, or no permission to read it) */
+static int ui_tp_two(void)
+{
+#ifdef __linux__
+    static int fd = -2;             /* -2 = not looked for yet, -1 = none */
+    unsigned long key[KEY_MAX / (8 * sizeof(long)) + 1] = { 0 };
+    int bit = 8 * sizeof(long), i;
+
+    if (fd == -2) {                 /* look once: a pointer device that can count two fingers */
+        fd = -1;
+        for (i = 0; i < 64 && fd < 0; i++) {
+            unsigned long prop[INPUT_PROP_MAX / (8 * sizeof(long)) + 1] = { 0 };
+            char path[32];
+            int f;
+
+            snprintf(path, sizeof(path), "/dev/input/event%d", i);
+            if ((f = open(path, O_RDONLY | O_NONBLOCK)) < 0)
+                continue;
+            memset(key, 0, sizeof(key));
+            if (ioctl(f, EVIOCGPROP(sizeof(prop)), prop) >= 0 && ioctl(f, EVIOCGBIT(EV_KEY, sizeof(key)), key) >= 0 &&
+                (prop[INPUT_PROP_POINTER / bit] >> (INPUT_PROP_POINTER % bit) & 1) &&
+                (key[BTN_TOOL_DOUBLETAP / bit] >> (BTN_TOOL_DOUBLETAP % bit) & 1))
+                fd = f, fcntl(f, F_SETFD, FD_CLOEXEC);      /* helpers we start do not get it */
+            else
+                close(f);
+        }
+        fprintf(stderr, fd >= 0 ? "swipe: reading the touchpad\n" : "swipe: no readable touchpad, using the pause\n");
+    }
+    memset(key, 0, sizeof(key));
+    if (fd < 0 || ioctl(fd, EVIOCGKEY(sizeof(key)), key) < 0)
+        return -1;
+    return key[BTN_TOOL_DOUBLETAP / bit] >> (BTN_TOOL_DOUBLETAP % bit) & 1;
+#else
+    return -1;
+#endif
+}
+
 static struct {
+    int touch;                      /* v105g: 1 = this swipe ends when the fingers leave the touchpad */
     int phase, kind, dir;           /* dir: -1 = back (the card goes right), 1 = on (it goes left) */
     double dx, tgt, v;              /* where the card is, where it settles, its speed */
     SDL_Rect r;                     /* the card as it was */
@@ -29239,6 +29283,7 @@ static int ui_sw_wheel(int kind, const SDL_Rect *card, const SDL_Event *ev)
     static double sx, sy;
     static int64_t last;
     static int vert;
+    static Uint32 t0;               /* v105g: when this touch began */
     double ax = ev->wheel.preciseX, ay = ev->wheel.preciseY;
     int64_t now = av_gettime_relative();
     int mx, my, dir;
@@ -29246,7 +29291,7 @@ static int ui_sw_wheel(int kind, const SDL_Rect *card, const SDL_Event *ev)
     if (ev->wheel.direction == SDL_MOUSEWHEEL_FLIPPED)
         ax = -ax;
     if (now - last > 200000)        /* a new touch */
-        sx = sy = 0.0, vert = 0;
+        sx = sy = 0.0, vert = 0, t0 = ev->wheel.timestamp;
     last = now;
     sx += ax;
     sy += fabs(ay);
@@ -29270,7 +29315,8 @@ static int ui_sw_wheel(int kind, const SDL_Rect *card, const SDL_Event *ev)
     ui_sw.dir = dir;
     ui_sw.r = *card;
     ui_sw.dx = FFMIN(FFMAX(-sx * UI_SW_PX, -card->w), card->w);
-    ui_sw.v = 0.0;
+    ui_sw.v = ui_sw.dx * 1000.0 / FFMAX(ev->wheel.timestamp - t0, 40);    /* v105g: a flick can end at once */
+    ui_sw.touch = ui_tp_two() == 1;
     ui_sw.last = ui_sw.frame = now;
     ui_sw.stamp = ev->wheel.timestamp;
     ui_sw.tab = cur_tab;
@@ -29286,6 +29332,8 @@ static void ui_sw_move(const SDL_Event *ev)
     if (ev->wheel.direction == SDL_MOUSEWHEEL_FLIPPED)
         ax = -ax;
     if (ax == 0.0)
+        return;
+    if (ui_sw.touch && ui_sw.phase == UI_SW_SETTLE && ui_tp_two() == 0)     /* v105g */
         return;
     d = -ax * UI_SW_PX;
     dt = FFMAX(ev->wheel.timestamp - ui_sw.stamp, 8) / 1000.0;
@@ -29355,13 +29403,21 @@ static void ui_sw_frame(void)
     ui_sw.frame = now;
     sign = ui_sw.dir < 0 ? 1.0 : -1.0;
     SDL_PumpEvents();           /* so SDL_HasEvent sees what came in while the frame was drawn */
-    if (ui_sw.phase == UI_SW_DRAG && now - ui_sw.last > UI_SW_LIFT &&
-        !SDL_HasEvent(SDL_MOUSEWHEEL)) {   /* let go (not if a slow frame left movement waiting) */
-        int go = fabs(ui_sw.dx) > FFMIN(UI_SW_PART * ui_sw.r.w, UI_SW_FAR) ||
+    if (ui_sw.phase == UI_SW_DRAG && !SDL_HasEvent(SDL_MOUSEWHEEL)) {    /* not if movement is still waiting */
+      int two = ui_sw.touch ? ui_tp_two() : -1;     /* v105g */
+
+      if (two < 0 ? now - ui_sw.last > UI_SW_LIFT : !two && now - ui_sw.last > 30000) {  /* let go */
+        int go;
+
+        if (two == 0 && now - ui_sw.last > 100000)
+            ui_sw.v = 0.0;          /* held still before lifting: that is not a flick */
+        go = fabs(ui_sw.dx) > FFMIN(UI_SW_PART * ui_sw.r.w, UI_SW_FAR) ||
                  (ui_sw.v * sign > UI_SW_FLICK && fabs(ui_sw.dx) > 25.0);
+        go = go && ui_sw.v * sign > -UI_SW_FLICK;       /* v105g */
 
         ui_sw.tgt = go ? sign * ui_sw.r.w : 0.0;
         ui_sw.phase = UI_SW_SETTLE;
+      }
     }
     if (ui_sw.phase == UI_SW_SETTLE) {      /* a faster swipe settles faster */
         double tau = av_clipd(ui_sw.r.w / (fabs(ui_sw.v) + 1.0) / 4.0, 0.04, 0.09);
