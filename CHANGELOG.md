@@ -1,5 +1,10 @@
 # Changelog
 
+## v103z8
+
+- Hidden files, and files in hidden folders, are left out of Recents and resume.
+- Entries for deleted files are removed.
+
 ## v103z7
 
 - Theme panel: the four presets are gone.

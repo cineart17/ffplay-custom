@@ -25498,10 +25498,63 @@ static int read_thread(void *arg)
     return 0;
 }
 
+/* v103z8: is any part of the path hidden (a file or folder whose name starts with a dot)? "." and ".." are not. */
+static int ui_dot_part(const char *p)
+{
+    for (; *p; p++)
+        if (p[0] == '/' && p[1] == '.' && p[2] && p[2] != '/' && !(p[2] == '.' && (!p[3] || p[3] == '/')))
+            return 1;
+    return 0;
+}
+
+static int ui_path_hidden(const char *path)
+{
+    char full[PATH_MAX + 1];
+
+    if (!path || strstr(path, "://"))
+        return 0;
+    if (path[0] == '.' && path[1] && path[1] != '/' && path[1] != '.')
+        return 1;
+    return ui_dot_part(path) || (realpath(path, full) && ui_dot_part(full));
+}
+
+/* Deleted: the file is not there but its folder is. A missing folder may be an unplugged drive, so the entry stays. */
+static int ui_path_gone(const char *path)
+{
+    char dir[PATH_MAX + 1], *slash;
+    struct stat st;
+
+    if (!path || path[0] != '/' || !stat(path, &st) || errno != ENOENT)
+        return 0;
+    av_strlcpy(dir, path, sizeof(dir));
+    slash = strrchr(dir, '/');
+    slash[slash == dir] = 0;
+    return !stat(dir, &st);
+}
+
 /* v103s: the files played last, newest first, in ~/.config/ffplay-custom/recent_files.txt */
 #define UI_RECENT_N 12
 static char *ui_recent[UI_RECENT_N];
 static int ui_recent_n = -1;            /* -1 = not read yet */
+
+static void ui_recent_write(void);
+static void ui_recent_prune(void)
+{
+    int i, n = 0;
+
+    for (i = 0; i < ui_recent_n; i++) {
+        if (ui_path_hidden(ui_recent[i]) || ui_path_gone(ui_recent[i]))
+            av_freep(&ui_recent[i]);
+        else
+            ui_recent[n++] = ui_recent[i];
+    }
+    for (i = n; i < ui_recent_n; i++)
+        ui_recent[i] = NULL;
+    if (n != ui_recent_n) {
+        ui_recent_n = n;
+        ui_recent_write();
+    }
+}
 
 static void ui_recent_file(char *out, size_t size)
 {
@@ -25528,6 +25581,7 @@ static int ui_recent_count(void)
             ui_recent_n++;
     }
     fclose(f);
+    ui_recent_prune();                  /* v103z8 */
     return ui_recent_n;
 }
 
@@ -25562,6 +25616,9 @@ static void ui_recent_add(const char *name)
     if (realpath(name, full))           /* a file: its whole path, so it opens from anywhere (an address stays as it is) */
         name = full;
     ui_recent_count();
+    ui_recent_prune();                  /* v103z8 */
+    if (ui_path_hidden(name))
+        return;
     for (at = 0; at < ui_recent_n; at++)
         if (!strcmp(ui_recent[at], name))
             break;
@@ -34118,10 +34175,12 @@ static void ui_res_file(char *out, size_t size)
 }
 
 /* Read the file once (the first time it is needed) */
+static void ui_res_write(void);
 static void ui_res_load(void)
 {
     char file[1024], line[PATH_MAX + 64], *tab;
     FILE *f;
+    int dropped = 0;
 
     if (ui_res_loaded)
         return;
@@ -34135,6 +34194,10 @@ static void ui_res_load(void)
         tab = strchr(line, '\t');
         if (!tab || atof(line) <= 0.0)
             continue;
+        if (ui_path_hidden(tab + 1) || ui_path_gone(tab + 1)) {     /* v103z8 */
+            dropped = 1;
+            continue;
+        }
         ui_res_path_v[ui_res_n] = av_strdup(tab + 1);
         if (!ui_res_path_v[ui_res_n])
             break;
@@ -34142,6 +34205,8 @@ static void ui_res_load(void)
         ui_res_n++;
     }
     fclose(f);
+    if (dropped)
+        ui_res_write();
 }
 
 /* Write the whole list (it is small) */
@@ -34175,6 +34240,8 @@ static void ui_res_set(const char *path, double pos)
 {
     int i = ui_res_find(path);
 
+    if (ui_path_hidden(path))                   /* v103z8: nothing is kept about a hidden file */
+        pos = 0.0;
     if (i >= 0) {                               /* it is in the list: take it out (it goes back on top below) */
         av_free(ui_res_path_v[i]);
         memmove(&ui_res_path_v[i], &ui_res_path_v[i + 1], (ui_res_n - i - 1) * sizeof(ui_res_path_v[0]));
