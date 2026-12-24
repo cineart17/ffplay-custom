@@ -13715,7 +13715,7 @@ static const char *ui_af_chain(char *chain, size_t size, const char *eq, const c
 static int ui_pb_scroll = 0;    /* v103i: how far a card taller than the window is scrolled */
 enum { UI_PB_XF, UI_PB_SLEEP, UI_PB_TRANSPORT, UI_PB_AUDIO, UI_PB_VIDEO, UI_PB_SUB, UI_PB_TABHEAD, UI_PB_OPT, UI_PB_SPEED,
        UI_PB_STSIZE, UI_PB_STDLY, UI_PB_LYON, UI_PB_LYDLY, UI_PB_STPICK, UI_PB_STLOAD,
-       UI_PB_EQROW, UI_PB_EQHEAD, UI_PB_EQPRE, UI_PB_EQBANDS, UI_PB_EQBACK, UI_PB_EQNORM,
+       UI_PB_EQROW, UI_PB_EQHEAD, UI_PB_EQPRE, UI_PB_EQBANDS, UI_PB_EQBACK, UI_PB_EQNORM, UI_PB_ABLOOP, UI_PB_SHOT,
        UI_PB_STFONT, UI_PB_STBOLD, UI_PB_STCOL, UI_PB_STSHADOW, UI_PB_STBG, UI_PB_STBGA, UI_PB_STPOS, UI_PB_STAUTO, UI_PB_STRESET, UI_PB_LYSIZE,
        UI_PB_RECENT, UI_PB_RECCLR };      /* v101: the Equaliser row, and the rows of its card */      /* v100d: subtitle size and delay, show lyrics, lyrics timing */
 
@@ -13743,6 +13743,111 @@ static int ui_pb_count(VideoState *is, int type)
         if (is->ic->streams[i]->codecpar->codec_type == type)
             n++;
     return n;
+}
+
+/* ----- v105: A-B loop. It belongs to one file; a seek outside it ends it. ----- */
+static int ui_ab_state = 0;             /* 0 = off, 1 = A is set, 2 = looping */
+static double ui_ab_a, ui_ab_b;
+static char ui_ab_url[4096];
+static int64_t ui_ab_at = 0;            /* when it last jumped back */
+
+static int ui_ab_mine(VideoState *is)
+{
+    return is && is->ic && ui_ab_state && !strcmp(ui_ab_url, is->ic->url);
+}
+
+static void ui_ab_click(VideoState *is)
+{
+    double t = is && is->ic ? get_master_clock(is) : NAN;
+
+    if (isnan(t))
+        return;
+    if (!ui_ab_mine(is)) {
+        av_strlcpy(ui_ab_url, is->ic->url, sizeof(ui_ab_url));
+        ui_ab_a = t;
+        ui_ab_state = 1;
+    } else if (ui_ab_state == 1 && t > ui_ab_a + 0.5) {
+        ui_ab_b = t;
+        ui_ab_state = 2;
+    } else if (ui_ab_state == 1) {
+        ui_apl_say("Play further on, then set B");
+    } else {
+        ui_ab_state = 0;
+    }
+}
+
+static void ui_ab_tick(VideoState *is)
+{
+    double t;
+
+    if (ui_ab_state != 2 || !ui_ab_mine(is) || is->seek_req || av_gettime_relative() - ui_ab_at < 700000)
+        return;
+    t = get_master_clock(is);
+    if (isnan(t))
+        return;
+    if (t < ui_ab_a - 1.5 || t > ui_ab_b + 1.5)
+        ui_ab_state = 0;
+    else if (t >= ui_ab_b) {
+        ui_ab_at = av_gettime_relative();
+        stream_seek(is, (int64_t)(ui_ab_a * AV_TIME_BASE), 0, 0);
+    }
+}
+
+/* v105: the picture on screen, saved as a PNG in ~/Pictures/ffplay-custom (subtitles are not drawn into it) */
+static void ui_screenshot(VideoState *is)
+{
+    const AVCodec *codec = avcodec_find_encoder(AV_CODEC_ID_PNG);
+    AVCodecContext *c = NULL;
+    AVFrame *src, *rgb = NULL;
+    AVPacket *pkt = NULL;
+    struct SwsContext *sws = NULL;
+    char path[1200], stamp[32];
+    const char *home = getenv("HOME");
+    time_t now = time(NULL);
+    FILE *f;
+    int ok = 0;
+
+    if (!is || !is->video_st || !home || !codec || !is->pictq.rindex_shown)
+        goto end;
+    src = frame_queue_peek_last(&is->pictq)->frame;
+    if (!src || !src->data[0])
+        goto end;
+    if (!(rgb = av_frame_alloc()) || !(pkt = av_packet_alloc()) || !(c = avcodec_alloc_context3(codec)))
+        goto end;
+    rgb->format = c->pix_fmt = AV_PIX_FMT_RGB24;
+    rgb->width = c->width = src->width;
+    rgb->height = c->height = src->height;
+    c->time_base = (AVRational){1, 25};
+    sws = sws_getContext(src->width, src->height, src->format, src->width, src->height, AV_PIX_FMT_RGB24,
+                         SWS_BICUBIC, NULL, NULL, NULL);
+    if (!sws || av_frame_get_buffer(rgb, 0) < 0 || avcodec_open2(c, codec, NULL) < 0)
+        goto end;
+    sws_setColorspaceDetails(sws, sws_getCoefficients(src->colorspace == AVCOL_SPC_BT709 ||
+                             (src->colorspace == AVCOL_SPC_UNSPECIFIED && src->height >= 720) ? SWS_CS_ITU709 : SWS_CS_ITU601),
+                             src->color_range == AVCOL_RANGE_JPEG, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
+    sws_scale(sws, (const uint8_t * const *)src->data, src->linesize, 0, src->height, rgb->data, rgb->linesize);
+    if (avcodec_send_frame(c, rgb) < 0 || avcodec_receive_packet(c, pkt) < 0)
+        goto end;
+    snprintf(path, sizeof(path), "%s/Pictures", home);
+    mkdir(path, 0755);
+    av_strlcat(path, "/ffplay-custom", sizeof(path));
+    mkdir(path, 0755);
+    strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", localtime(&now));
+    snprintf(path, sizeof(path), "%s/Pictures/ffplay-custom/shot-%s-%03d.png", home, stamp,
+             (int)(av_gettime() / 1000 % 1000));
+    if ((f = fopen(path, "wb"))) {
+        ok = fwrite(pkt->data, 1, pkt->size, f) == pkt->size;
+        ok = !fclose(f) && ok;
+    }
+end:
+    if (ok)
+        ui_apl_say("Saved to Pictures/ffplay-custom");
+    else
+        ui_apl_say("Could not save the screenshot");
+    sws_freeContext(sws);
+    av_packet_free(&pkt);
+    av_frame_free(&rgb);
+    avcodec_free_context(&c);
 }
 
 static void ui_pb_add(UiPbRow *r, int *n, int type, int idx, int h)
@@ -13853,6 +13958,11 @@ static int ui_pb_rows(UiPbRow *r)
     ui_pb_add(r, &n, UI_PB_XF, 0, UI_PB_ROW);
     ui_pb_add(r, &n, UI_PB_SLEEP, 1, UI_PB_ROW + 36);       /* v103w: room for the description */
     ui_pb_add(r, &n, UI_PB_EQROW, 0, UI_PB_ROW);            /* v101 */
+    if (is) {                                               /* v105 */
+        ui_pb_add(r, &n, UI_PB_ABLOOP, 0, UI_PB_ROW);
+        if (ui_st_real_video(is))
+            ui_pb_add(r, &n, UI_PB_SHOT, 0, UI_PB_ROW);
+    }
     ui_pb_add(r, &n, UI_PB_TRANSPORT, 0, UI_PB_TRANS);
     if (ui_pb_count(is, AVMEDIA_TYPE_AUDIO) >= 2)           /* nothing to choose between with one stream */
         ui_pb_add(r, &n, UI_PB_AUDIO, 0, UI_PB_ROW);
@@ -14957,6 +15067,16 @@ static void ui_pb_draw(int ww, int wh)
         case UI_PB_EQHEAD:
             ui_eq_head(&r, hot);
             break;
+        case UI_PB_ABLOOP:
+        case UI_PB_SHOT: {
+            int ab = ui_ab_mine(cur_tab->is) ? ui_ab_state : 0;
+            const char *t = rows[i].type == UI_PB_SHOT ? "Screenshot" :
+                            ab == 2 ? "Clear A-B loop" : ab == 1 ? "A-B loop: set B" : "A-B loop: set A";
+
+            ui_pb_icon(&r, rows[i].type == UI_PB_SHOT ? UI_IC_FILE : UI_IC_CLOCK, hot);
+            ui_label(r.x + 20 + UI_Q_ICW, r.y + r.h / 2, t, 18, 240, 240, 240, hot ? 255 : 220);
+            break;
+        }
         case UI_PB_EQNORM:
             ui_eq_switch(&r, hot, "Normalize volume", cfg_normalize);
             break;
@@ -15086,6 +15206,12 @@ static void ui_pb_click(VideoState *is, const SDL_Rect *p, int x, int y)
         case UI_PB_EQHEAD:                      /* the switch: the graph is built once more */
             cfg_eq_on = !cfg_eq_on;
             settings_save();
+            break;
+        case UI_PB_ABLOOP:
+            ui_ab_click(cur_tab->is);
+            break;
+        case UI_PB_SHOT:
+            ui_screenshot(cur_tab->is);
             break;
         case UI_PB_EQNORM:
             cfg_normalize = !cfg_normalize;
@@ -32182,6 +32308,7 @@ static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
         }
         if (ui_seek_want)
             ui_seek_flush(is, ui_drag != 1);
+        ui_ab_tick(is);                 /* v105 */
         remaining_time = REFRESH_RATE;
         if (is->show_mode != SHOW_MODE_NONE && (!is->paused || is->force_refresh))
             UI_TIMED(video_refresh(is, &remaining_time));

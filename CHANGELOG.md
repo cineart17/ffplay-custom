@@ -1,5 +1,8 @@
 # Changelog
 
+## v105
+- A-B loop and Screenshot rows in the Playback panel.
+
 ## v104
 - Normalize volume switch in the Equaliser card (ReplayGain / R128 tags, otherwise levelled while playing).
 
