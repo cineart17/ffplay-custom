@@ -1,5 +1,12 @@
 # Changelog
 
+## v107
+
+- Theme panel: a Font row lists the installed fonts, each in its own font, System font first. The choice applies at once.
+- Preferences, Subtitles: an Installed choice beside Player, Sans, Serif and Mono.
+- "Use the subtitle's own font" (off by default, at the top of the subtitle font list): .ass, .ssa and <font face> fonts are used when installed.
+- Show in Files asks the file manager to select the file, and opens the folder if no file manager answers.
+
 ## v106
 
 - Large tile menu (Stripfilm view): Pause or Play, Full window, Picture in picture, Playback..., Media Info, Add to playlist, Show in Files, Copy file path.
