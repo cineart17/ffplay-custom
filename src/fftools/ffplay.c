@@ -3317,6 +3317,8 @@ static int ui_bar_hot(const SDL_Rect *r)       /* is the mouse over this element
     return ui_hover && ui_hover_x >= r->x - 6 && ui_hover_x <= r->x + r->w + 6;
 }
 
+static int ui_ab_marks(VideoState *is, double *a, double *b);     /* v106 */
+
 static void ui_seek_bar(VideoState *is, SDL_Rect *sk, double frac)
 {
     double dur = is->ic->duration / (double)AV_TIME_BASE, f;
@@ -3324,9 +3326,17 @@ static void ui_seek_bar(VideoState *is, SDL_Rect *sk, double frac)
     unsigned c;
     SDL_Rect seg, fill;
     int sr, sg, sb;                             /* v82: the seek bar color */
+    double fa = -1.0, fb = -1.0;                /* v106: A and B as parts of the whole, -1 = not set */
+    int marks = 0, ax0 = -1, bx0 = -1, k;
 
     ui_col_pick(cfg_seekc, &sr, &sg, &sb);
-    if (dur <= 0 || is->ic->nb_chapters < 2) {
+    if (dur > 0)
+        marks = ui_ab_marks(is, &fa, &fb);
+    if (marks) {
+        fa /= dur;
+        fb = marks == 2 ? fb / dur : -1.0;
+    }
+    if (dur <= 0 || (is->ic->nb_chapters < 2 && !marks)) {
         ui_bar(sk, frac);
         return;
     }
@@ -3340,8 +3350,25 @@ static void ui_seek_bar(VideoState *is, SDL_Rect *sk, double frac)
             continue;
         xs[n++] = x;
     }
+    for (k = 0; k < marks && n < 129; k++) {    /* v106: a gap at A and at B, in their places among the chapters */
+        int at, near = 0, j;
+
+        at = sk->x + (int)(av_clipd(k ? fb : fa, 0.0, 1.0) * sk->w);
+        if (k)
+            bx0 = at;
+        else
+            ax0 = at;
+        for (j = 0; j < n; j++)
+            near |= abs(xs[j] - at) < 6;
+        if (near || sk->x + sk->w - at < 6)
+            continue;
+        for (j = n; j > 0 && xs[j - 1] > at; j--)
+            xs[j] = xs[j - 1];
+        xs[j] = at;
+        n++;
+    }
     xs[n] = sk->x + sk->w;
-    if (n < 2) {
+    if (n < 2 && !marks) {
         ui_bar(sk, frac);
         return;
     }
@@ -3358,7 +3385,9 @@ static void ui_seek_bar(VideoState *is, SDL_Rect *sk, double frac)
         seg.y = sk->y;
         seg.w = bx - ax;
         seg.h = sk->h;
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, (hx >= xs[i] && hx < xs[i + 1]) ? 80 : 45);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255,
+                               (bx0 >= 0 && xs[i] + 3 >= ax0 && xs[i + 1] - 3 <= bx0) ? 125 :     /* v106 */
+                               (hx >= xs[i] && hx < xs[i + 1]) ? 80 : 45);
         ui_pill(&seg);
         if (fx > ax) {                          /* how far the playing has got inside this section */
             fill = seg;
@@ -7927,7 +7956,10 @@ static int ui_ed_hit(const char *b, int s, int px, int x)          /* the caret 
 }
 
 /* ===== v103o: standard text box behaviour. A box says where it is while it is drawn; one handler does the rest ===== */
-enum { UI_TX_PS, UI_TX_TV, UI_TX_PK, UI_TX_LOC, UI_TX_APL, UI_TX_HEX, UI_TX_N };
+enum { UI_TX_PS, UI_TX_TV, UI_TX_PK, UI_TX_LOC, UI_TX_APL, UI_TX_HEX, UI_TX_JT, UI_TX_N };
+static int ui_jt_on = 0, ui_jt_cur = 0;         /* v106: the Jump to time field has the keys */
+static char ui_jt_text[16];
+static int64_t ui_jt_bad = 0;                   /* when a bad entry was made: the field shakes */
 static struct {
     char *b;            /* the text */
     int max;            /* the most bytes it may hold */
@@ -7935,7 +7967,7 @@ static struct {
     int anc;            /* where the selection started, -1 = nothing selected */
     SDL_Rect r;         /* where the box is */
     int tx, st, px;     /* the left edge of the text, the first byte shown, the text size */
-} ui_tx[UI_TX_N] = { {0, 0, 0, -1}, {0, 0, 0, -1}, {0, 0, 0, -1}, {0, 0, 0, -1}, {0, 0, 0, -1}, {0, 0, 0, -1} };
+} ui_tx[UI_TX_N] = { {0, 0, 0, -1}, {0, 0, 0, -1}, {0, 0, 0, -1}, {0, 0, 0, -1}, {0, 0, 0, -1}, {0, 0, 0, -1}, {0, 0, 0, -1} };
 static int ui_tx_new, ui_tx_vis;            /* bit per box: drawn in this picture / in the last one shown */
 static int ui_loc_cur, ui_apl_cur, ui_hex_cur, ui_apl_fresh;
 
@@ -7995,6 +8027,8 @@ static void ui_tx_sel(int id, int tx, int cy, int px, int st, int maxw)
     SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 135);
     SDL_RenderFillRect(renderer, &h);
 }
+
+static void ui_jt_go(VideoState *is);          /* v106 */
 
 static void ui_ps_add(const char *t)
 {
@@ -13959,7 +13993,7 @@ enum { UI_PB_XF, UI_PB_SLEEP, UI_PB_TRANSPORT, UI_PB_AUDIO, UI_PB_VIDEO, UI_PB_S
        UI_PB_STSIZE, UI_PB_STDLY, UI_PB_LYON, UI_PB_LYDLY, UI_PB_STPICK, UI_PB_STLOAD,
        UI_PB_EQROW, UI_PB_EQHEAD, UI_PB_EQPRE, UI_PB_EQBANDS, UI_PB_EQBACK, UI_PB_EQNORM, UI_PB_ABLOOP, UI_PB_SHOT,
        UI_PB_STFONT, UI_PB_STBOLD, UI_PB_STCOL, UI_PB_STSHADOW, UI_PB_STBG, UI_PB_STBGA, UI_PB_STPOS, UI_PB_STAUTO, UI_PB_STRESET, UI_PB_LYSIZE,
-       UI_PB_RECENT, UI_PB_RECCLR };      /* v101: the Equaliser row, and the rows of its card */      /* v100d: subtitle size and delay, show lyrics, lyrics timing */
+       UI_PB_RECENT, UI_PB_RECCLR, UI_PB_JUMP };      /* v101: the Equaliser row, and the rows of its card */      /* v100d: subtitle size and delay, show lyrics, lyrics timing */
 
 typedef struct {
     int type;                   /* UI_PB_* */
@@ -13998,6 +14032,19 @@ static int ui_ab_mine(VideoState *is)
     return is && is->ic && ui_ab_state && !strcmp(ui_ab_url, is->ic->url);
 }
 
+/* v106: where A and B are, in seconds from the start of the file. Returns how many are set */
+static int ui_ab_marks(VideoState *is, double *a, double *b)
+{
+    double start;
+
+    if (!ui_ab_mine(is))
+        return 0;
+    start = is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time / (double)AV_TIME_BASE : 0.0;
+    *a = ui_ab_a - start;
+    *b = ui_ab_b - start;
+    return ui_ab_state;
+}
+
 static void ui_ab_click(VideoState *is)
 {
     double t = is && is->ic ? get_master_clock(is) : NAN;
@@ -14015,6 +14062,88 @@ static void ui_ab_click(VideoState *is)
         ui_apl_say("Play further on, then set B");
     } else {
         ui_ab_state = 0;
+    }
+}
+
+/* v106: "83", "1:23", "1:23:45", "+30" or "-2:00" to seconds. Returns 0 if it is not a time */
+static int ui_jt_parse(const char *s, double *out, int *rel)
+{
+    double total = 0.0, v;
+    int parts = 0;
+    char *end;
+
+    *rel = *s == '+' ? 1 : *s == '-' ? -1 : 0;
+    if (*rel)
+        s++;
+    for (;;) {
+        if (!av_isdigit(*s))
+            return 0;
+        v = strtod(s, &end);
+        if (parts && v >= 60.0)
+            return 0;
+        total = total * 60.0 + v;
+        parts++;
+        if (!*end)
+            break;
+        if (*end != ':' || parts >= 3)
+            return 0;
+        s = end + 1;
+    }
+    *out = total;
+    return 1;
+}
+
+static void ui_jt_go(VideoState *is)
+{
+    double t, start = 0.0, dur, to;
+    int rel;
+
+    if (!is || !is->ic)
+        return;
+    if (is->ic->start_time != AV_NOPTS_VALUE)
+        start = is->ic->start_time / (double)AV_TIME_BASE;
+    dur = is->ic->duration > 0 ? is->ic->duration / (double)AV_TIME_BASE : 0.0;
+    if (!ui_jt_parse(ui_jt_text, &t, &rel) || (!rel && dur > 0.0 && t > dur) || (rel && isnan(get_master_clock(is)))) {
+        ui_jt_bad = av_gettime_relative();      /* it shakes and stays */
+        return;
+    }
+    to = rel ? get_master_clock(is) - start + rel * t : t;
+    to = FFMAX(to, 0.0);
+    if (dur > 0.0)
+        to = FFMIN(to, FFMAX(dur - 1.0, 0.0));
+    ui_precise_next = 1;
+    stream_seek(is, (int64_t)((to + start) * AV_TIME_BASE), 0, 0);
+    ui_jt_text[0] = 0;
+    ui_jt_cur = 0;
+    ui_jt_on = 0;
+}
+
+static void ui_jt_row(const SDL_Rect *r, int hot)
+{
+    int cy = r->y + r->h / 2, w = 110, tx, shake = 0;
+    int64_t since = av_gettime_relative() - ui_jt_bad;
+    SDL_Rect box = { r->x + r->w - 20 - w, cy - 14, w, 28 };
+
+    if (since < 400000)
+        shake = (int)lround(sin(since / 1000000.0 * 50.0) * 6.0 * (1.0 - since / 400000.0));
+    box.x += shake;
+    tx = box.x + 12;
+    ui_icon(UI_IC_CLOCK, r->x + 20, cy, 18, 240, 240, 240, hot ? 255 : 190);
+    ui_label(r->x + 20 + UI_Q_ICW, cy, "Jump to time", 18, 240, 240, 240, hot ? 255 : 220);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_jt_on ? 34 : 20);
+    ui_pill(&box);
+    ui_tx_reg(UI_TX_JT, ui_jt_text, 10, &ui_jt_cur, &box, tx, 0, 15, NULL);
+    ui_tx_sel(UI_TX_JT, tx, cy, 15, 0, w - 24);
+    if (ui_jt_text[0])
+        ui_label(tx, cy, ui_jt_text, 15, 245, 245, 245, 255);
+    else if (!ui_jt_on)
+        ui_label(tx, cy, "1:23 or +30", 15, 200, 200, 200, 140);
+    if (ui_jt_on) {
+        SDL_Rect caret = { tx + ui_ed_cx(ui_jt_text, 0, av_clip(ui_jt_cur, 0, (int)strlen(ui_jt_text)), 15) + 1, cy - 9, 1, 18 };
+
+        SDL_SetRenderDrawColor(renderer, 245, 245, 245, 230);
+        SDL_RenderFillRect(renderer, &caret);
     }
 }
 
@@ -14198,6 +14327,8 @@ static int ui_pb_rows(UiPbRow *r)
         return n;
     }
     ui_pb_add(r, &n, UI_PB_SPEED, 2, UI_PB_ROW);            /* v93 */
+    if (is && is->ic)
+        ui_pb_add(r, &n, UI_PB_JUMP, 0, UI_PB_ROW);         /* v106 */
     ui_pb_add(r, &n, UI_PB_XF, 0, UI_PB_ROW);
     ui_pb_add(r, &n, UI_PB_SLEEP, 1, UI_PB_ROW + 36);       /* v103w: room for the description */
     ui_pb_add(r, &n, UI_PB_EQROW, 0, UI_PB_ROW);            /* v101 */
@@ -15341,6 +15472,9 @@ static void ui_pb_draw(int ww, int wh)
         case UI_PB_EQROW:                       /* v101 */
             ui_eq_row(&r, hot);
             break;
+        case UI_PB_JUMP:                        /* v106 */
+            ui_jt_row(&r, hot);
+            break;
         case UI_PB_EQHEAD:
             ui_eq_head(&r, hot);
             break;
@@ -15499,6 +15633,11 @@ static void ui_pb_click(VideoState *is, const SDL_Rect *p, int x, int y)
             break;
         case UI_PB_RECCLR:
             ui_recent_clear();
+            break;
+        case UI_PB_JUMP:                        /* v106 */
+            ui_jt_on = 1;
+            ui_jt_cur = (int)strlen(ui_jt_text);
+            SDL_StartTextInput();
             break;
         default:
             break;
@@ -18476,6 +18615,7 @@ static int ui_tv_act = 0;                       /* searching: the section the ke
 static int64_t ui_tv_t = 0, ui_tv_born = 0, ui_tv_seen = 0;
 #define UI_TVH_MAX 512                          /* v74: the List view has many more tiles in sight */
 static UiTvHitRect ui_tvh[UI_TVH_MAX];
+static int ui_sf_big = -1;                      /* v106: which of them is the large tile (-1 = not drawn) */
 static int ui_tvh_n = 0;
 static double ui_tv_lift[4096];
 static int ui_tv_press = -1, ui_tv_pressec = -2, ui_tv_drag = 0, ui_tv_px = 0, ui_tv_py = 0;   /* the tile the mouse went down on */
@@ -20775,6 +20915,7 @@ static void ui_sf_draw(VideoState *is, double dt, int64_t now, double ep, int hs
         }
     }
     if (ui_tvh_n < UI_TVH_MAX) {                               /* a tap on the large tile */
+        ui_sf_big = ui_tvh_n;                   /* v106 */
         ui_tvh[ui_tvh_n].r = bt;
         ui_tvh[ui_tvh_n].sec = -1;
         ui_tvh[ui_tvh_n].item = q_pos;
@@ -21595,7 +21736,7 @@ static void ui_tv_draw(VideoState *is)
     if (ui_tvc_open || ui_tvp_open)
         hs = -2;                                /* v39: no tile is under the mouse while its menu is open (v74: also the preferences menu) */
     ui_tv_hover_preview((vm && ui_sf_p > 0.004 && ui_sf_p < 0.996) ? -2 : hs, hi, now);     /* v96: no live preview starts under the mouse while the view changes */
-    ui_tvh_n = 0;
+    ui_tvh_n = 0, ui_sf_big = -1;
 
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, (int)(110 * ep));         /* the tiles read better on a calmer picture */
@@ -22116,10 +22257,13 @@ static void ui_tv_hover_preview(int hs, int hi, int64_t now)
 }
 
 #define UI_TVC_ROW 38
-static int ui_tvc_x = 0, ui_tvc_y = 0, ui_tvc_hover = -1, ui_tvc_n = 0, ui_tvc_act[5];
+static int ui_tvc_x = 0, ui_tvc_y = 0, ui_tvc_hover = -1, ui_tvc_n = 0, ui_tvc_act[10];
+static int ui_tvc_rh = UI_TVC_ROW;              /* v106: rows get lower when the menu would not fit */
 static char ui_tvc_path[4096];
-static const char * const ui_tvc_label[5] = { "Play", "Play next", "Add to queue", "Remove from queue", "Add to playlist" };
-static const int ui_tvc_icon[5] = { UI_IC_T_PLAY, UI_IC_T_NEXT, UI_IC_PLUS, UI_IC_TRASH, UI_IC_PLAYLIST };    /* v102c */
+static const char * const ui_tvc_label[14] = { "Play", "Play next", "Add to queue", "Remove from queue", "Add to playlist",
+    "Move to end", "Pause", "Full window", "Picture in picture", "Playback...", "Media Info", "Show in Files", "Copy file path", "Play" };
+static const int ui_tvc_icon[14] = { UI_IC_T_PLAY, UI_IC_T_NEXT, UI_IC_PLUS, UI_IC_TRASH, UI_IC_PLAYLIST,
+    UI_IC_ARW_D, UI_IC_T_PAUSE, UI_IC_EXPAND, UI_IC_PIP, UI_IC_PLAY, UI_IC_INFO, UI_IC_FOLDER, UI_IC_COPY, UI_IC_T_PLAY };    /* v102c */
 
 static int ui_tv_qindex(const char *path)       /* the place of a file in the queue (the same file under another name counts), or -1 */
 {
@@ -22151,7 +22295,8 @@ static SDL_Rect ui_tvc_rect(int ww, int wh)
     for (i = 0; i < ui_tvc_n; i++)
         w = FFMAX(w, ui_text_width(ui_tvc_label[ui_tvc_act[i]], 18));
     r.w = w + 56 + UI_Q_ICW + UI_PREF_NUDGE;      /* v102c: room for the icon and the nudge */
-    r.h = ui_tvc_n * UI_TVC_ROW + 16;
+    ui_tvc_rh = av_clip((wh - 32) / FFMAX(ui_tvc_n, 1), 24, UI_TVC_ROW);
+    r.h = ui_tvc_n * ui_tvc_rh + 16;
     r.x = av_clip(ui_tvc_x, 8, FFMAX(ww - r.w - 8, 8));
     r.y = av_clip(ui_tvc_y, 8, FFMAX(wh - r.h - 8, 8));
     return r;
@@ -22159,28 +22304,28 @@ static SDL_Rect ui_tvc_rect(int ww, int wh)
 
 static int ui_tvc_hit(const SDL_Rect *r, int x, int y)
 {
-    if (x < r->x || x >= r->x + r->w || y < r->y + 8 || y >= r->y + 8 + ui_tvc_n * UI_TVC_ROW)
+    if (x < r->x || x >= r->x + r->w || y < r->y + 8 || y >= r->y + 8 + ui_tvc_n * ui_tvc_rh)
         return -1;
-    return (y - r->y - 8) / UI_TVC_ROW;
+    return (y - r->y - 8) / ui_tvc_rh;
 }
 
 static void ui_tvc_draw(VideoState *is)
 {
     SDL_Rect r = ui_tvc_rect(is->width, is->height);
     int i, ry, nud;
-    static double nud_v[5];                     /* v102c: the nudge of the rows */
+    static double nud_v[10];                    /* v102c: the nudge of the rows */
     static int64_t nud_t = 0;
     double dt = ui_nud_dt(&nud_t);
 
     ui_glass_scene(&r, 16);                     /* v97 */
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     for (i = 0; i < ui_tvc_n; i++) {
-        ry = r.y + 8 + i * UI_TVC_ROW;
+        ry = r.y + 8 + i * ui_tvc_rh;
         nud = ui_nudge(&nud_v[i], i == ui_tvc_hover, dt);
-        ui_icon(ui_tvc_icon[ui_tvc_act[i]], r.x + 30 + nud, ry + UI_TVC_ROW / 2, 18, 240, 240, 240, i == ui_tvc_hover ? 255 : 190);
-        ui_label(r.x + 30 + UI_Q_ICW + nud, ry + UI_TVC_ROW / 2, ui_tvc_label[ui_tvc_act[i]], 18, 240, 240, 240, i == ui_tvc_hover ? 255 : 205);
+        ui_icon(ui_tvc_icon[ui_tvc_act[i]], r.x + 30 + nud, ry + ui_tvc_rh / 2, 18, 240, 240, 240, i == ui_tvc_hover ? 255 : 190);
+        ui_label(r.x + 30 + UI_Q_ICW + nud, ry + ui_tvc_rh / 2, ui_tvc_label[ui_tvc_act[i]], 18, 240, 240, 240, i == ui_tvc_hover ? 255 : 205);
         if (i == ui_tvc_hover) {
-            SDL_Rect dot = { r.x + 13, ry + UI_TVC_ROW / 2 - 3, 6, 6 };
+            SDL_Rect dot = { r.x + 13, ry + ui_tvc_rh / 2 - 3, 6, 6 };
 
             SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255),
                                    av_clip(cfg_bar_b + 40, 0, 255), 235);
@@ -22189,6 +22334,17 @@ static void ui_tvc_draw(VideoState *is)
     }
     ui_tv_moving = 1;
     ui_ink_dark = 0;                            /* v83: as above */
+}
+
+/* v106: the whole path, without asking the drive (a dead network drive would hold the player) */
+static void ui_full_path(const char *path, char *out, size_t size)
+{
+    char cwd[PATH_MAX];
+
+    if (path[0] == '/' || strstr(path, "://") || !getcwd(cwd, sizeof(cwd)))
+        snprintf(out, size, "%s", path);
+    else
+        snprintf(out, size, "%s/%s", cwd, path);
 }
 
 static void ui_tvc_do(VideoState *is, int act)
@@ -22219,15 +22375,67 @@ static void ui_tvc_do(VideoState *is, int act)
     case 4:                                     /* v54: Add to playlist */
         ui_apl_for_path(path, ui_tvc_x, ui_tvc_y);
         break;
-    default:                                    /* Remove from queue */
+    case 3:                                     /* Remove from queue */
         idx = ui_tv_qindex(path);
         if (idx >= 0 && idx != q_pos) {
             ui_undo_note(idx);
             queue_remove(idx);
         }
         break;
+    case 5:                                     /* v106: Move to end */
+        queue_move_to_end(ui_tv_qindex(path));
+        break;
+    case 6:                                     /* v106: Pause, Play */
+    case 13:
+        toggle_pause(is);
+        break;
+    case 7:                                     /* v106: Full window */
+        if (ui_flow_video(is))
+            ui_tile_open(is);
+        ui_tv_exit(is);
+        break;
+    case 8:                                     /* v106: PiP */
+        if (cfg_tabs)
+            ui_pip_toggle_tab(cur_tab);
+        else
+            ui_pip_toggle(is);
+        break;
+    case 9:                                     /* v106: the Playback panel, Media Info */
+    case 10:
+        ui_menu_open = 1;
+        ui_menu_x = ui_tvc_x;
+        ui_menu_y = ui_tvc_y;
+        ui_menu_panel(act == 9 ? 1 : 0);
+        break;
+    case 11: {                                  /* v106: Show in Files: the folder is opened */
+        char full[PATH_MAX + 4096], url[3 * PATH_MAX + 16] = "file://", *slash;
+        const unsigned char *c;
+        size_t n = strlen(url);
+
+        ui_full_path(path, full, sizeof(full));
+        if ((slash = strrchr(full, '/')))
+            slash[slash == full] = 0;
+        for (c = (const unsigned char *)full; *c && n + 4 < sizeof(url); c++) {
+            if (av_isdigit(*c) || (*c | 32) - 'a' < 26u || strchr("/-_.~", *c))
+                url[n++] = *c;
+            else
+                n += snprintf(url + n, sizeof(url) - n, "%%%02X", *c);
+        }
+        url[n] = 0;
+        if (SDL_OpenURL(url) < 0)
+            ui_apl_say("Could not open the folder");
+        break;
     }
-    if (ui_tv_q[0] && act != 0) {               /* "In this queue" follows what changed; the rest of the view stays as it is (v64) */
+    case 12: {                                  /* v106: Copy file path */
+        char full[PATH_MAX + 4096];
+
+        ui_full_path(path, full, sizeof(full));
+        SDL_SetClipboardText(full);
+        ui_apl_say("Path copied");
+        break;
+    }
+    }
+    if (ui_tv_q[0] && act >= 1 && act <= 5) {               /* "In this queue" follows what changed; the rest of the view stays as it is (v64) */
         UiTvSec keep[4];
         double vs = ui_tv_vs, vt = ui_tv_vt;
         int ka = ui_tv_act, s;
@@ -22300,14 +22508,30 @@ static int ui_tv_ctx_mouse(VideoState *is, SDL_Event *ev)
         return 0;
     snprintf(ui_tvc_path, sizeof(ui_tvc_path), "%s", p);
     qi = ui_tv_qindex(p);
-    ui_tvc_act[n++] = 0;                        /* Play */
-    if (qi < 0 || (qi != q_pos && qi != q_pos + 1))
-        ui_tvc_act[n++] = 1;                    /* Play next */
-    if (qi < 0)
-        ui_tvc_act[n++] = 2;                    /* Add to queue */
-    else if (qi != q_pos)
-        ui_tvc_act[n++] = 3;                    /* Remove from queue */
-    ui_tvc_act[n++] = 4;                        /* v54: Add to playlist */
+    if (ui_sf_active(is) && sec == -1 && item == q_pos && ui_sf_big >= 0 && ui_sf_big < ui_tvh_n &&
+        SDL_PointInRect(&(SDL_Point){ x, y }, &ui_tvh[ui_sf_big].r)) {      /* v106: the large tile's own menu */
+        ui_tvc_act[n++] = is->paused ? 13 : 6;
+        ui_tvc_act[n++] = 7;                    /* Full window */
+        if (cfg_tabs ? ui_tab_pip_show(cur_tab) : 1)
+            ui_tvc_act[n++] = 8;                /* PiP */
+        ui_tvc_act[n++] = 9;                    /* Playback... */
+        ui_tvc_act[n++] = 10;                   /* Media Info */
+        ui_tvc_act[n++] = 4;                    /* Add to playlist */
+        if (!strstr(p, "://"))
+            ui_tvc_act[n++] = 11;               /* Show in Files */
+        ui_tvc_act[n++] = 12;                   /* Copy file path */
+    } else {
+        ui_tvc_act[n++] = 0;                    /* Play */
+        if (qi < 0 || (qi != q_pos && qi != q_pos + 1))
+            ui_tvc_act[n++] = 1;                /* Play next */
+        if (qi >= 0 && qi != q_pos && qi < q_count - 1)
+            ui_tvc_act[n++] = 5;                /* v106: Move to end */
+        if (qi < 0)
+            ui_tvc_act[n++] = 2;                /* Add to queue */
+        else if (qi != q_pos)
+            ui_tvc_act[n++] = 3;                /* Remove from queue */
+        ui_tvc_act[n++] = 4;                    /* v54: Add to playlist */
+    }
     ui_tvc_n = n;
     ui_tvc_x = x;
     ui_tvc_y = y;
@@ -32645,6 +32869,8 @@ static int ui_tx_shown(int id)
 {
     if (!(ui_tx_vis & (1 << id)))
         return 0;
+    if (id == UI_TX_JT)                         /* v106: it lives in the Playback panel */
+        return ui_jt_on && ui_info_open && ui_info_mode == 1 && !ui_prefs_open && !ui_apl_open && !ui_pk_open;
     if (ui_apl_open)
         return id == UI_TX_APL && ui_apl_naming;
     if (ui_pk_open)
@@ -32660,6 +32886,8 @@ static int ui_tx_shown(int id)
 /* the box that has the keys, or -1 */
 static int ui_tx_focused(void)
 {
+    if (ui_tx_shown(UI_TX_JT))
+        return UI_TX_JT;
     if (ui_tx_shown(UI_TX_APL))
         return UI_TX_APL;
     if (ui_tx_shown(UI_TX_LOC))
@@ -32730,7 +32958,7 @@ static void ui_tx_insert(int id, const char *t)        /* typed or pasted text, 
     for (i = 0; t[i] && t[i] != '\n' && t[i] != '\r' && n < (int)sizeof(one) - 1; i++) {   /* one line only */
         unsigned char ch = t[i] == '\t' ? ' ' : (unsigned char)t[i];
 
-        if (ch < 32 || (id == UI_TX_HEX && !av_isxdigit(ch)))
+        if (ch < 32 || (id == UI_TX_HEX && !av_isxdigit(ch)) || (id == UI_TX_JT && !strchr("0123456789:+-.", ch)))
             continue;
         if (ch == ' ' && !n && !*ui_tx[id].cur && id != UI_TX_LOC)
             continue;                                   /* a search or a name does not start with a space */
@@ -32962,6 +33190,7 @@ static int ui_tx_event(VideoState *is, SDL_Event *ev)
         if (id == UI_TX_N) {                            /* a click elsewhere drops the selection */
             for (i = 0; i < UI_TX_N; i++)
                 ui_tx[i].anc = -1;
+            ui_jt_on = 0;                               /* v106 */
             return 0;
         }
         a = id == UI_TX_HEX && !ui_cp_focus;           /* the first click in the colour field takes all of it */
@@ -33013,7 +33242,7 @@ static int ui_tx_event(VideoState *is, SDL_Event *ev)
             used = 1;
         }
     } else if (ev->type == SDL_TEXTINPUT && (id = ui_tx_focused()) >= 0) {
-        if (id == UI_TX_LOC || id == UI_TX_APL || id == UI_TX_HEX) {
+        if (id == UI_TX_LOC || id == UI_TX_APL || id == UI_TX_HEX || id == UI_TX_JT) {
             ui_tx_insert(id, ev->text.text);
             used = 1;
         } else if (ui_tx_cut_sel(id)) {                 /* the searches insert it themselves, after this */
@@ -33077,6 +33306,13 @@ static int ui_tx_event(VideoState *is, SDL_Event *ev)
             if (k == SDLK_ESCAPE)
                 ui_tx[id].anc = -1;
             used = 0;                                   /* Enter, Esc and the rest do what they did */
+            if (id == UI_TX_JT) {                       /* v106: the field keeps every key, so no shortcut fires */
+                used = 1;
+                if (k == SDLK_RETURN || k == SDLK_KP_ENTER)
+                    ui_jt_go(is);
+                else if (k == SDLK_ESCAPE)
+                    ui_jt_on = 0;
+            }
         }
     }
     if (used) {
@@ -33116,7 +33352,7 @@ static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
         UI_TIMED(ui_cover_tick(is));
         UI_TIMED(ui_mpris_tick(is));
         UI_TIMED(ui_pk_scan_tick(is));
-        if (ui_q_autoscroll() || ui_pk_busy() || ui_apl_busy() || ui_rb_busy())
+        if (ui_q_autoscroll() || ui_pk_busy() || ui_apl_busy() || ui_rb_busy() || av_gettime_relative() - ui_jt_bad < 500000)
             is->force_refresh = 1;
         if (is->paused && !is->force_refresh) {     /* paused: the picture is still, but the bars show, move and hide, so keep drawing while they are active */
             static int64_t forced_at = 0;
@@ -33130,6 +33366,8 @@ static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
         if (ui_seek_want)
             ui_seek_flush(is, ui_drag != 1);
         ui_ab_tick(is);                 /* v105 */
+        if (ui_jt_on && (!ui_info_open || ui_info_mode != 1))       /* v106 */
+            ui_jt_on = 0;
         remaining_time = REFRESH_RATE;
         if (is->show_mode != SHOW_MODE_NONE && (!is->paused || is->force_refresh))
             UI_TIMED(video_refresh(is, &remaining_time));
@@ -37575,6 +37813,16 @@ static int ui_std_key(VideoState *is, SDL_Event *ev)
         ui_card_back();                         /* v103s */
     } else if (ctrl && !shift && k == SDLK_z) {
         ui_undo_do();
+    } else if (ctrl && !shift && k == SDLK_j && is && is->ic && !ui_idle && !ui_too_small() && !ui_prefs_open) {
+        ui_menu_open = 1;                       /* v106: Ctrl+J: the Playback panel with the field ready */
+        ui_menu_x = SDL_GetMouseFocus() == cur_tab->window ? x : ww / 2;
+        ui_menu_y = SDL_GetMouseFocus() == cur_tab->window ? y : wh / 2;
+        ui_menu_panel(1);
+        ui_q_drag = -1;
+        ui_tvc_open = 0;
+        ui_jt_on = 1;
+        ui_jt_cur = (int)strlen(ui_jt_text);
+        SDL_StartTextInput();
     } else if (ctrl && !shift && k == SDLK_o) {
         ui_pick_start(0);
     } else if (ctrl && !shift && k == SDLK_v) {

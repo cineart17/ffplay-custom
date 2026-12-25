@@ -1,5 +1,12 @@
 # Changelog
 
+## v106
+
+- Large tile menu (Stripfilm view): Pause or Play, Full window, Picture in picture, Playback..., Media Info, Add to playlist, Show in Files, Copy file path.
+- Move to end in the menu of the other tiles in the queue.
+- Jump to time in the Playback panel (Ctrl+J): 83, 1:23, 1:23:45, +30 or -2:00, then Enter. A bad entry shakes the field.
+- A-B marks show on the seek bar, and the looped part is brighter.
+
 ## v105l
 
 - Vertical scrolls stretch like a rubber band at their ends and spring back: Preferences, the file picker and its
