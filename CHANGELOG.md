@@ -1,5 +1,9 @@
 # Changelog
 
+## v107b
+
+- The right-click menu of the large tile is no longer covered by the seek and volume bar.
+
 ## v107
 
 - Theme panel: a Font row lists the installed fonts, each in its own font, System font first. The choice applies at once.

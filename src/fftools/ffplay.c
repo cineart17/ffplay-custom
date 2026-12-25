@@ -1348,6 +1348,7 @@ static int ui_tvc_open = 0;                             /* v39: the right-click 
 static void ui_pv_request(const char *path);            /* the tile that plays while the mouse rests on it */
 static void ui_tv_hover_preview(int hs, int hi, int64_t now);
 static void ui_tvc_draw(VideoState *is);
+static void ui_tile_menus_draw(VideoState *is);        /* v107b */
 static int ui_tv_ctx_mouse(VideoState *is, SDL_Event *ev);
 static int ui_tv_moving = 0;                            /* 1 = the tiled view is animating: keep drawing */
 static int ui_grow_on = 0;                              /* 1 = the miniplayer is growing into full screen */
@@ -11980,6 +11981,7 @@ static void ui_glass_frame(VideoState *is)
         if (!cfg_solid && (is || ui_prefs_open || ui_q_open || ui_info_open || ui_pk_open || ui_glass_wanted()))
             ui_glass_blur();    /* the idle screen has no glass, so it skips the blur (v83: Solid has nothing to blur, the bars included) */
     }
+    ui_tile_menus_draw(is);                     /* v107b */
     ui_menu_stream = is;
     ui_menu_draw();
     ui_ink_dark = 0;                            /* the glass is smoked: white text on it */
@@ -22678,10 +22680,6 @@ static void ui_tv_draw(VideoState *is)
         ui_tv_audio = 0;
         ui_sfm_closing = NULL;
     }
-    if (ui_tvc_open)
-        ui_tvc_draw(is);
-    if (ui_tvp_open)
-        ui_tvp_draw(is);                        /* v74 */
     SDL_RenderSetClipRect(renderer, NULL);
 }
 
@@ -22935,6 +22933,18 @@ static void ui_tvc_draw(VideoState *is)
     }
     ui_tv_moving = 1;
     ui_ink_dark = 0;                            /* v83: as above */
+}
+
+/* v107b: the tile menus go over the bars of the large tile, so they are drawn after ui_draw() */
+static void ui_tile_menus_draw(VideoState *is)
+{
+    if (!is || !ui_tv_on(is))
+        return;
+    ui_ink_dark = 0;
+    if (ui_tvc_open)
+        ui_tvc_draw(is);
+    if (ui_tvp_open)
+        ui_tvp_draw(is);                        /* v74 */
 }
 
 /* v106: the whole path, without asking the drive (a dead network drive would hold the player) */
@@ -25441,6 +25451,7 @@ static void video_display(VideoState *is)
     }
     ui_draw(is);
     ui_titlebar_draw(is);
+    ui_tile_menus_draw(is);                     /* v107b */
     ui_menu_stream = is;
     ui_menu_draw();
     ui_rp_draw(is);                             /* v94b: the resume prompt */
