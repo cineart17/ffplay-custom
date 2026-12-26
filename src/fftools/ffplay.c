@@ -530,6 +530,7 @@ static void ui_tab_request(int slot);           /* v89: the menu code is above t
 static void ui_rc_flush_all(void);              /* v108 */
 static void ui_rc_end(int slot);
 static void ui_rc_draw(int ww, int wh);
+static void ui_rc_toggle(void);
 static int ui_rc_on;
 static void ui_rc_clear(void);
 static void ui_bg_tick(void);                   /* v94: the tabs in the background (the loops are above the tab code) */
@@ -1233,7 +1234,7 @@ static int64_t ui_vi_until;                     /* v99b: a speaker is still movi
 
 /* v105l: rubber band for the vertical scrolls. A wheel step past an end stretches the content, less and less the
    further it goes, and it springs back once the hand stops. The scroll positions themselves stay inside their ends. */
-enum { UI_RB_PAGE, UI_RB_PICK, UI_RB_TREE, UI_RB_MENU, UI_RB_PB, UI_RB_Q, UI_RB_TV, UI_RB_N };
+enum { UI_RB_PAGE, UI_RB_PICK, UI_RB_TREE, UI_RB_MENU, UI_RB_PB, UI_RB_Q, UI_RB_TV, UI_RB_RC, UI_RB_N };
 #define UI_RB_ROOM   200.0      /* the stretch never gets past this (px) */
 #define UI_RB_GIVE   0.45       /* how much of a step shows at first, as on the sideways slides */
 #define UI_RB_SPRING 22.0       /* how briskly it comes back (bigger = quicker) */
@@ -5264,6 +5265,7 @@ enum { UI_IC_OPEN, UI_IC_FOLDER, UI_IC_FILE, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR
        UI_IC_THEME,
        UI_IC_SELALL, UI_IC_CUT, UI_IC_COPY, UI_IC_PASTE,      /* v103o */
        UI_IC_AB_A, UI_IC_AB_B, UI_IC_CAMERA,                  /* v105b */
+       UI_IC_RECAP,                             /* v108b */
        UI_IC_N };
 #define UI_IC_MAXS 80
 typedef struct { float a, b, c, d, e, f; int arc; } UiStroke;       /* a line (a,b to c,d) or an arc (centre a,b, radius c, angles e to f) */
@@ -5724,6 +5726,12 @@ static void ui_icon_build(int id)
         ic_poly(cl, 4, 1);
         break;
     }
+    case UI_IC_RECAP:                           /* v108b: three bars on a base line */
+        ic_seg(6.5f, 16, 6.5f, 12);
+        ic_seg(12, 16, 12, 5);
+        ic_seg(17.5f, 16, 17.5f, 9);
+        ic_seg(4, 20, 20, 20);
+        break;
     case UI_IC_THEME:                           /* v103: a palette: a round board with paint dots */
         ic_arc(12, 12, 9, 40, 340);
         ic_seg(7.5f, 10, 7.5f, 10.1f);
@@ -12005,12 +12013,13 @@ static void ui_glass_frame(VideoState *is)
     if (ui_scene_tex) {
         SDL_SetRenderTarget(renderer, NULL);
         SDL_RenderCopy(renderer, ui_scene_tex, NULL, NULL);
-        if (!cfg_solid && (is || ui_prefs_open || ui_q_open || ui_info_open || ui_pk_open || ui_glass_wanted()))
+        if (!cfg_solid && (is || ui_prefs_open || ui_q_open || ui_info_open || ui_pk_open || ui_rc_on || ui_glass_wanted()))
             ui_glass_blur();    /* the idle screen has no glass, so it skips the blur (v83: Solid has nothing to blur, the bars included) */
     }
     ui_tile_menus_draw(is);                     /* v107b */
     ui_menu_stream = is;
-    ui_menu_draw();
+    if (!ui_rc_on)                              /* v108b */
+        ui_menu_draw();
     ui_ink_dark = 0;                            /* the glass is smoked: white text on it */
     ui_prefs_draw();
     ui_ink_dark = 0;
@@ -34183,27 +34192,41 @@ static void ui_rc_tick(void)            /* every tab, front and background */
 #define UI_RC_ROW   30
 #define UI_RC_N     10                  /* rows in each list */
 #define UI_RC_MAX   2048                /* different songs, and artists, in a period */
-typedef struct { char key[256], name[256]; int plays; double secs; } UiRcTop;
+typedef struct {
+    char key[256], name[256];
+    char by[192];                       /* songs: the artists, as shown */
+    char main[192], all[640];           /* songs: ";key;key;" of the main artists, and of everyone */
+    char *path;                         /* songs: the file played last */
+    int64_t last;
+    int plays, video;
+    double secs;
+} UiRcTop;
 static UiRcTop ui_rc_song[UI_RC_MAX], ui_rc_art[UI_RC_MAX];
 static int ui_rc_nsong, ui_rc_nart, ui_rc_plays, ui_rc_per = 1, ui_rc_all;
 static double ui_rc_secs;
-static SDL_Rect ui_rc_tab[6];           /* 4 periods, the filter, close */
 
-static void ui_rc_add(UiRcTop *t, int *cnt, const char *name, double secs)
+static void ui_rc_key(char key[256], const char *name)
 {
-    char key[256];
     int i, k = 0;
 
     for (i = 0; name[i] && k < 255; i++)        /* case, spaces and punctuation do not matter */
         if ((unsigned char)name[i] >= 128 || av_isdigit(name[i]) || (av_tolower(name[i]) >= 'a' && av_tolower(name[i]) <= 'z'))
             key[k++] = av_tolower(name[i]);
     key[k] = 0;
-    if (!k)
-        return;
+}
+
+static int ui_rc_add(UiRcTop *t, int *cnt, const char *name, double secs, int64_t when)     /* the entry's place, or -1 */
+{
+    char key[256];
+    int i;
+
+    ui_rc_key(key, name);
+    if (!key[0])
+        return -1;
     for (i = 0; i < *cnt && strcmp(t[i].key, key); i++);
     if (i == *cnt) {
         if (i == UI_RC_MAX)
-            return;
+            return -1;
         memset(&t[i], 0, sizeof(t[i]));
         strcpy(t[i].key, key);
         snprintf(t[i].name, sizeof(t[i].name), "%s", name);
@@ -34211,6 +34234,35 @@ static void ui_rc_add(UiRcTop *t, int *cnt, const char *name, double secs)
     }
     t[i].plays++;
     t[i].secs += secs;
+    t[i].last = FFMAX(t[i].last, when);
+    return i;
+}
+
+/* remember on a song what is needed to show and play it */
+static void ui_rc_song_info(int i, const char *title, const char *by, const char *path, int video, int64_t when)
+{
+    UiRcTop *t = &ui_rc_song[i];
+
+    snprintf(t->name, sizeof(t->name), "%s", title);
+    snprintf(t->by, sizeof(t->by), "%s", by);
+    if (!t->path || when >= t->last) {
+        av_free(t->path);
+        t->path = av_strdup(path);
+        t->video = video;
+    }
+}
+
+static void ui_rc_song_artist(int i, const char *name, int is_main)
+{
+    UiRcTop *t = &ui_rc_song[i];
+    char key[256], one[260];
+
+    ui_rc_key(key, name);
+    snprintf(one, sizeof(one), ";%s;", key);
+    if (!strstr(t->all, one))
+        av_strlcatf(t->all, sizeof(t->all), "%s", one);
+    if (is_main && !strstr(t->main, one))
+        av_strlcatf(t->main, sizeof(t->main), "%s", one);
 }
 
 static char *ui_rc_trim(char *s)
@@ -34278,7 +34330,8 @@ static void ui_rc_count(char **c)
     char stem[256], title[256], tag[256], feat[512] = "", names[1024] = "", *dash, *p, *sv = NULL;
     const char *base = strrchr(c[1], '/');
     double secs = atof(c[6]), dur = atof(c[7]);
-    int video = !strcmp(c[8], "video"), music;
+    int video = !strcmp(c[8], "video"), music, si, nmain = 1;
+    int64_t when = atoll(c[0]);
 
     snprintf(stem, sizeof(stem), "%s", base ? base + 1 : c[1]);
     if ((p = strrchr(stem, '.')))
@@ -34292,7 +34345,8 @@ static void ui_rc_count(char **c)
     ui_rc_secs += secs;
     snprintf(title, sizeof(title), "%s", c[2][0] ? c[2] : stem);
     if (!music) {
-        ui_rc_add(ui_rc_song, &ui_rc_nsong, title, secs);
+        if ((si = ui_rc_add(ui_rc_song, &ui_rc_nsong, title, secs, when)) >= 0)
+            ui_rc_song_info(si, title, c[3][0] ? c[3] : "No channel", c[1], video, when);
         return;
     }
     snprintf(tag, sizeof(tag), "%s", c[3][0] ? c[3] : c[4]);
@@ -34321,11 +34375,20 @@ static void ui_rc_count(char **c)
             memcpy(p, ";;;;", 4);
     ui_rc_channel(names);
     p = names + strcspn(names, ";");
+    for (dash = p; !strncmp(dash, ";;", 2); ) {     /* "A x B": count the main artists */
+        dash += strspn(dash, ";");
+        if (!*dash)
+            break;
+        nmain++;
+        dash += strcspn(dash, ";");
+    }
     {
-        char song[600];
-
-        snprintf(song, sizeof(song), "%s  \xc2\xb7  %.*s", ui_rc_trim(title), (int)(p - names), names);
-        ui_rc_add(ui_rc_song, &ui_rc_nsong, song, secs);
+        char song[600], by[192] = "";
+        snprintf(song, sizeof(song), "%s  %.*s", ui_rc_trim(title), (int)(p - names), names);
+        si = ui_rc_add(ui_rc_song, &ui_rc_nsong, song, secs, when);
+        av_strlcpy(by, names, FFMIN(sizeof(by), (size_t)(p - names) + 1));
+        if (si >= 0)
+            ui_rc_song_info(si, title, ui_rc_trim(by), c[1], video, when);
     }
     if (feat[0])
         av_strlcatf(names, sizeof(names), ";%s", feat);
@@ -34339,7 +34402,12 @@ static void ui_rc_count(char **c)
             snprintf(one, sizeof(one), ";%s;", p);
             if (*p && !av_stristr(seen, one)) {         /* one play each, however often it is named */
                 av_strlcatf(seen, sizeof(seen), "%s;", p);
-                ui_rc_add(ui_rc_art, &ui_rc_nart, p, secs);
+                if (av_strcasecmp(p, "Unknown artist")) {       /* not an artist */
+                    ui_rc_add(ui_rc_art, &ui_rc_nart, p, secs, when);
+                    if (si >= 0)
+                        ui_rc_song_artist(si, p, nmain > 0);
+                }
+                nmain--;
             }
         }
     }
@@ -34349,26 +34417,55 @@ static int ui_rc_cmp(const void *a, const void *b)
 {
     const UiRcTop *x = a, *y = b;
 
-    return x->plays != y->plays ? y->plays - x->plays : (y->secs > x->secs) - (y->secs < x->secs);
+    if (x->plays != y->plays)
+        return y->plays - x->plays;
+    if (x->secs != y->secs)
+        return y->secs > x->secs ? 1 : -1;
+    return (y->last > x->last) - (y->last < x->last);
 }
+
+#define UI_RC_RECENT 16
+#define UI_RC_TILE   96                 /* a Recently played tile */
+#define UI_RC_GAP    16
+#define UI_RC_LINE   46                 /* a two-line song row */
+#define UI_RC_CARDW  200
+#define UI_RC_CARDH  118
+#define UI_RC_CARDS  6                  /* artist cards before "See all" */
+#define UI_RC_HEAD   92                 /* title and the period row: they do not scroll */
+#define UI_RC_HITS   4400
+enum { UI_RC_H_CLOSE, UI_RC_H_BACK, UI_RC_H_PER, UI_RC_H_ALL, UI_RC_H_SONG, UI_RC_H_ART, UI_RC_H_MORE };
+typedef struct { SDL_Rect r; int kind, idx; } UiRcHit;
+static UiRcHit ui_rc_hit[UI_RC_HITS];
+static double ui_rc_nud[UI_RC_HITS];
+static int ui_rc_nhit, ui_rc_scroll, ui_rc_max, ui_rc_side, ui_rc_side_max, ui_rc_more, ui_rc_art_open = -1;
+static int ui_rc_recent[UI_RC_RECENT], ui_rc_nrecent;
+static SDL_Rect ui_rc_body, ui_rc_rrow;
+static double ui_rc_dt;
+
+static void ui_tab_card(const SDL_Rect *t);
+static void ui_panel_toggle(int theme);
 
 static void ui_rc_load(void)
 {
     static const int days[4] = { 7, 30, 365, 0 };
     int64_t from = days[ui_rc_per] ? av_gettime() / 1000000 - days[ui_rc_per] * 86400LL : 0;
     char name[PATH_MAX + 64], line[PATH_MAX + 1200];
+    int i, j, k;
     FILE *f;
 
-    ui_rc_nsong = ui_rc_nart = ui_rc_plays = 0;
+    for (i = 0; i < ui_rc_nsong; i++)
+        av_freep(&ui_rc_song[i].path);
+    ui_rc_nsong = ui_rc_nart = ui_rc_plays = ui_rc_nrecent = 0;
     ui_rc_secs = 0;
+    ui_rc_scroll = ui_rc_side = 0;
+    ui_rc_art_open = -1;
     ui_rc_file(name, sizeof(name));
     if (!(f = fopen(name, "r")))
         return;
     while (fgets(line, sizeof(line), f)) {
         char *c[10], *p = line;
-        int k = 0;
 
-        for (c[0] = p; k < 9 && (p = strchr(p, '\t')); c[++k] = p)
+        for (c[0] = p, k = 0; k < 9 && (p = strchr(p, '\t')); c[++k] = p)
             *p++ = 0;
         if (k == 9 && atoll(c[0]) >= from)
             ui_rc_count(c);
@@ -34376,54 +34473,247 @@ static void ui_rc_load(void)
     fclose(f);
     qsort(ui_rc_song, ui_rc_nsong, sizeof(UiRcTop), ui_rc_cmp);
     qsort(ui_rc_art, ui_rc_nart, sizeof(UiRcTop), ui_rc_cmp);
+    for (i = 0; i < ui_rc_nsong; i++) {         /* the newest songs, each once */
+        for (j = 0; j < ui_rc_nrecent && ui_rc_song[ui_rc_recent[j]].last >= ui_rc_song[i].last; j++);
+        if (j == UI_RC_RECENT)
+            continue;
+        ui_rc_nrecent = FFMIN(ui_rc_nrecent + 1, UI_RC_RECENT);
+        for (k = ui_rc_nrecent - 1; k > j; k--)
+            ui_rc_recent[k] = ui_rc_recent[k - 1];
+        ui_rc_recent[j] = i;
+    }
 }
 
-static void ui_rc_word(int i, int x, int y, const char *t, int on)
+/* register something to click; returns how far it is nudged under the mouse */
+static int ui_rc_spot(int x, int y, int w, int h, int kind, int idx, int *hot)
 {
-    ui_rc_tab[i] = (SDL_Rect){ x, y - 14, ui_text_width(t, 16), 28 };
-    ui_label(x, y, t, 16, 245, 245, 245, on ? 255 : 120);
+    SDL_Point pt;
+    int i = ui_rc_nhit;
+
+    *hot = 0;
+    if (i >= UI_RC_HITS)
+        return 0;
+    ui_rc_hit[i].r = (SDL_Rect){ x, y, w, h };
+    ui_rc_hit[i].kind = kind;
+    ui_rc_hit[i].idx = idx;
+    ui_rc_nhit++;
+    SDL_GetMouseState(&pt.x, &pt.y);
+    *hot = SDL_PointInRect(&pt, &ui_rc_hit[i].r) &&
+           (kind <= UI_RC_H_ALL || SDL_PointInRect(&pt, &ui_rc_body));
+    return ui_nudge(&ui_rc_nud[i], *hot, ui_rc_dt);
+}
+
+static void ui_rc_text(int x, int cy, const char *s, int px, int max_w, int a)
+{
+    char t[320];
+
+    av_strlcpy(t, s, sizeof(t));
+    ui_fit_text(t, px, max_w);
+    ui_label(x, cy, t, px, 245, 245, 245, a);
+}
+
+static void ui_rc_word(int x, int y, const char *s, int on, int kind, int idx)
+{
+    int hot, w = ui_text_width(s, 16), nud = ui_rc_spot(x, y - 14, w, 28, kind, idx, &hot);
+
+    ui_label(x + nud / 2, y, s, 16, 245, 245, 245, on || hot ? 255 : 120);
+}
+
+/* no cover saved yet: a coloured tile with the icon */
+static void ui_rc_tile(int x, int y, int size, const UiRcTop *s)
+{
+    static const Uint8 col[6][3] = { { 150, 60, 100 }, { 70, 90, 160 }, { 50, 120, 110 }, { 150, 100, 50 }, { 100, 70, 150 }, { 130, 60, 60 } };
+    SDL_Rect r = { x, y, size, size };
+    unsigned h = 0;
+    int i, ic = size / 2;
+
+    for (i = 0; s->key[i]; i++)
+        h = h * 31 + (unsigned char)s->key[i];
+    h %= 6;
+    SDL_SetRenderDrawColor(renderer, col[h][0], col[h][1], col[h][2], 220);
+    ui_tab_card(&r);
+    ui_icon(s->video ? UI_IC_VIDEO : UI_IC_MUSIC, x + (size - ic) / 2, y + size / 2, ic, 245, 245, 245, 220);
+}
+
+static void ui_rc_row(int x, int y, int w, int rank, int si, int featured)
+{
+    const UiRcTop *s = &ui_rc_song[si];
+    char t[320];
+    int hot, nud, cy = y + UI_RC_LINE / 2;
+
+    if (y + UI_RC_LINE < ui_rc_body.y || y > ui_rc_body.y + ui_rc_body.h)
+        return;
+    nud = ui_rc_spot(x, y, w, UI_RC_LINE, UI_RC_H_SONG, si, &hot);
+    snprintf(t, sizeof(t), "%d", rank);
+    ui_label(x + nud, cy, t, 14, 245, 245, 245, 140);
+    ui_rc_tile(x + 30 + nud, cy - 18, 36, s);
+    ui_rc_text(x + 78 + nud, cy - 9, s->name, 15, w - 140, hot ? 255 : 235);
+    snprintf(t, sizeof(t), "%s%s", featured ? "Featured  \xc2\xb7  " : "", s->by);
+    ui_rc_text(x + 78 + nud, cy + 10, t, 13, w - 140, 140);
+    snprintf(t, sizeof(t), "%d", s->plays);
+    ui_label(x + w - ui_text_width(t, 15), cy, t, 15, 245, 245, 245, 150);
+}
+
+static int ui_rc_has(const UiRcTop *song, const char *art_key, int main_only)
+{
+    char one[260];
+
+    snprintf(one, sizeof(one), ";%.255s;", art_key);
+    return strstr(main_only ? song->main : song->all, one) != NULL;
+}
+
+static void ui_rc_card(int x, int y, int w, int ai)
+{
+    const UiRcTop *a = &ui_rc_art[ai];
+    SDL_Rect r = { x, y, w, UI_RC_CARDH };
+    char t[64];
+    int i, hot, nud, songs = 0;
+
+    if (y + UI_RC_CARDH < ui_rc_body.y || y > ui_rc_body.y + ui_rc_body.h)
+        return;
+    nud = ui_rc_spot(x, y, w, UI_RC_CARDH, UI_RC_H_ART, ai, &hot);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 24);
+    ui_tab_card(&r);
+    ui_rc_text(x + 12 + nud, y + 20, a->name, 16, w - 24, hot ? 255 : 235);
+    for (i = 0; i < ui_rc_nsong; i++)
+        if (ui_rc_has(&ui_rc_song[i], a->key, 0)) {
+            if (songs < 3)
+                ui_rc_tile(x + 12 + nud + songs * 46, y + 38, 40, &ui_rc_song[i]);
+            songs++;
+        }
+    if (songs > 3) {
+        snprintf(t, sizeof(t), "+%d", songs - 3);
+        ui_label(x + 12 + nud + 3 * 46, y + 58, t, 14, 245, 245, 245, 170);
+    }
+    snprintf(t, sizeof(t), "%d %s", a->plays, a->plays == 1 ? "play" : "plays");
+    ui_label(x + 12 + nud, y + UI_RC_CARDH - 18, t, 13, 245, 245, 245, 140);
 }
 
 static void ui_rc_draw(int ww, int wh)
 {
     static const char *const per[4] = { "Week", "Month", "Year", "All time" };
-    SDL_Rect r = { 6, UI_RC_TOP, ww - 12, wh - UI_RC_TOP - 6 }, clip;
-    int i, k, x = r.x + UI_RC_PAD, y = r.y + 30, cw = (r.w - 3 * UI_RC_PAD) / 2;
+    static int64_t last = 0;
+    SDL_Rect r = { 6, UI_RC_TOP, ww - 12, wh - UI_RC_TOP - 6 };
+    int i, x = r.x + UI_RC_PAD, y = r.y + 28, w = r.w - 2 * UI_RC_PAD, top, hot, nud;
+    int64_t now = av_gettime_relative();
     char t[400];
 
+    ui_rc_nhit = 0;
     if (!ui_rc_on)
         return;
+    ui_rc_dt = FFMIN((now - last) / 1000000.0, 0.05);
+    last = now;
     ui_ink_dark = 0;
     ui_glass(&r, 28);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    ui_rc_body = (SDL_Rect){ r.x, r.y + UI_RC_HEAD, r.w, FFMAX(r.h - UI_RC_HEAD - 8, 1) };
     ui_label(x, y, "ReCap", 30, 245, 245, 245, 255);
-    ui_rc_word(5, r.x + r.w - UI_RC_PAD - 44, y, "Close", 1);
+    if (ui_rc_art_open >= 0)
+        ui_rc_word(r.x + r.w - UI_RC_PAD - 110, y, "Back", 1, UI_RC_H_BACK, 0);
+    ui_rc_word(r.x + r.w - UI_RC_PAD - 44, y, "Close", 1, UI_RC_H_CLOSE, 0);
     for (i = 0, y += 40; i < 4; i++) {
-        ui_rc_word(i, x, y, per[i], i == ui_rc_per);
-        x += ui_rc_tab[i].w + 22;
+        ui_rc_word(x, y, per[i], i == ui_rc_per, UI_RC_H_PER, i);
+        x += ui_text_width(per[i], 16) + 22;
     }
-    ui_rc_word(4, x + 20, y, ui_rc_all ? "Everything" : "Music only", 1);
+    ui_rc_word(x + 12, y, ui_rc_all ? "Everything" : "Music only", 1, UI_RC_H_ALL, 0);
     x = r.x + UI_RC_PAD;
-    snprintf(t, sizeof(t), "%d plays   %.1f hours   %d %s   %d artists", ui_rc_plays, ui_rc_secs / 3600.0,
-             ui_rc_nsong, ui_rc_all ? "titles" : "songs", ui_rc_nart);
-    ui_label(x, y + 40, t, 22, 245, 245, 245, 255);
-    if (!ui_rc_plays)
-        ui_label(x, y + 84, "Nothing counted in this period yet.", 16, 245, 245, 245, 170);
-    for (k = 0; k < 2 && ui_rc_plays; k++, x += cw + UI_RC_PAD) {
-        UiRcTop *list = k ? ui_rc_art : ui_rc_song;
-        int cnt = k ? ui_rc_nart : ui_rc_nsong, ry = y + 88;
 
-        ui_label(x, ry, k ? "Top artists" : ui_rc_all ? "Most played and watched" : "Top songs", 18, 245, 245, 245, 255);
-        for (i = 0; i < cnt && i < UI_RC_N && ry + 2 * UI_RC_ROW < r.y + r.h; i++) {
-            ry += UI_RC_ROW;
-            clip = (SDL_Rect){ x, ry - UI_RC_ROW / 2, cw - 70, UI_RC_ROW };
-            snprintf(t, sizeof(t), "%d   %s", i + 1, list[i].name);
-            SDL_RenderSetClipRect(renderer, &clip);
-            ui_label(x, ry, t, 15, 245, 245, 245, 235);
-            SDL_RenderSetClipRect(renderer, NULL);
-            snprintf(t, sizeof(t), "%d", list[i].plays);
-            ui_label(x + cw - 50, ry, t, 15, 245, 245, 245, 150);
+    SDL_RenderSetClipRect(renderer, &ui_rc_body);
+    top = y = ui_rc_body.y - ui_rc_scroll - (int)lround(ui_rb_get(UI_RB_RC));
+    ui_rc_rrow = (SDL_Rect){ 0, 0, 0, 0 };
+    if (!ui_rc_plays) {
+        ui_label(x, y + 30, "Nothing counted in this period yet.", 16, 245, 245, 245, 170);
+    } else if (ui_rc_art_open >= 0 && ui_rc_art_open < ui_rc_nart) {    /* one artist: every song */
+        const UiRcTop *a = &ui_rc_art[ui_rc_art_open];
+        int rank = 0;
+
+        ui_rc_text(x, y + 22, a->name, 24, w, 255);
+        snprintf(t, sizeof(t), "%d %s", a->plays, a->plays == 1 ? "play" : "plays");
+        ui_label(x, y + 48, t, 14, 245, 245, 245, 150);
+        for (i = 0, y += 66; i < ui_rc_nsong; i++)
+            if (ui_rc_has(&ui_rc_song[i], a->key, 0)) {
+                ui_rc_row(x, y, w, ++rank, i, !ui_rc_has(&ui_rc_song[i], a->key, 1));
+                y += UI_RC_LINE;
+            }
+    } else {
+        int cols = FFMAX((w + UI_RC_GAP) / (UI_RC_CARDW + UI_RC_GAP), 1), cardw = (w - (cols - 1) * UI_RC_GAP) / cols;
+        int shown = ui_rc_more ? ui_rc_nart : FFMIN(ui_rc_nart, UI_RC_CARDS);
+
+        snprintf(t, sizeof(t), "%d plays   %.1f hours   %d %s   %d artists", ui_rc_plays, ui_rc_secs / 3600.0,
+                 ui_rc_nsong, ui_rc_all ? "titles" : "songs", ui_rc_nart);
+        ui_rc_text(x, y + 20, t, 20, w, 255);
+        y += 56;
+        ui_label(x, y, "Recently played", 18, 245, 245, 245, 255);
+        y += 18;
+        ui_rc_rrow = (SDL_Rect){ x, y, w, UI_RC_TILE + 46 };
+        ui_rc_side_max = FFMAX(ui_rc_nrecent * (UI_RC_TILE + UI_RC_GAP) - UI_RC_GAP - w, 0);
+        ui_rc_side = av_clip(ui_rc_side, 0, ui_rc_side_max);
+        for (i = 0; i < ui_rc_nrecent; i++) {
+            const UiRcTop *s = &ui_rc_song[ui_rc_recent[i]];
+            int tx = x + i * (UI_RC_TILE + UI_RC_GAP) - ui_rc_side;
+
+            if (tx + UI_RC_TILE < ui_rc_body.x || tx > ui_rc_body.x + ui_rc_body.w)
+                continue;
+            nud = ui_rc_spot(tx, y, UI_RC_TILE, UI_RC_TILE + 40, UI_RC_H_SONG, ui_rc_recent[i], &hot);
+            ui_rc_tile(tx, y - nud / 2, UI_RC_TILE, s);
+            ui_rc_text(tx, y + UI_RC_TILE + 14, s->name, 13, UI_RC_TILE, hot ? 255 : 230);
+            ui_rc_text(tx, y + UI_RC_TILE + 31, s->by, 12, UI_RC_TILE, 140);
         }
+        y += UI_RC_TILE + 70;
+        if (ui_rc_nart) {
+            ui_label(x, y, "Your artists", 18, 245, 245, 245, 255);
+            if (ui_rc_nart > UI_RC_CARDS)
+                ui_rc_word(x + w - 70, y, ui_rc_more ? "Show less" : "See all", 0, UI_RC_H_MORE, 0);
+            y += 20;
+            for (i = 0; i < shown; i++)
+                ui_rc_card(x + (i % cols) * (cardw + UI_RC_GAP), y + (i / cols) * (UI_RC_CARDH + UI_RC_GAP), cardw, i);
+            y += ((shown + cols - 1) / cols) * (UI_RC_CARDH + UI_RC_GAP) + 22;
+        }
+        ui_label(x, y, ui_rc_all ? "Most played and watched" : "Top songs", 18, 245, 245, 245, 255);
+        for (i = 0, y += 20; i < ui_rc_nsong && i < UI_RC_N; i++, y += UI_RC_LINE)
+            ui_rc_row(x, y, w, i + 1, i, 0);
+    }
+    ui_rc_max = FFMAX(y - top + 20 - ui_rc_body.h, 0);
+    ui_rc_scroll = av_clip(ui_rc_scroll, 0, ui_rc_max);
+    SDL_RenderSetClipRect(renderer, NULL);
+}
+
+static void ui_rc_toggle(void)
+{
+    if (!ui_rc_on && ui_pk_open)
+        return;
+    ui_rc_on = !ui_rc_on;
+    if (ui_rc_on) {
+        if (ui_prefs_open)
+            ui_panel_toggle(ui_theme_mode);
+        ui_menu_open = ui_q_open = ui_info_open = 0;
+        SDL_ShowCursor(1);
+        cursor_hidden = 0;
+        ui_rc_more = 0;
+        ui_rc_flush_due();
+        ui_rc_load();
+    }
+}
+
+/* tap a song: play it, adding it to the queue if it is not there */
+static void ui_rc_play(VideoState *is, const char *path)
+{
+    char want[PATH_MAX + 1], have[PATH_MAX + 1];
+    int i, pass;
+
+    if (!path || (!strstr(path, "://") && access(path, R_OK)))
+        return;
+    if (!realpath(path, want))
+        av_strlcpy(want, path, sizeof(want));
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 0; i < q_count; i++)
+            if (!strcmp(want, realpath(q_items[i], have) ? have : q_items[i])) {
+                q_forced = i;
+                ui_end_current(is);             /* idle: the idle loop sees q_forced */
+                ui_rc_on = 0;
+                return;
+            }
+        queue_add_path(path);
     }
 }
 
@@ -34431,33 +34721,60 @@ static int ui_rc_event(VideoState *is, const SDL_Event *e)      /* 1 = ReCap too
 {
     int i;
 
-    if (e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_r && (e->key.keysym.mod & KMOD_CTRL)) {
-        ui_rc_on = !ui_rc_on && !ui_prefs_open && !ui_pk_open;
-        if (ui_rc_on) {
-            ui_rc_flush_due();
-            ui_rc_load();
-        }
-    } else if (!ui_rc_on)
+    if (e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_r && (e->key.keysym.mod & KMOD_CTRL))
+        ui_rc_toggle();
+    else if (!ui_rc_on)
         return 0;
-    else if (e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_ESCAPE)
-        ui_rc_on = 0;
-    else if (e->type == SDL_MOUSEBUTTONDOWN) {
+    else if (e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_ESCAPE) {
+        if (ui_rc_art_open >= 0)
+            ui_rc_art_open = -1, ui_rc_scroll = 0;
+        else
+            ui_rc_on = 0;
+    } else if ((e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP) && e->button.y < UI_RC_TOP) {
+        return 0;                               /* the title bar and the tabs keep working */
+    } else if (e->type == SDL_MOUSEMOTION && e->motion.y < UI_RC_TOP) {
+        return 0;
+    } else if (e->type == SDL_MOUSEWHEEL) {
+        SDL_Point pt;
+        int side = e->wheel.x, down = -e->wheel.y;
+
+        SDL_GetMouseState(&pt.x, &pt.y);
+        if ((SDL_GetModState() & KMOD_SHIFT) && SDL_PointInRect(&pt, &ui_rc_rrow))
+            side = down, down = 0;
+        if (side && SDL_PointInRect(&pt, &ui_rc_rrow))
+            ui_rc_side = av_clip(ui_rc_side + side * 48, 0, ui_rc_side_max);
+        else if (down)
+            ui_rc_scroll = lround(ui_rb_scroll(UI_RB_RC, ui_rc_scroll, down * 48.0, ui_rc_max));
+    } else if (e->type == SDL_MOUSEBUTTONDOWN) {
         SDL_Point pt = { e->button.x, e->button.y };
 
-        for (i = 0; i < 6 && !SDL_PointInRect(&pt, &ui_rc_tab[i]); i++);
-        if (i == 5)
-            ui_rc_on = 0;
-        else if (i < 6) {
-            if (i < 4)
-                ui_rc_per = i;
-            else
-                ui_rc_all ^= 1;
-            ui_rc_load();
+        for (i = 0; e->button.button == SDL_BUTTON_LEFT && i < ui_rc_nhit; i++) {
+            const UiRcHit *h = &ui_rc_hit[i];
+
+            if (!SDL_PointInRect(&pt, &h->r) || (h->kind > UI_RC_H_ALL && !SDL_PointInRect(&pt, &ui_rc_body)))
+                continue;
+            if (h->kind == UI_RC_H_CLOSE)
+                ui_rc_on = 0;
+            else if (h->kind == UI_RC_H_BACK)
+                ui_rc_art_open = -1, ui_rc_scroll = 0;
+            else if (h->kind == UI_RC_H_PER)
+                ui_rc_per = h->idx, ui_rc_load();
+            else if (h->kind == UI_RC_H_ALL)
+                ui_rc_all ^= 1, ui_rc_load();
+            else if (h->kind == UI_RC_H_ART)
+                ui_rc_art_open = h->idx, ui_rc_scroll = 0;
+            else if (h->kind == UI_RC_H_MORE)
+                ui_rc_more ^= 1;
+            else if (h->idx < ui_rc_nsong)
+                ui_rc_play(is, ui_rc_song[h->idx].path);
+            ui_rc_nhit = 0;                     /* the old places are gone until the next draw */
+            break;
         }
     } else if (e->type != SDL_KEYDOWN && e->type != SDL_KEYUP && e->type != SDL_TEXTINPUT && e->type != SDL_MOUSEBUTTONUP &&
-               e->type != SDL_MOUSEMOTION && e->type != SDL_MOUSEWHEEL)
-        return 0;                       /* window, quit and our own events go on */
-    is->force_refresh = 1;
+               e->type != SDL_MOUSEMOTION)
+        return 0;                               /* window, quit and our own events go on */
+    if (is)
+        is->force_refresh = 1;
     return 1;
 }
 
@@ -34465,7 +34782,7 @@ static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
     double remaining_time = 0.0;
     SDL_PumpEvents();
     while (!SDL_PeepEvents(event, 1, SDL_GETEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT)) {
-        if (!cursor_hidden && !ui_hover && !ui_drag && !ui_menu_open && !ui_prefs_open && !ui_pk_open && !ui_pip_hover_any() && ui_tcm_pos < 0 && av_gettime_relative() - cursor_last_shown > CURSOR_HIDE_DELAY) {
+        if (!cursor_hidden && !ui_hover && !ui_drag && !ui_menu_open && !ui_rc_on && !ui_prefs_open && !ui_pk_open && !ui_pip_hover_any() && ui_tcm_pos < 0 && av_gettime_relative() - cursor_last_shown > CURSOR_HIDE_DELAY) {
             SDL_ShowCursor(0);
             cursor_hidden = 1;
         }
@@ -37620,7 +37937,7 @@ static void ui_tab_name(int slot, char *out, size_t size)
 
 static void ui_tabs_layout(int w, UiTabLay *L)
 {
-    int x1 = w - UI_TB_PAD - 3 * UI_TB_BTN - 64;    /* the last 64 px stay empty: the window can still be moved by them (v95: the whole-window PiP button is gone, the tabs have PiP: gear and full screen are left) */
+    int x1 = w - UI_TB_PAD - 4 * UI_TB_BTN - 64;    /* the last 64 px stay empty: the window can still be moved by them (v95: the whole-window PiP button is gone, the tabs have PiP: gear and full screen are left) */
 
     L->x0 = UI_TB_PAD + UI_TB_BTN + 4 + (cfg_home ? UI_TB_HOME : 0);
     L->avail = FFMAX(x1 - L->x0 - 30, 60);
@@ -37674,7 +37991,7 @@ static int ui_tabs_hit(int w, int x, int y, int *idx)
 /* v95: the right-hand buttons: full screen and the gear in the tabs layout (the tabs have their own PiP), PiP, gear and full screen in Classic */
 static int ui_tb_nbtn(void)
 {
-    return cfg_tabs ? 3 : 4;                     /* v103: with the Theme button */
+    return cfg_tabs ? 4 : 5;                     /* v103: with the Theme button; v108b: and ReCap */
 }
 
 /* Which button is x over (y was checked): 1 = close, 2 = full screen, 3 = the whole-window PiP (Classic only), 4 = the gear */
@@ -37684,8 +38001,11 @@ static int ui_tb_hover_at(int w, int x)
         return 1;
     if (x >= w - UI_TB_PAD - UI_TB_BTN && x < w - UI_TB_PAD)
         return 2;
-    {                                           /* v103: 5 = Theme, left of the gear */
-        int tx = w - UI_TB_PAD - ui_tb_nbtn() * UI_TB_BTN;
+    {                                           /* v103: 5 = Theme, left of the gear; v108b: 6 = ReCap, left of Theme */
+        int tx = w - UI_TB_PAD - (ui_tb_nbtn() - 1) * UI_TB_BTN;
+
+        if (x >= tx - UI_TB_BTN && x < tx)
+            return 6;
 
         if (x >= tx && x < tx + UI_TB_BTN)
             return 5;
@@ -38175,13 +38495,13 @@ static void ui_titlebar_draw(VideoState *is)
     }
 
     {                                           /* v103p2: names on hover */
-        int tbx = ui_tb_hover == 1 ? cx1 : ui_tb_hover == 2 ? cx2 : ui_tb_hover == 5 ? cx2 - (ui_tb_nbtn() - 1) * UI_TB_BTN :
+        int tbx = ui_tb_hover == 1 ? cx1 : ui_tb_hover == 2 ? cx2 : ui_tb_hover == 6 ? cx2 - (ui_tb_nbtn() - 1) * UI_TB_BTN : ui_tb_hover == 5 ? cx2 - (ui_tb_nbtn() - 2) * UI_TB_BTN :
                   ui_tb_hover == 4 ? cx2 - (cfg_tabs ? 1 : 2) * UI_TB_BTN : cx2 - UI_TB_BTN;
         SDL_Rect tr = { tbx - 13, cy - 13, 26, 26 };
 
-        if (ui_tb_hover >= 1 && ui_tb_hover <= 5)
+        if (ui_tb_hover >= 1 && ui_tb_hover <= 6)
             ui_tip(&tr, ui_tb_hover == 1 ? "Close" : ui_tb_hover == 2 ? "Full screen" : ui_tb_hover == 3 ? "Picture in picture" :
-                        ui_tb_hover == 4 ? "Preferences" : "Theme");
+                        ui_tb_hover == 4 ? "Preferences" : ui_tb_hover == 6 ? "ReCap" : "Theme");
     }
 
     SDL_SetRenderDrawColor(renderer, 245, 245, 245, ui_tb_hover == 1 ? 255 : 200);      /* close: a cross */
@@ -38207,7 +38527,9 @@ static void ui_titlebar_draw(VideoState *is)
     }
     ui_icon(UI_IC_GEAR, cx2 - (cfg_tabs ? 1 : 2) * UI_TB_BTN - 8 + ui_bnudge(UI_BN_TB + 4, ui_tb_hover == 4), cy, 16, 245, 245, 245,      /* v91: the Preferences window; lit while it is open */
             (ui_tb_hover == 4 || (ui_prefs_open && !ui_theme_mode)) ? 255 : 200);
-    ui_icon(UI_IC_THEME, cx2 - (ui_tb_nbtn() - 1) * UI_TB_BTN - 8 + ui_bnudge(UI_BN_TB + 5, ui_tb_hover == 5), cy, 16, 245, 245, 245,
+    ui_icon(UI_IC_RECAP, cx2 - (ui_tb_nbtn() - 1) * UI_TB_BTN - 8 + ui_bnudge(UI_BN_TB + 6, ui_tb_hover == 6), cy, 16, 245, 245, 245,
+            (ui_tb_hover == 6 || ui_rc_on) ? 255 : 200);
+    ui_icon(UI_IC_THEME, cx2 - (ui_tb_nbtn() - 2) * UI_TB_BTN - 8 + ui_bnudge(UI_BN_TB + 5, ui_tb_hover == 5), cy, 16, 245, 245, 245,
             (ui_tb_hover == 5 || (ui_prefs_open && ui_theme_mode)) ? 255 : 200);
     if (!cfg_tabs) {                            /* picture in picture of the whole window (Classic: v95: in the tabs layout each tab has its own) */
         int px = cx2 - UI_TB_BTN + ui_bnudge(UI_BN_TB + 3, ui_tb_hover == 3);
@@ -38235,7 +38557,7 @@ static void ui_titlebar_draw(VideoState *is)
             ui_q_name(q_pos, name, sizeof(name));
         else
             snprintf(name, sizeof(name), "ffplay-custom");
-        ui_fit_text(name, 14, w - 2 * (UI_TB_PAD + 3 * UI_TB_BTN + 16));
+        ui_fit_text(name, 14, w - 2 * (UI_TB_PAD + 4 * UI_TB_BTN + 16));
         ui_label_c(w / 2, cy, name, 14, 235, 235, 235, 210);
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
@@ -38337,7 +38659,9 @@ static int ui_titlebar_mouse(VideoState *is, SDL_Event *ev)
         return 1;
     if (y >= UI_TB_EDGE && y < UI_TB_H)
         hover = ui_tb_hover_at(w, x);
-    tk = ui_tabs_hit(w, x, y, &ti);             /* v87: 1 = a tab, 2 = its cross, 3 = the + button, 4 = Home, 5 = a tab's PiP sign, 6 = its speaker */
+    tk = ui_tabs_hit(w, x, y, &ti);
+    if (ev->type == SDL_MOUSEBUTTONDOWN && ev->button.button == SDL_BUTTON_LEFT && (tk || (hover && hover != 6)))
+        ui_rc_on = 0;                           /* v108b: another button or tab leaves ReCap */             /* v87: 1 = a tab, 2 = its cross, 3 = the + button, 4 = Home, 5 = a tab's PiP sign, 6 = its speaker */
     if (ev->type == SDL_MOUSEMOTION) {
         if ((hover != ui_tb_hover || tk) && is)
             is->force_refresh = 1;
@@ -38426,6 +38750,10 @@ static int ui_titlebar_mouse(VideoState *is, SDL_Event *ev)
         memset(&quit, 0, sizeof(quit));
         quit.type = SDL_QUIT;
         SDL_PushEvent(&quit);                   /* the same as closing the window any other way */
+    } else if (hover == 6) {
+        ui_rc_toggle();                         /* v108b */
+        if (is)
+            is->force_refresh = 1;
     } else if (hover == 5) {
         ui_panel_toggle(1);                     /* v103: Theme */
     } else if (hover == 4) {
@@ -39040,6 +39368,8 @@ static void ui_idle_loop(void)
                 ui_sw_move(&ev);
                 continue;
             }
+            if (ev.type != SDL_QUIT && ui_rc_event(NULL, &ev))      /* v108b */
+                continue;
             if (ev.type != SDL_QUIT && ui_tx_event(NULL, &ev))      /* v103o: the text boxes */
                 continue;
             if (ev.type != SDL_QUIT && ui_apl_event(NULL, &ev))     /* v54: the playlist chooser comes first */
