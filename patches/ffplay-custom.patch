@@ -468,7 +468,7 @@
  
  static const struct TextureFormatEntry {
      enum AVPixelFormat format;
-@@ -701,659 +1074,24673 @@
+@@ -701,659 +1074,24722 @@
      return 0;
  }
  
@@ -822,6 +822,53 @@
 +            return 1;
 +    return 0;
 +}
++/* v110: the volume has 14 steps, about 3 dB apart, on SDL's 0 to 128 scale (the lowest few are rougher: whole numbers) */
++#define UI_VOL_N 14
++static const int ui_vol_lv[UI_VOL_N + 1] = { 0, 1, 2, 3, 4, 6, 8, 11, 16, 23, 32, 45, 64, 91, 128 };
++
++static int ui_vol_step_of(int v)                /* the step a level shows as: the nearest one */
++{
++    int i, b = 0;
++
++    for (i = 1; i <= UI_VOL_N; i++)
++        if (FFABS(ui_vol_lv[i] - v) < FFABS(ui_vol_lv[b] - v))
++            b = i;
++    return b;
++}
++
++static double ui_vol_frac(int v) { return ui_vol_step_of(v) / (double)UI_VOL_N; }       /* how full a bar is */
++
++static int ui_vol_at(double f) { return ui_vol_lv[av_clip((int)(f * UI_VOL_N + 0.5), 0, UI_VOL_N)]; }  /* a place on a bar */
++
++static int ui_vol_move(int v, int dir)          /* the next level up (dir > 0) or down, from any level */
++{
++    int i;
++
++    if (dir > 0)
++        for (i = 0; i < UI_VOL_N && ui_vol_lv[i] <= v; i++)
++            ;
++    else
++        for (i = UI_VOL_N; i > 0 && ui_vol_lv[i] >= v; i--)
++            ;
++    return ui_vol_lv[i];
++}
++
++static int ui_vol_wheel(double dy)              /* small touchpad moves add up to whole steps */
++{
++    static double acc;
++    static int64_t last;
++    int64_t now = av_gettime_relative();
++    int k;
++
++    if (now - last > 300000 || dy * acc < 0.0)
++        acc = 0.0;
++    last = now;
++    acc += dy;
++    k = (int)acc;
++    acc -= k;
++    return k;
++}
++
 +static void ui_vol_anim(double cx, double cy, double k, double level, int a);
 +static void ui_vol_line(int x, int cy, int len, double frac, int a);
 +static int ui_ms_mouse(VideoState *is, SDL_Event *ev);
@@ -1390,8 +1437,8 @@
 +
 +static const Setting settings_table[] = {
 +    { "volume_step", ST_INT, &cfg_vol_step, 2, 1, 32, 0,
-+      "Volume change for each Up/Down press (the scale is 0 to 128)",
-+      "Volume step", SC_PLAYBACK, 0 },
++      "Not used since v110: the volume moves in 14 steps",
++      NULL, SC_PLAYBACK, 0 },
 +    { "hide_seconds", ST_SECS, &cfg_hide_delay, 4000, 500, 3600000, 0,
 +      "Seconds without mouse movement before the bars and cursor hide",
 +      "Auto-hide controls and cursor after", SC_GENERAL, 1 },
@@ -3173,7 +3220,7 @@
 +    }
 +    if (ui_drag == 1 || av_gettime_relative() < ui_hold_until)
 +        frac = ui_seek_frac;
-+    vfrac = is->muted ? 0.0 : is->audio_volume / (double)SDL_MIX_MAXVOLUME;
++    vfrac = is->muted ? 0.0 : ui_vol_frac(is->audio_volume);
 +
 +    /* No background panel: the bars float directly over the video */
 +    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -3240,8 +3287,7 @@
 +        ui_seek_flush(is, final);
 +    } else if (ui_drag == 2) {
 +        f = av_clipd((x - vo.x) / (double)vo.w, 0.0, 1.0);
-+        is->audio_volume = av_clip((int)(f * SDL_MIX_MAXVOLUME / cfg_vol_step + 0.5) * cfg_vol_step,
-+                                   0, SDL_MIX_MAXVOLUME);
++        is->audio_volume = ui_vol_at(f);
 +        if (is->audio_volume > 0)
 +            is->muted = 0;
 +    }
@@ -14775,7 +14821,7 @@
 +
 +    ui_pb_trans_geom(&r, &a, &b, &c, &bar);
 +    t = av_clipd((double)(x - bar.x - bar.h / 2) / FFMAX(bar.w - bar.h, 1), 0.0, 1.0);     /* v105b */
-+    ui_pb_vol_set(is, (int)(t * SDL_MIX_MAXVOLUME / cfg_vol_step + 0.5) * cfg_vol_step);
++    ui_pb_vol_set(is, ui_vol_at(t));
 +}
 +
 +/* What a track row says: the title or language of the stream that is on, and its codec */
@@ -14929,13 +14975,13 @@
 +    hot = ui_pf_in(&spk, mx, my) && is;                 /* the speaker: mute (nothing to mute on the idle screen) */
 +    if (hot)
 +        ui_tip(&spk, is->muted ? "Unmute" : "Mute");
-+    ui_vol_anim(spk.x + 17 + ui_bnudge(UI_BN_PB + 3, hot), cy, 1.2, is && !is->muted ? is->audio_volume / 128.0 : 0, is ? (hot ? 255 : 210) : 90);       /* v101za: as big as Repeat and Shuffle */
++    ui_vol_anim(spk.x + 17 + ui_bnudge(UI_BN_PB + 3, hot), cy, 1.2, is && !is->muted ? ui_vol_frac(is->audio_volume) : 0, is ? (hot ? 255 : 210) : 90);       /* v101za: as big as Repeat and Shuffle */
 +
 +    hot = ui_pb_vdrag || (mx >= bar.x - 8 && mx < bar.x + bar.w + 8 && my >= cy - 14 && my < cy + 14);
 +    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45);
 +    ui_pill(&bar);
 +    fill = bar;                                 /* v105b: from a round dot (quietest) to the whole bar */
-+    fill.w = vol > 0 ? bar.h + (int)((bar.w - bar.h) * vol / (double)SDL_MIX_MAXVOLUME) : 0;
++    fill.w = vol > 0 ? bar.h + (int)((bar.w - bar.h) * ui_vol_frac(vol)) : 0;
 +    SDL_SetRenderDrawColor(renderer, vr, vg, vb, hot ? 235 : 200);
 +    if (fill.w > 0)
 +        ui_pill(&fill);
@@ -15958,10 +16004,12 @@
 +            ui_eq_wheel(&r, mx, y);
 +        else if (rows[i].type == UI_PB_STDLY || rows[i].type == UI_PB_LYDLY)
 +            ui_pb_delay_add(rows[i].type, y > 0 ? -0.1 : 0.1);      /* v100d. v100n: a swipe up = more, like every slider */
++        else if (rows[i].type == UI_PB_TRANSPORT && !y)
++            ;                                   /* v110: not a whole notch yet */
 +        else if (rows[i].type == UI_PB_TRANSPORT && is)
 +            update_volume(is, y > 0 ? -1 : 1, 0);               /* v100n: a swipe up = louder */
 +        else if (rows[i].type == UI_PB_TRANSPORT)
-+            ui_pb_vol_set(NULL, ui_pb_vol_get(NULL) + (y > 0 ? -1 : 1) * cfg_vol_step);
++            ui_pb_vol_set(NULL, ui_vol_move(ui_pb_vol_get(NULL), y > 0 ? -1 : 1));
 +        break;
 +    }
 +    return 1;
@@ -24072,10 +24120,10 @@
 +        ui_icon(is->paused ? UI_IC_T_PLAY : UI_IC_T_PAUSE, mid_x - psz / 2, by, psz, 255, 255, 255, 255);
 +        ui_icon(UI_IC_T_NEXT, next_x - tsz / 2, by, tsz, 255, 255, 255, 255);
 +
-+        ui_vol_anim(spk, by, 1.1 * k, vol / (double)SDL_MIX_MAXVOLUME, 255);
++        ui_vol_anim(spk, by, 1.1 * k, ui_vol_frac(vol), 255);
 +
 +        if (ui_ms_vl.w > 16)
-+            ui_ms_volbar(ui_ms_vl.x + 8, by, ui_ms_vl.w - 16, ui_ms_vw, vh, vol / (double)SDL_MIX_MAXVOLUME);
++            ui_ms_volbar(ui_ms_vl.x + 8, by, ui_ms_vl.w - 16, ui_ms_vw, vh, ui_vol_frac(vol));
 +
 +        ui_icon(UI_IC_QUEUE, queue_x - isz / 2, by, isz, 255, 255, 255, 255);     /* v101x: the list icon of the menus */
 +    }
@@ -24368,7 +24416,7 @@
 +        ui_ms_seek_t = av_gettime_relative();
 +        stream_seek(is, start + (int64_t)(f * is->ic->duration), 0, 0);
 +    } else if (ui_ms_drag == 2) {
-+        is->audio_volume = av_clip((x - ui_ms_vl.x - 8) * SDL_MIX_MAXVOLUME / ui_ms_vw, 0, SDL_MIX_MAXVOLUME);
++        is->audio_volume = ui_vol_at(av_clipd((x - ui_ms_vl.x - 8) / (double)FFMAX(ui_ms_vw, 1), 0.0, 1.0));
 +        is->muted = 0;
 +    }
  }
@@ -24538,7 +24586,8 @@
 +    }
 +    if (!ui_ms_on || dy == 0.0 || !(ui_ms_in(&ui_ms_bt[3], x, y) || (ui_ms_u > 0.5 && ui_ms_in(&ui_ms_vl, x, y))))
 +        return 0;
-+    update_volume(is, dy > 0 ? -1 : 1, 0);                  /* v100n: a swipe up = louder, as on the volume bar */
++    for (int k = ui_vol_wheel(dy); k; k += k > 0 ? -1 : 1)
++        update_volume(is, k > 0 ? -1 : 1, 0);               /* v100n: a swipe up = louder, as on the volume bar */
 +    is->force_refresh = 1;
 +    return 1;
 +}
@@ -25226,7 +25275,7 @@
 +        ui_flow_touch = ui_flow_free_t;
 +        is->force_refresh = 1;
 +        return 1;
-     }
++    }
 +    if (ui_flow_dragging) {
 +        ui_flow_dragging = 0;
 +        SDL_CaptureMouse(SDL_FALSE);
@@ -25245,7 +25294,7 @@
 +    } else if (idx < q_count) {
 +        q_forced = idx;
 +        ui_end_current(is);
-+    }
+     }
 +    is->force_refresh = 1;
 +    return 1;
  }
@@ -25423,7 +25472,7 @@
 +            break;
 +        }
 +        case UB_MUTE:
-+            ui_vol_anim(c - 2, cy, 0.9, is->muted ? 0 : is->audio_volume / 128.0, a);       /* v101za: muted = its own cross, no extra slash */
++            ui_vol_anim(c - 2, cy, 0.9, is->muted ? 0 : ui_vol_frac(is->audio_volume), a);       /* v101za: muted = its own cross, no extra slash */
 +            break;
 +        case UB_VOL: {
 +            SDL_Rect vb = { r->x, sk->y, r->w, sk->h };
@@ -25437,7 +25486,7 @@
 +            break;
 +        }
 +        case UB_VOLNUM:
-+            snprintf(text, sizeof(text), "%d", is->muted ? 0 : is->audio_volume);
++            snprintf(text, sizeof(text), "%d", is->muted ? 0 : ui_vol_step_of(is->audio_volume));
 +            if (ui_shadows_on)                  /* soft shadow first, then the number */
 +                ui_label_c(c + 1, cy + 1, text, 15, 0, 0, 0, 150);
 +            ui_label_c(c, cy, text, 15, 235, 235, 235, 230);
@@ -25469,13 +25518,13 @@
 -
 -    w = screen_width ? screen_width : default_width;
 -    h = screen_height ? screen_height : default_height;
-+    UiBarPl pl[UI_BAR_MAXEL];
-+    int n, i, x0 = ui_sf_lift_px ? ui_sf_box.x : 0, x1 = ui_sf_lift_px ? ui_sf_box.x + ui_sf_box.w : is->width;
- 
+-
 -    if (!window_title)
 -        window_title = input_filename;
 -    SDL_SetWindowTitle(window, window_title);
--
++    UiBarPl pl[UI_BAR_MAXEL];
++    int n, i, x0 = ui_sf_lift_px ? ui_sf_box.x : 0, x1 = ui_sf_lift_px ? ui_sf_box.x + ui_sf_box.w : is->width;
+ 
 -    SDL_SetWindowSize(window, w, h);
 -    SDL_SetWindowPosition(window, screen_left, screen_top);
 -    if (is_full_screen)
@@ -25647,7 +25696,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +25843,14 @@
+@@ -1456,9 +25892,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -25662,7 +25711,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +25859,20 @@
+@@ -1467,6 +25908,20 @@
      }
  }
  
@@ -25683,22 +25732,21 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +25900,11 @@
+@@ -1494,9 +25949,10 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
 -    double volume_level = is->audio_volume ? (20 * log(is->audio_volume / (double)SDL_MIX_MAXVOLUME) / log(10)) : -1000.0;
 -    int new_volume = lrint(SDL_MIX_MAXVOLUME * pow(10.0, (volume_level + sign * step) / 20.0));
 -    is->audio_volume = av_clip(is->audio_volume == new_volume ? (is->audio_volume + sign) : new_volume, 0, SDL_MIX_MAXVOLUME);
-+    /* Linear steps of 2 on ffplay's native 0-128 scale (step is not used) */
-+    (void)step;
-+    is->audio_volume = av_clip(is->audio_volume + sign * cfg_vol_step, 0, SDL_MIX_MAXVOLUME);
++    (void)step;                                 /* v110: one step of ui_vol_lv */
++    is->audio_volume = ui_vol_move(is->audio_volume, sign);
 +    if (sign > 0)
 +        is->muted = 0;
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +25989,7 @@
+@@ -1581,7 +26037,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -25707,7 +25755,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +26007,12 @@
+@@ -1599,9 +26055,12 @@
              if (is->paused)
                  goto display;
  
@@ -25721,7 +25769,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +26031,7 @@
+@@ -1620,7 +26079,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -25730,7 +25778,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1638,10 +26049,10 @@
+@@ -1638,10 +26097,10 @@
                          sp2 = NULL;
  
                      if (sp->serial != is->subtitleq.serial
@@ -25744,7 +25792,7 @@
                              int i;
                              for (i = 0; i < sp->sub.num_rects; i++) {
                                  AVSubtitleRect *sub_rect = sp->sub.rects[i];
-@@ -1757,6 +26168,30 @@
+@@ -1757,6 +26216,30 @@
      return 0;
  }
  
@@ -25775,7 +25823,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +26207,11 @@
+@@ -1772,6 +26255,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -25787,7 +25835,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2031,6 +26471,7 @@
+@@ -2031,6 +26519,7 @@
      int last_serial = -1;
      int reconfigure;
      int got_frame = 0;
@@ -25795,7 +25843,7 @@
      AVRational tb;
      int ret = 0;
  
-@@ -2041,15 +26482,27 @@
+@@ -2041,15 +26530,27 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -25826,7 +25874,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,11 +26520,50 @@
+@@ -2067,11 +26568,50 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -25880,7 +25928,7 @@
                  goto the_end;
  
              while ((ret = av_buffersink_get_frame_flags(is->out_audio_filter, frame, 0)) >= 0) {
-@@ -2081,6 +26573,12 @@
+@@ -2081,6 +26621,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -25893,7 +25941,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2231,7 +26729,7 @@
+@@ -2231,7 +26777,7 @@
  
          pts = 0;
  
@@ -25902,7 +25950,7 @@
              if (sp->sub.pts != AV_NOPTS_VALUE)
                  pts = sp->sub.pts / (double)AV_TIME_BASE;
              sp->pts = pts;
-@@ -2410,9 +26908,10 @@
+@@ -2410,9 +26956,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -25914,7 +25962,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +26929,7 @@
+@@ -2430,7 +26977,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -25923,7 +25971,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2442,8 +26941,7 @@
+@@ -2442,8 +26989,7 @@
                 is->audio_buf = NULL;
                 is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
             } else {
@@ -25933,7 +25981,7 @@
                 is->audio_buf_size = audio_size;
             }
             is->audio_buf_index = 0;
-@@ -2451,12 +26949,24 @@
+@@ -2451,12 +26997,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -25960,7 +26008,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +26975,8 @@
+@@ -2465,7 +27023,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -25970,7 +26018,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +27180,8 @@
+@@ -2669,7 +27228,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -25980,7 +26028,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +27246,48 @@
+@@ -2734,6 +27294,48 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -26029,7 +26077,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +27403,7 @@
+@@ -2849,6 +27451,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -26037,7 +26085,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +27501,10 @@
+@@ -2946,6 +27549,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -26048,7 +26096,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +27524,19 @@
+@@ -2965,6 +27572,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -26068,7 +26116,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +27572,14 @@
+@@ -3000,8 +27620,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -26085,7 +26133,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +27635,11 @@
+@@ -3057,6 +27683,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -26097,7 +26145,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3065,6 +27648,155 @@
+@@ -3065,6 +27696,155 @@
      return 0;
  }
  
@@ -26253,11 +26301,13 @@
  static VideoState *stream_open(const char *filename,
                                 const AVInputFormat *iformat)
  {
-@@ -3111,8 +27843,17 @@
+@@ -3110,9 +27890,18 @@
+     if (startup_volume > 100)
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
-     startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
+-    startup_volume = av_clip(SDL_MIX_MAXVOLUME * startup_volume / 100, 0, SDL_MIX_MAXVOLUME);
 -    is->audio_volume = startup_volume;
++    startup_volume = ui_vol_lv[ui_vol_step_of(SDL_MIX_MAXVOLUME * startup_volume / 100)];
 +    is->audio_volume = volume_load(startup_volume);
      is->muted = 0;
 +    is->play_speed = ui_tab_speed();            /* v93: the speed of the tab it opens in */
@@ -26272,7 +26322,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3121,10 +27862,11 @@
+@@ -3121,10 +27910,11 @@
          stream_close(is);
          return NULL;
      }
@@ -26285,7 +26335,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +27945,83 @@
+@@ -3203,13 +27993,83 @@
  }
  
  
@@ -26371,7 +26421,7 @@
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +28033,8610 @@
+@@ -3221,24 +28081,8610 @@
      }
  }
  
@@ -26737,7 +26787,7 @@
 +            ui_mpris_seek_to(is, n / 1e6);
 +    } else if (sscanf(line, "vol %lf", &f) == 1) {
 +        if (is) {
-+            is->audio_volume = av_clip((int)(f * SDL_MIX_MAXVOLUME + 0.5), 0, SDL_MIX_MAXVOLUME);
++            is->audio_volume = ui_vol_at(av_clipd(f, 0.0, 1.0));
 +            is->muted = 0;
 +        }
 +    } else if (sscanf(line, "shuffle %lld", &n) == 1) {
@@ -26816,7 +26866,7 @@
 +    if (vol != last_vol) {
 +        last_vol = vol;
 +        if (vol >= 0)
-+            ui_mpris_put("vol\t%.3f\n", vol / (double)SDL_MIX_MAXVOLUME);
++            ui_mpris_put("vol\t%.3f\n", ui_vol_frac(vol));
 +    }
 +    if (q_shuffle != last_shuffle) {
 +        last_shuffle = q_shuffle;
@@ -34985,7 +35035,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +36664,5431 @@
+@@ -3266,6 +36712,5429 @@
  }
  
  /* handle an event sent by the GUI */
@@ -36275,7 +36325,7 @@
 +    if (t->pip_seeking)
 +        frac = p->seek_f;                       /* the bar is filled to where the mouse has taken it, not to where the clock still is */
 +    if (is)
-+        vfrac = is->muted ? 0.0 : is->audio_volume / (double)SDL_MIX_MAXVOLUME;
++        vfrac = is->muted ? 0.0 : ui_vol_frac(is->audio_volume);
 +    if (t->pip_in)
 +        hot = ui_pip_zone(w, h, t->pip_mx, t->pip_my);
 +    if (t->pip_seeking)
@@ -36323,7 +36373,7 @@
 +            SDL_RenderFillRect(renderer, &b1);
 +            SDL_RenderFillRect(renderer, &b2);
 +        }
-+        ui_vol_anim(68, 20, 0.85, is && !is->muted ? is->audio_volume / 128.0 : 0, hot == 2 ? a : (int)(a * 0.8));
++        ui_vol_anim(68, 20, 0.85, is && !is->muted ? ui_vol_frac(is->audio_volume) : 0, hot == 2 ? a : (int)(a * 0.8));
 +        {                                                /* back to the tab: the window with an arrow out of it */
 +            double bx = w - 68, by = 20;
 +
@@ -36361,7 +36411,7 @@
 +            tk = hot == 6 ? 6 : 4;
 +            tr.y = L.ty - tk / 2;
 +            tr.h = tk;
-+            ui_vol_anim(L.vx0 - 15, L.ty, 0.75, is && !is->muted ? is->audio_volume / 128.0 : 0, hot == 7 ? a : (int)(a * 0.8));
++            ui_vol_anim(L.vx0 - 15, L.ty, 0.75, is && !is->muted ? ui_vol_frac(is->audio_volume) : 0, hot == 7 ? a : (int)(a * 0.8));
 +            SDL_SetRenderDrawColor(renderer, 255, 255, 255, (int)(75 * al));
 +            ui_pill(&tr);
 +            if (vd > 0) {
@@ -36631,7 +36681,7 @@
 +        return;
 +    ui_pip_lay(w, h, &L);
 +    f = av_clipd((x - L.vx0) / (double)FFMAX(L.vw, 1), 0.0, 1.0);
-+    is->audio_volume = av_clip((int)(f * SDL_MIX_MAXVOLUME / cfg_vol_step + 0.5) * cfg_vol_step, 0, SDL_MIX_MAXVOLUME);
++    is->audio_volume = ui_vol_at(f);
 +    if (is->audio_volume > 0)
 +        is->muted = 0;
 +}
@@ -36942,10 +36992,8 @@
 +                p->ftouch = now;
 +            }
 +        } else if (is && ay != 0.0) {           /* a video: the wheel is the volume */
-+            int steps = FFMAX((int)floor(FFABS(ay) + 0.5), 1), k;
-+
-+            for (k = 0; k < steps; k++)
-+                update_volume(is, ay > 0.0 ? -1 : 1, SDL_VOLUME_STEP);      /* v100n: a swipe up = louder, as in the main window */
++            for (int k = ui_vol_wheel(ay); k; k += k > 0 ? -1 : 1)
++                update_volume(is, k > 0 ? -1 : 1, SDL_VOLUME_STEP);         /* v100n: a swipe up = louder, as in the main window */
 +        }
 +        break;
 +    }
@@ -38214,7 +38262,7 @@
 +
 +                    ui_tip(&tr, tt->is->muted ? "Unmute tab" : "Mute tab");
 +                }
-+                ui_vol_anim(tx + 15 + ui_bnudge(UI_BN_TAB + (i & 31) * 3, hk), cy, 0.7, tt->is->muted ? 0 : tt->is->audio_volume / 128.0, hk ? 255 : tt->is->muted ? 235 : (active || over) ? 190 : 130);
++                ui_vol_anim(tx + 15 + ui_bnudge(UI_BN_TAB + (i & 31) * 3, hk), cy, 0.7, tt->is->muted ? 0 : ui_vol_frac(tt->is->audio_volume), hk ? 255 : tt->is->muted ? 235 : (active || over) ? 190 : 130);
 +            }
 +            if (pipv) {                         /* v95: the PiP sign: pink while the tab is in its own window; a click takes it out or brings it back */
 +                int hp = over && kind == 5, cxp = px1 - 11;
@@ -39099,7 +39147,7 @@
 +            over = SDL_PointInRect(&m, &spk);
 +            nx = sx + ui_nudge(&nud[i][1], over, dt);
 +            ui_fan(sx, by, UI_TG_BTN, 0, 6.28318531, 28, 0, 0, 0, 150);
-+            ui_vol_anim(nx, by, 0.75, is->muted ? 0 : is->audio_volume / 128.0, over ? 255 : 200);
++            ui_vol_anim(nx, by, 0.75, is->muted ? 0 : ui_vol_frac(is->audio_volume), over ? 255 : 200);
 +        }
 +    }
 +    ui_tg_hit[i].slot = slot;
@@ -40417,7 +40465,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +42097,124 @@
+@@ -3274,86 +42143,124 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -40592,7 +40640,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +42231,86 @@
+@@ -3370,40 +42277,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -40691,7 +40739,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +42347,23 @@
+@@ -3440,9 +42393,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -40715,7 +40763,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +42373,32 @@
+@@ -3452,9 +42419,32 @@
              }
              break;
          case SDL_QUIT:
@@ -40749,7 +40797,7 @@
          default:
              break;
          }
-@@ -3524,17 +42468,70 @@
+@@ -3524,17 +42514,70 @@
      return 0;
  }
  
@@ -40827,7 +40875,7 @@
  
      return 0;
  }
-@@ -3678,13 +42675,7 @@
+@@ -3678,13 +42721,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -40842,7 +40890,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +42691,35 @@
+@@ -3700,13 +42737,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -40879,7 +40927,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +42730,156 @@
+@@ -3717,40 +42776,156 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif

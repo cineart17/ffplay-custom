@@ -1,5 +1,12 @@
 # Changelog
 
+## v110
+
+- Volume now moves in 14 steps (shown 0 to 14) that sound about even, instead of 64 linear presses.
+- Bars, dragging, wheel, swipes, the system media controls and `-volume` use the same steps.
+- Touchpad swipes on the music screen and picture in picture add up to whole steps.
+- The "Volume step" preference is gone from the Preferences page.
+
 ## v109
 
 - Tab grid: every open tab at once, from the new title bar button or Ctrl+G. Tiles take the shape of their video and reflow as tabs open, close and move.
