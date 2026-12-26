@@ -2,6 +2,7 @@
 
 ## v107b
 
+- v108c: ReCap shows real cover art and video frames, saved as small thumbnails; Clear history removes them.
 - v108b: ReCap button in the title bar, two-line songs, Recently played, artist cards and artist pages, tap to play; ReCap works on the idle screen and leaves the tabs clickable.
 - v108a: ReCap screen (Ctrl+R): Week, Month, Year and All time, totals, top songs and artists, featured artists credited.
 - v108: ReCap foundation: a local listening log, with Record listening history and Clear in Preferences.
