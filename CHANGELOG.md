@@ -1,5 +1,9 @@
 # Changelog
 
+## v110b1
+
+- Tab grid: dragging a tile near the edge scrolls the grid.
+
 ## v110b
 
 - Tab grid: drag a tile to rearrange; the tab strip follows.

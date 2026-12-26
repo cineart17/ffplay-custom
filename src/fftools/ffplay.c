@@ -40669,6 +40669,8 @@ static struct { int n, w, h, dir; double ratio[UI_TG_MAX]; UiTgRect out[UI_TG_MA
                 UiTgSplit split; int slot[UI_TG_MAX]; } ui_tg_last;
 /* v110b */
 #define UI_TG_SLACK   6                 /* a press becomes a drag after this many pixels */
+#define UI_TG_AUTO_EDGE  48             /* v110b1: a dragged tile this near the edge scrolls the grid */
+#define UI_TG_AUTO_SPEED 900.0          /* pixels a second at the very edge */
 #define UI_TG_GRIP    6                 /* half the width that takes hold of a divider */
 static struct { int on, n, slot[UI_TG_MAX]; UiTgSplit s; } ui_tg_lock;            /* cuts that were dragged */
 static struct { int kind, moved, slot, cut, x0, y0, dx, dy; int64_t swapped; } ui_tg_drag;   /* kind 1 = tile, 2 = divider */
@@ -41007,6 +41009,15 @@ static void ui_tg_draw(int ww, int wh)
     ui_tg_scroll = av_clipd(ui_tg_scroll, 0, ui_tg_max);
     ui_tg_shown += (ui_tg_scroll - ui_tg_shown) * (1 - exp(-dt * 16));
 
+    if (ui_tg_drag.kind == 1 && ui_tg_drag.moved && ui_tg_used) {       /* v110b1 */
+        int mx, my;
+        double at, len = ui_tg_used == 2 ? area.w : area.h, v;
+
+        SDL_GetMouseState(&mx, &my);
+        at = ui_tg_used == 2 ? mx - area.x : my - area.y;
+        v = at < UI_TG_AUTO_EDGE ? at - UI_TG_AUTO_EDGE : at > len - UI_TG_AUTO_EDGE ? at - (len - UI_TG_AUTO_EDGE) : 0;
+        ui_tg_scroll = av_clipd(ui_tg_scroll + av_clipd(v / UI_TG_AUTO_EDGE, -1, 1) * UI_TG_AUTO_SPEED * dt, 0, ui_tg_max);
+    }
     SDL_GetMouseState(&m.x, &m.y);
     {
         int c = ui_tg_drag.kind == 2 ? ui_tg_drag.cut : !ui_tg_drag.kind && SDL_GetMouseFocus() == cur_tab->window ?
@@ -41053,6 +41064,21 @@ static void ui_tg_draw(int ww, int wh)
         ui_tg_an[key].now.x = tile.x - area.x + (ui_tg_used == 2 ? ui_tg_shown : 0);     /* on release it eases from here */
         ui_tg_an[key].now.y = tile.y - area.y + (ui_tg_used == 1 ? ui_tg_shown : 0);
         ui_tg_an[key].to.w = -1;
+        {                                           /* v110b1: over the middle of another tile: take its place */
+            SDL_Point p = { mx, my };
+            int k;
+
+            for (k = 0; ui_tg_drag.slot >= 0 && SDL_PointInRect(&p, &area) && now - ui_tg_drag.swapped > UI_TG_EASE &&
+                        k < ui_tg_nhit; k++) {
+                SDL_Rect r = ui_tg_hit[k].tile, mid = { r.x + r.w / 4, r.y + r.h / 4, r.w / 2, r.h / 2 };
+                int other = ui_tg_hit[k].slot;
+
+                if (other >= 0 && other != ui_tg_drag.slot && SDL_PointInRect(&p, &mid)) {
+                    ui_tg_reorder(ui_tg_drag.slot, other);
+                    ui_tg_drag.swapped = now;
+                }
+            }
+        }
     }
     SDL_RenderSetClipRect(renderer, NULL);
     for (i = 0; i < UI_TG_MAX + 1; i++) {           /* a slot that is free again starts afresh */
@@ -41112,18 +41138,6 @@ static int ui_tg_event(VideoState *is, SDL_Event *e)
                     }
                     ui_tg_cut_to(&ui_tg_lock.s, ui_tg_drag.cut, f, ui_tg_last.w, ui_tg_last.h);
                     ui_tg_dirty = 1;
-                } else if (ui_tg_drag.moved && ui_tg_drag.kind == 1 && ui_tg_drag.slot >= 0 &&
-                           av_gettime_relative() - ui_tg_drag.swapped > UI_TG_EASE) {
-                    for (i = 0; i < ui_tg_nhit; i++) {
-                        SDL_Rect r = ui_tg_hit[i].tile, mid = { r.x + r.w / 4, r.y + r.h / 4, r.w / 2, r.h / 2 };
-                        int slot = ui_tg_hit[i].slot;
-
-                        if (slot >= 0 && slot != ui_tg_drag.slot && SDL_PointInRect(&p, &mid)) {
-                            ui_tg_reorder(ui_tg_drag.slot, slot);
-                            ui_tg_drag.swapped = av_gettime_relative();
-                            break;
-                        }
-                    }
                 }
             } else if (up) {
                 int slot = ui_tg_drag.slot, click = ui_tg_drag.kind == 1 && !ui_tg_drag.moved;
