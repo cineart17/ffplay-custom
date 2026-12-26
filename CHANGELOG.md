@@ -2,6 +2,7 @@
 
 ## v107b
 
+- v108a: ReCap screen (Ctrl+R): Week, Month, Year and All time, totals, top songs and artists, featured artists credited.
 - v108: ReCap foundation: a local listening log, with Record listening history and Clear in Preferences.
 - The right-click menu of the large tile is no longer covered by the seek and volume bar.
 
