@@ -1,5 +1,11 @@
 # Changelog
 
+## v108d
+
+- ReCap: opening it no longer stops counting what is playing; the whole play is logged when it ends.
+- ReCap: better credits (track numbers, long dashes, "with", "A & B", version notes, "Official Video" without brackets).
+- ReCap: accents are ignored in names, copies of a song share their artists, and tabs playing at once count the time once.
+
 ## v107b
 
 - v108c: ReCap shows real cover art and video frames, saved as small thumbnails; Clear history removes them.
