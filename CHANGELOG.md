@@ -1,5 +1,10 @@
 # Changelog
 
+## v108f
+
+- ReCap charts: main-artist pie, listening clock, plays over time, and a 16-week heatmap with the longest and current streak. Hovering shows the figure beside the chart's title.
+- ReCap: Edit credits, from the pencil on a song row or a right-click on any song. Saved in recap_fixes.tsv, applied last; Reset removes a fix. Media files are not changed.
+
 ## v108e
 
 - ReCap marks: "Count in ReCap" and "Don't count in ReCap" on a folder in the file picker and in the large-tile menu. A mark set by hand always wins.
