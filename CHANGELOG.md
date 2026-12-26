@@ -1,5 +1,11 @@
 # Changelog
 
+## v110b
+
+- Tab grid: drag a tile to rearrange; the tab strip follows.
+- Tab grid: drag the gap between tiles to resize (first screen). Double click a gap to reset.
+- Tab grid: a tile now opens when the mouse button is released.
+
 ## v110
 
 - Volume now moves in 14 steps (shown 0 to 14) that sound about even, instead of 64 linear presses.
