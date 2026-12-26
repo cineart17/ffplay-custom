@@ -1,5 +1,15 @@
 # Changelog
 
+## v108e
+
+- ReCap marks: "Count in ReCap" and "Don't count in ReCap" on a folder in the file picker and in the large-tile menu. A mark set by hand always wins.
+- Preferences > General: "Folders that count" (list, add, remove) and "Open ReCap".
+- ReCap: "Your channels" cards under Everything, with views instead of plays.
+- ReCap: "Song on repeat" headline for the top song, when it was played more than once.
+- ReCap: music or video icon on cover thumbnails.
+- ReCap: dark text on a light Solid fill.
+- ReCap: screen sizes moved into named constants, ready for UI scale.
+
 ## v108d
 
 - ReCap: opening it no longer stops counting what is playing; the whole play is logged when it ends.
