@@ -1,5 +1,12 @@
 # Changelog
 
+## v109
+
+- Tab grid: every open tab at once, from the new title bar button or Ctrl+G. Tiles take the shape of their video and reflow as tabs open, close and move.
+- Too many tabs to fit: the grid scrolls down or right, whichever leaves less blank space. A choice at the top right fixes the direction (grid_scroll in settings.conf).
+- On a tile: click to go to the tab, hover for close and mute. A last tile opens a new tab.
+- Songs show their cover art; the music screen in tiles comes in v109b.
+
 ## v108f
 
 - ReCap charts: main-artist pie, listening clock, plays over time, and a 16-week heatmap with the longest and current streak. Hovering shows the figure beside the chart's title.
