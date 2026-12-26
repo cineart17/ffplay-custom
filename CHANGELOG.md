@@ -2,6 +2,7 @@
 
 ## v107b
 
+- v108: ReCap foundation: a local listening log, with Record listening history and Clear in Preferences.
 - The right-click menu of the large tile is no longer covered by the seek and volume bar.
 
 ## v107

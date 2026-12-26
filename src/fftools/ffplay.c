@@ -527,6 +527,9 @@ static int ui_tab_left = 0;                     /* v87: how event_loop was left 
 static void ui_tab_close_cur(void);
 static void ui_tab_destroy(int slot);           /* v97 */
 static void ui_tab_request(int slot);           /* v89: the menu code is above the tab code */
+static void ui_rc_flush_all(void);              /* v108 */
+static void ui_rc_end(int slot);
+static void ui_rc_clear(void);
 static void ui_bg_tick(void);                   /* v94: the tabs in the background (the loops are above the tab code) */
 static int  ui_resume_has(const char *path);   /* v94b */
 static void ui_rp_draw(VideoState *is);        /* v94b: the resume prompt */
@@ -1727,6 +1730,7 @@ static int     cfg_tv_list = 0;             /* v74: the small tiles: 0 = Grid vi
 static int     cfg_pk_grid = 0, cfg_pk_sort = 0, cfg_pk_desc = 0, cfg_pk_thumbs = 1;      /* picker view and order; all of them are saved between runs */
 static int     cfg_picker = 1;              /* 1 = our own file picker, 0 = the system's dialog (zenity) (v44) */
 static int     cfg_remember_recent = 1;     /* v103z9 */
+static int     cfg_rc_rec = 1;              /* v108: Record listening history */
 static int     cfg_privacy_button = 0;      /* v103z9: the Clear rows have nothing to keep */
 static int     cfg_exact_seek = 1;          /* 1 = in a file with close key frames the Left/Right steps land exactly on their time (v41) */
 #define UI_ACCENT_DEF 0xE8488C          /* v82: the accent a new settings file starts with (Hot Pink); a saved bar_color is kept */
@@ -2016,6 +2020,10 @@ static const Setting settings_table[] = {
     { "clear_recents", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Recent files and folders", SC_GENERAL, 34 },
     { "clear_resume", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Resume positions", SC_GENERAL, 35 },
     { "clear_covers", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Cached covers", SC_GENERAL, 36 },
+    { "recap_record", ST_BOOL, &cfg_rc_rec, 1, 0, 1, 0,
+      "v108: 1 = plays are logged on this computer for ReCap, 0 = nothing is logged",
+      "Record listening history", SC_GENERAL, 37 },
+    { "clear_recap", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Listening history", SC_GENERAL, 38 },
 };
 #define SETTINGS_N ((int)FF_ARRAY_ELEMS(settings_table))
 
@@ -2455,6 +2463,7 @@ static void ui_pick_close(void);                /* v103z9 */
 static void ui_covers_clear(void);
 static void do_exit(VideoState *is)
 {
+    ui_rc_flush_all();                  /* v108: what is playing counts too */
     ui_pick_close();
     ui_covers_clear();
     ui_th_stop();
@@ -6979,7 +6988,7 @@ static void ui_blobs(void)
 }
 
 /* ----- the Preferences panel ----- */
-#define UI_PREF_ROWS 37                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
+#define UI_PREF_ROWS 39                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
 #define UI_ROW_BAR 13                   /* v84: the row that is the control bar editor */
 static int ui_be_height(int qw);
 #define UI_PREF_SHOWN 7                 /* v83: the rows of the page that show at the full size (the page scrolls when it has more) */
@@ -7144,7 +7153,7 @@ static const char *ui_pref_name[UI_PREF_ROWS] = {
     "Continue in PiP when closing a tab"                                                              /* v97 */,
     [24] = "Subtitle text size", [25] = "Subtitle background", [26] = "Subtitle position", [27] = "Subtitle text colour", [28] = "Load subtitle files found beside videos",
     [29] = "Subtitle background opacity", [30] = "Subtitle font", [31] = "Bold subtitles", [32] = "Subtitle outline",
-    [33] = "Remember recent files", [34] = "Recent files and folders", [35] = "Resume positions", [36] = "Cached covers"
+    [33] = "Remember recent files", [34] = "Recent files and folders", [35] = "Resume positions", [36] = "Cached covers", [37] = "Record listening history", [38] = "Listening history"
 };
 
 /* v97: the line under the name of a row: what it does, in a few plain words (by row number, "" = none). It shows when the panel
@@ -7178,13 +7187,17 @@ static const char *const ui_pref_hint[UI_PREF_ROWS] = {
     [33] = "Off: nothing new is added to the recent lists.",
     [34] = "Empties the recent files and recent folders lists.",
     [35] = "Forgets where every file was left.",
-    [36] = "Deletes the artwork saved for the system's media controls."
+    [36] = "Deletes the artwork saved for the system's media controls.",
+    [37] = "Logs plays for ReCap. Kept on this computer only.",
+    [38] = "Erases the listening history that ReCap uses."
 };
 /* v103q: the pages are cards of rows. A row that starts a card has a title here (NULL = it goes on in the same card) */
 #define UI_PG_GRP 34                    /* room for the title of a card */
 #define UI_CARD_OUT 12                  /* how far a card reaches outside the margin of its rows */
 static const char *ui_pg_head(int row)
 {
+    if (row == 37)
+        return "ReCap";
     switch (row) {
     case 1:  return "Window";
     case 6:  return "Mouse and touchpad";
@@ -7410,6 +7423,13 @@ static int ui_pref_choices(int row, const char *names[10], char store[10][32], i
         n = 2;
         *sel = cfg_remember_recent ? 1 : 0;
         break;
+    case 38:                                    /* v108: Record listening history */
+        snprintf(store[0], 20, "Off");
+        snprintf(store[1], 20, "On");
+        n = 2;
+        *sel = cfg_rc_rec ? 1 : 0;
+        break;
+    case 39:
     case 35:                                    /* v103z9: the Clear buttons */
     case 36:
     case 37:
@@ -7607,6 +7627,8 @@ static void ui_pref_choose(int row, int idx)
     case 35: ui_privacy_clear(0); break;
     case 36: ui_privacy_clear(1); break;
     case 37: ui_privacy_clear(2); break;
+    case 38: cfg_rc_rec = idx != 0; break;          /* v108 */
+    case 39: ui_privacy_clear(3); break;
     case 25: break;                                     /* v100m: Subtitle text size is a slider now */
     case 26: cfg_sub_back = idx; break;
     case 27: cfg_sub_pos = idx; break;
@@ -7851,7 +7873,9 @@ static const char *const ui_pref_keys[UI_PREF_ROWS] = {
     [29] = "subtitle caption background box opacity transparency", [30] = "subtitle caption font typeface serif mono sans",
     [31] = "subtitle caption bold weight", [32] = "subtitle caption outline border shadow",
     [33] = "privacy recent history remember files folders", [34] = "privacy clear delete recent history files folders places",
-    [35] = "privacy clear delete resume positions history", [36] = "privacy clear delete cached covers artwork cache"
+    [35] = "privacy clear delete resume positions history", [36] = "privacy clear delete cached covers artwork cache",
+    [37] = "recap record listening history privacy log",
+    [38] = "recap clear listening history privacy erase",
 };
 
 static int ui_ps_active(void)                   /* search is on: the box has the focus or something is typed */
@@ -10365,7 +10389,8 @@ static void ui_prefs_draw(void)
                                                UI_IC_POWER, UI_IC_MOON, UI_IC_PIP, UI_IC_PIP,
     [24] = UI_IC_EXPAND, [25] = UI_IC_DROP, [26] = UI_IC_VIDEO, [27] = UI_IC_DROP, [28] = UI_IC_FILE,
     [29] = UI_IC_DROP, [30] = UI_IC_TSIZE, [31] = UI_IC_TSIZE, [32] = UI_IC_SUBS,
-    [33] = UI_IC_CLOCK, [34] = UI_IC_TRASH, [35] = UI_IC_TRASH, [36] = UI_IC_TRASH
+    [33] = UI_IC_CLOCK, [34] = UI_IC_TRASH, [35] = UI_IC_TRASH, [36] = UI_IC_TRASH,
+    [37] = UI_IC_CLOCK, [38] = UI_IC_TRASH
 };       /* v96b: the three tab defaults */    /* v96: row 15 (Home button) is the house */
         double hv;
         int nudge, gr;
@@ -33993,6 +34018,138 @@ static int ui_tx_event(VideoState *is, SDL_Event *ev)
     return used;
 }
 
+/* ----- v108: ReCap log. One line per counted play in ~/.config/ffplay-custom/recap.tsv, local only ----- */
+typedef struct UiRcPlay {
+    const VideoState *is;               /* only compared, never read through */
+    char path[PATH_MAX + 1];
+    char tag[4][256];                   /* title, artist, album artist, album (raw) */
+    double secs, dur, clock;
+    int64_t last, ended;                /* last tick (us), and wall time of the last counted moment (s) */
+    int ready, video;
+} UiRcPlay;
+static UiRcPlay ui_rc[UI_TAB_MAX];
+
+static void ui_rc_file(char *out, size_t size)
+{
+    const char *home = getenv("HOME");
+
+    snprintf(out, size, "%s/.config/ffplay-custom/recap.tsv", home ? home : "/tmp");
+}
+
+static void ui_rc_field(FILE *f, const char *v)
+{
+    for (; *v; v++)
+        fputc(*v == '\t' || *v == '\n' || *v == '\r' ? ' ' : *v, f);
+    fputc('\t', f);
+}
+
+static void ui_rc_flush(UiRcPlay *p)    /* write the play if it counts, then forget it */
+{
+    double need = p->dur > 0.0 ? FFMIN(30.0, p->dur / 2.0) : 30.0;
+    char name[PATH_MAX + 64];
+    FILE *f;
+    int i;
+
+    if (p->is && cfg_rc_rec && p->secs >= need) {
+        ui_rc_file(name, sizeof(name));
+        if ((f = fopen(name, "a"))) {
+            fprintf(f, "%"PRId64"\t", p->ended);
+            ui_rc_field(f, p->path);
+            for (i = 0; i < 4; i++)
+                ui_rc_field(f, p->tag[i]);
+            fprintf(f, "%.0f\t%.0f\t%s\t\n", p->secs, p->dur, p->video ? "video" : "audio");
+            fclose(f);
+        }
+    }
+    memset(p, 0, sizeof(*p));
+}
+
+static void ui_rc_flush_all(void)
+{
+    int i;
+
+    for (i = 0; i < UI_TAB_MAX; i++)
+        ui_rc_flush(&ui_rc[i]);
+}
+
+static void ui_rc_end(int slot)          /* the item in this tab is over */
+{
+    ui_rc_flush(&ui_rc[slot]);
+}
+
+static void ui_rc_clear(void)
+{
+    char name[PATH_MAX + 64];
+
+    memset(ui_rc, 0, sizeof(ui_rc));    /* what is playing now starts counting again from here */
+    ui_rc_file(name, sizeof(name));
+    remove(name);
+}
+
+static void ui_rc_tick(void)            /* every tab, front and background */
+{
+    static const char *const key[4] = { "title", "artist", "album_artist", "album" };
+    int64_t now = av_gettime_relative();
+    int i, k;
+
+    for (i = 0; i < UI_TAB_MAX; i++) {
+        VideoState *is = ui_tabs[i].is;
+        UiRcPlay *p = &ui_rc[i];
+        char full[PATH_MAX + 1];
+        const char *path;
+        double pos, dt;
+
+        if (!cfg_rc_rec) {
+            memset(p, 0, sizeof(*p));
+            continue;
+        }
+        if (!is || !is->filename || !strcmp(is->filename, "-") || !strncmp(is->filename, "pipe:", 5)) {
+            ui_rc_flush(p);
+            continue;
+        }
+        path = !strstr(is->filename, "://") && realpath(is->filename, full) ? full : is->filename;
+        if (p->is != is || strcmp(p->path, path)) {
+            ui_rc_flush(p);
+            if (ui_path_hidden(is->filename))
+                continue;
+            p->is = is;
+            p->last = now;
+            p->clock = NAN;
+            snprintf(p->path, sizeof(p->path), "%s", path);
+        }
+        dt = FFMIN((now - p->last) / 1000000.0, 1.0);
+        p->last = now;
+        if (!is->ic || (!is->audio_st && !is->video_st))
+            continue;                   /* still opening */
+        if (!p->ready) {
+            p->ready = 1;
+            p->video = ui_st_real_video(is);
+            p->dur = is->ic->duration > 0 ? is->ic->duration / (double)AV_TIME_BASE : 0.0;
+            for (k = 0; k < 4; k++) {
+                AVDictionaryEntry *e = av_dict_get(is->ic->metadata, key[k], NULL, 0);
+                if (!e && is->audio_st)
+                    e = av_dict_get(is->audio_st->metadata, key[k], NULL, 0);
+                if (e)
+                    snprintf(p->tag[k], sizeof(p->tag[k]), "%s", e->value);
+            }
+        }
+        pos = get_master_clock(is);
+        if (isnan(pos))
+            continue;
+        if (p->dur > 6.0 && p->clock > p->dur - 3.0 && pos < 3.0) {     /* repeated: a new play */
+            UiRcPlay again = *p;
+            ui_rc_flush(p);
+            *p = again;
+            p->secs = 0.0;
+        }
+        if (!is->paused && !is->muted && pos != p->clock && !isnan(p->clock)) {
+            p->secs += dt;
+            p->ended = av_gettime() / 1000000;
+        }
+        p->clock = pos;
+    }
+}
+
 static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
     double remaining_time = 0.0;
     SDL_PumpEvents();
@@ -34011,6 +34168,7 @@ static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
         UI_TIMED(ui_sleep_tick(is));
         ui_pip_tick();                          /* v95: the PiP window of this tab */
         ui_bg_tick();                           /* v94: the tabs in the background */
+        UI_TIMED(ui_rc_tick());                 /* v108 */
         ui_miss_tick(is);                       /* v103z9 */
         ui_rp_tick(is);                         /* v94b: the resume prompt */
         UI_TIMED(ui_xfade_tick(is));
@@ -36742,6 +36900,9 @@ static void ui_privacy_clear(int what)
         ui_res_cleared = ui_stream_serial;      /* v103z10 */
         ui_res_write();
         ui_apl_say("Resume positions cleared");
+    } else if (what == 3) {
+        ui_rc_clear();
+        ui_apl_say("Listening history cleared");
     } else {
         ui_covers_clear();
         ui_apl_say("Cached covers cleared");
@@ -39574,6 +39735,7 @@ ui_run_stream:
                 continue;
             }
             cur_tab->is = NULL;
+            ui_rc_end((int)(cur_tab - ui_tabs));    /* v108 */
             if (ui_failed_is == me) {           /* v47: it could not be opened: it counts as skipped */
                 ui_failed_is = NULL;
                 ui_user_skip = 1;
