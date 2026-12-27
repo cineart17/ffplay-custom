@@ -1,5 +1,13 @@
 # Changelog
 
+## v110m
+
+- ReCap: Play ReCap puts up to 25 top songs of the period at the front of the queue, or adds them to the end; the rest of the queue stays.
+- ReCap: a countdown card asks first (Play now, Add to queue). Forgotten favourites use it too (Play now, Play next).
+- ReCap: arrows for climbed, dropped and new songs, listening personality, forgotten favourites.
+- ReCap: 14 badges with fun messages, on pop-up cards that can be turned off.
+- Pop-up cards pause their countdown while the mouse is on them.
+
 ## v110l
 
 - ReCap grows with the window: sizes and text scale up to fill it, and stay sharp.
