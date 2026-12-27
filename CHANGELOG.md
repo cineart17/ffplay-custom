@@ -1,5 +1,11 @@
 # Changelog
 
+## v110c
+
+- Next / previous at either end of the queue now shows a notice card; the current item keeps playing instead of the player closing.
+- A card names a queued file that was skipped because it can no longer be found.
+- Tab grid: song tiles show their own live music screen, with their own lyrics.
+
 ## v110b7
 
 - File picker: each tab has its own. It stays open on its tab while you use the others.

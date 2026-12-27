@@ -656,6 +656,13 @@ static int  ui_rp_mouse(VideoState *is, SDL_Event *ev);
 static int  ui_rp_key(VideoState *is, SDL_Event *ev);
 static void ui_rp_tick(VideoState *is);
 static void ui_un_draw(void);
+static int  ui_step_ok(int dir);                /* v110c: the notice card */
+static void ui_nt_say(const char *fmt, ...);
+static void ui_nt_draw(VideoState *is);
+static int  ui_nt_mouse(VideoState *is, SDL_Event *ev);
+static int64_t ui_nt_until = 0;
+#define UI_NT_USECS 3500000
+static int ui_ms_tile = 0;                      /* v110c: the music screen is being drawn into a grid tile */
 static int  ui_un_key(VideoState *is, SDL_Event *ev);
 static int  ui_un_mouse(VideoState *is, SDL_Event *ev);
 static void ui_resume_save(VideoState *is);     /* v94: resume per file */
@@ -4274,6 +4281,23 @@ static const void *volatile ui_ended_is = NULL;     /* v63: the stream that reac
 static int ui_file_missing(const char *path)
 {
     return path && path[0] && !strstr(path, "://") && strncmp(path, "pipe:", 5) && access(path, F_OK) != 0;
+}
+
+/* v110c: can next (dir 1) or previous (dir -1) go anywhere? If not, a card says why and the item keeps playing. */
+static int ui_step_ok(int dir)
+{
+    int i, there = 0;
+
+    if (dir > 0 && q_repeat == 1 && q_count > 0)
+        return 1;
+    for (i = q_pos + dir; i >= 0 && i < q_count; i += dir, there++)
+        if (!ui_file_missing(q_items[i]))
+            return 1;
+    if (there)
+        ui_nt_say(dir > 0 ? "The files ahead can\xe2\x80\x99t be found" : "The earlier files can\xe2\x80\x99t be found");
+    else
+        ui_nt_say(dir > 0 ? "Nothing to play next: end of the queue" : "Nothing to go back to: start of the queue");
+    return 0;
 }
 
 static int queue_next(void)
@@ -12308,6 +12332,7 @@ static void ui_glass_frame(VideoState *is)
     ui_ink_dark = 0;
     ui_rp_draw(is);                             /* v94b: the resume prompt */
     ui_un_draw();                               /* v103p: the undo card */
+    ui_nt_draw(is);
     ui_ink_dark = 0;
     if (!is)
         ui_drop_draw(ww, wh);                   /* v96b: only on the idle window */
@@ -17127,6 +17152,8 @@ static void ui_menu_action(VideoState *is, int item)
         return;
     case UI_ROW_PREV:
     case UI_ROW_NEXT:
+        if (!ui_step_ok(item == UI_ROW_PREV ? -1 : 1))
+            return;
         q_step = item == UI_ROW_PREV ? -1 : 1;
         ui_end_current(is);
         return;
@@ -17318,11 +17345,15 @@ static int ui_q_mouse(VideoState *is, SDL_Event *ev, int ww, int wh, int x, int 
     } else if (kind == UI_Q_SHUF) {
         queue_set_shuffle(!q_shuffle);
     } else if (kind == UI_Q_PREV) {
-        q_step = -1;                /* the main loop plays the item before this one */
-        ui_end_current(is);
+        if (ui_step_ok(-1)) {
+            q_step = -1;            /* the main loop plays the item before this one */
+            ui_end_current(is);
+        }
     } else if (kind == UI_Q_NEXT) {
-        q_step = 1;
-        ui_end_current(is);
+        if (ui_step_ok(1)) {
+            q_step = 1;
+            ui_end_current(is);
+        }
     } else if (kind == UI_Q_PLAY) {
         if (is)
             toggle_pause(is);
@@ -23874,15 +23905,15 @@ static int ui_qw_drag;
 /* v101l: how loud the sound being heard now is, 0 to 1 (quick to rise, slower to fall) */
 static double ui_wave_level(VideoState *is)
 {
-    static double lv;
-    static int64_t t0;
-    static VideoState *who;
+    static struct { double lv; int64_t t0; VideoState *who; } st[UI_TAB_MAX];    /* v110c: one per playing tile */
     int64_t now = av_gettime_relative();
-    double dt = av_clipd((now - t0) / 1e6, 0.0, 0.1), want = 0.0, sum = 0.0;
+    int slot = (int)(cur_tab - ui_tabs);
+    double *plv = &st[slot].lv, lv = *plv;
+    double dt = av_clipd((now - st[slot].t0) / 1e6, 0.0, 0.1), want = 0.0, sum = 0.0;
     int ch = is->audio_tgt.ch_layout.nb_channels, delay, i, start, n;
 
-    if (who != is) {
-        who = is;
+    if (st[slot].who != is) {
+        st[slot].who = is;
         lv = 0.0;
     }
     if (!is->paused && ch > 0 && is->audio_st) {
@@ -23898,8 +23929,9 @@ static double ui_wave_level(VideoState *is)
         }
         want = av_clipd(sqrt(sum / (n / 2)) * 3.2, 0.0, 1.0);
     }
-    t0 = now;
+    st[slot].t0 = now;
     lv += (want - lv) * (1.0 - exp(-dt * (want > lv ? 30.0 : 8.0)));
+    *plv = lv;
     return lv;
 }
 
@@ -24337,7 +24369,7 @@ static void ui_ms_draw(VideoState *is)
     tc = tall ? W / 2 : (right + W) / 2;
     tw = tall ? W - 48 : FFMAX(W - right - 40, 120);
     ty = tall ? card.y + card.h + 28 : cy + 16;
-    lybot = tall ? H - hh - 44 : H - 28;
+    lybot = tall && !ui_ms_tile ? H - hh - 44 : H - 28;
     sy = cy + side + (int)(26 * k);                 /* the seek line, and the buttons under it */
     by = sy + (int)(40 * k);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -24371,9 +24403,10 @@ static void ui_ms_draw(VideoState *is)
     ui_fit_text(sub, px * 3 / 5, tw);
     ui_label_c(tc, ty + px * 5 / 4, sub, px * 3 / 5, 255, 255, 255, 150);
     snprintf(sub, sizeof(sub), "Track %d of %d", q_pos + 1, q_count);    /* the lyrics go here in v100 */
-    ui_label_c(tc, ty + px * 3, sub, px / 2, 255, 255, 255, 90);
+    if (!(ui_ms_tile && tall))
+        ui_label_c(tc, ty + px * 3, sub, px / 2, 255, 255, 255, 90);
     if (!ui_ms_layer)
-    ui_ly_draw(is, tc, tw, ty + px * 4, lybot,      /* v100 */
+    ui_ly_draw(is, tc, tw, ty + (ui_ms_tile && tall ? px * 5 / 2 : px * 4), lybot,      /* v100 */
                now - ui_ms_seek_t < 700000 && dur > 0 ? ui_ms_seek_f * dur :
                pos - (is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time / (double)AV_TIME_BASE : 0),
                av_clip(H / 36, 15, 30));
@@ -24398,7 +24431,8 @@ static void ui_ms_draw(VideoState *is)
             SDL_RenderGetClipRect(renderer, &old);
             cut = (SDL_Rect){ card.x + card.w, 0, discr + 2, H };
             SDL_RenderSetClipRect(renderer, &cut);
-            ui_flow_disc(card.x + card.w, card.y + card.h / 2.0, discr, ang, 255, dpic, dcol);
+            ui_flow_disc(card.x + card.w, card.y + card.h / 2.0, discr,
+                         ui_ms_tile ? (isnan(pos) ? 0.0 : fmod(pos * 0.9, 6.28318531)) : ang, 255, dpic, dcol);
             SDL_RenderSetClipRect(renderer, clipped ? &old : NULL);
         }
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -24429,7 +24463,8 @@ static void ui_ms_draw(VideoState *is)
 
         ui_ms_wv = (SDL_Rect){ card.x, 0, card.w, hh };
         ui_ms_wv.y = tall ? H - hh - 24 : (card.y + card.h + H - hh) / 2;
-        ui_vwave(is, path, &ui_ms_wv, frac, 4, 8, 255, 1);
+        if (!(ui_ms_tile && tall))
+            ui_vwave(is, path, &ui_ms_wv, frac, 4, 8, 255, 1);
     }
 
     {   /* v101r: everything inside the seek line's width: speaker at its left end, queue at its right end, shuffle /
@@ -24466,12 +24501,13 @@ static void ui_ms_draw(VideoState *is)
 
         hov = ui_hov_x >= 0 && (ui_ms_in(&ui_ms_bt[3], ui_hov_x, ui_hov_y) ||
                                 (ui_ms_u > 0.5 && ui_ms_in(&ui_ms_vl, ui_hov_x, ui_hov_y)));
-        if (last_vol >= 0 && vol != last_vol)
+        if (!ui_ms_tile && last_vol >= 0 && vol != last_vol)
             vol_until = now + 1200000;                  /* the volume changed (keys, wheel): show the bar for a moment */
-        last_vol = vol;
+        if (!ui_ms_tile)
+            last_vol = vol;
         if (hov || ui_ms_drag == 2)
             vol_until = now + 900000;
-        want = now < vol_until;
+        want = !ui_ms_tile && now < vol_until;
         ui_ms_u += (want - ui_ms_u) * (1.0 - exp(-av_clipd((now - t_prev) / 1e6, 0, 0.1) * 16.0));
         if (fabs(want - ui_ms_u) < 0.01)
             ui_ms_u = want;
@@ -24523,7 +24559,7 @@ static void ui_ms_draw(VideoState *is)
         int rad = pad + 4;                              /* v101t: the same radius as the frame (card) around it */
 
         ui_ms_cov = r;
-        if (ui_pip_music_now(is) != ui_ms_was_pip) {
+        if (!ui_ms_tile && ui_pip_music_now(is) != ui_ms_was_pip) {
             if (ui_ms_was_pip)
                 ui_ms_grow_t = now;             /* v100j: back from PiP */
             ui_ms_was_pip = ui_pip_music_now(is);
@@ -24532,7 +24568,11 @@ static void ui_ms_draw(VideoState *is)
             ;
         } else {
             double g = ui_pip_music_now(is) ? 0.0 : av_clipd((now - ui_ms_grow_t) / 300000.0, 0.0, 1.0);
-            double ge = 1.0 - (1.0 - g) * (1.0 - g) * (1.0 - g), sc = 0.6 + 0.4 * ge;
+            double ge, sc;
+
+            if (ui_ms_tile)
+                g = 1.0;
+            ge = 1.0 - (1.0 - g) * (1.0 - g) * (1.0 - g), sc = 0.6 + 0.4 * ge;
 
             if (g < 1.0)                        /* v100j: the note tile of the PiP window, fading as the artwork grows */
                 ui_ms_pip_card(&r, rad, (int)(255 * (1.0 - ge)));
@@ -24841,7 +24881,7 @@ static int ui_ms_mouse1(VideoState *is, SDL_Event *ev)
             ui_sf_level(is, 2);                      /* v100f: on from the strip */
         else
             ui_tv_enter(is);
-    } else {
+    } else if (ui_step_ok(i ? 1 : -1)) {
         ui_user_skip = 1;
         q_step = i ? 1 : -1;
         ui_end_current(is);
@@ -25652,12 +25692,16 @@ static int ui_ctrl_click(VideoState *is, int x)
             continue;
         switch (pl[i].el.type) {
         case UB_PREV:
-            q_step = -1;                        /* the main loop plays the item before this one */
-            ui_end_current(is);
+            if (ui_step_ok(-1)) {
+                q_step = -1;                    /* the main loop plays the item before this one */
+                ui_end_current(is);
+            }
             break;
         case UB_NEXT:
-            q_step = 1;
-            ui_end_current(is);
+            if (ui_step_ok(1)) {
+                q_step = 1;
+                ui_end_current(is);
+            }
             break;
         case UB_PLAY:
             toggle_pause(is);
@@ -25795,6 +25839,7 @@ static void video_display(VideoState *is)
     ui_menu_draw();
     ui_rp_draw(is);                             /* v94b: the resume prompt */
     ui_un_draw();                               /* v103p: the undo card */
+    ui_nt_draw(is);
     ui_present();
 }
 
@@ -28441,19 +28486,23 @@ static void ui_mpris_command(VideoState *is, const char *line)
             ui_end_current(is);
         }
     } else if (!strcmp(line, "next")) {
-        q_step = 1;
-        if (is)
-            ui_end_current(is);
-        else if (q_count > 0)
+        if (is) {
+            if (ui_step_ok(1)) {
+                q_step = 1;
+                ui_end_current(is);
+            }
+        } else if (q_count > 0)
             q_forced = av_clip(q_pos + 1, 0, q_count - 1);
     } else if (!strcmp(line, "prev")) {
         if (is && ui_mpris_pos(is) > 3.0) {
             ui_mpris_seek_to(is, 0.0);      /* a few seconds in: back to the start of this item first */
         } else {
-            q_step = -1;
-            if (is)
-                ui_end_current(is);
-            else if (q_count > 0)
+            if (is) {
+                if (ui_step_ok(-1)) {
+                    q_step = -1;
+                    ui_end_current(is);
+                }
+            } else if (q_count > 0)
                 q_forced = av_clip(q_pos - 1, 0, q_count - 1);
         }
     } else if (sscanf(line, "seek %lld", &n) == 1) {
@@ -29025,7 +29074,8 @@ static void ui_apl_close(void)
 
 static int ui_apl_busy(void)
 {
-    return ui_apl_open || av_gettime_relative() < ui_apl_toast_until || av_gettime_relative() < ui_un_until + 100000;
+    return ui_apl_open || av_gettime_relative() < ui_apl_toast_until || av_gettime_relative() < ui_un_until + 100000 ||
+           av_gettime_relative() < ui_nt_until + 100000;
 }
 
 static int ui_apl_rows(void)                            /* rows on show: "New playlist..." and the playlists, at most UI_APL_VIS */
@@ -39815,6 +39865,9 @@ static void ui_bg_next(Tab *t)
         q_played[q_pos] = 1;
         q_forced = -1;
         if (ui_file_missing_now(q_items[q_pos])) {  /* deleted since it was queued: skip it */
+            const char *nm = strrchr(q_items[q_pos], '/');
+
+            ui_nt_say("File not found, skipped: %s", nm ? nm + 1 : q_items[q_pos]);
             ui_user_skip = 1;
             q_step = skip_dir;
             continue;
@@ -40885,6 +40938,10 @@ static int ui_tg_layout(const double *ratio, int n, double W, double H, int dir,
 #define UI_TG_EDGE    6                 /* v110b4: UI_TG_LABEL moved up, beside the gap */
 #define UI_TG_EASE    250000.0          /* micro-seconds */
 #define UI_TG_WHEEL   60.0              /* pixels a wheel notch scrolls */
+#define UI_TG_MS_LONG   640             /* v110c: the smallest layout a tile's music screen is drawn at */
+#define UI_TG_MS_SHORT  360
+#define UI_TG_MS_TALL_W 480
+#define UI_TG_MS_TALL_H 860
 #define UI_TG_BTN     13                /* half of the close and speaker buttons */
 #define UI_TG_PX      13
 
@@ -41194,6 +41251,152 @@ static void ui_tg_card(const SDL_Rect *r, int icon, const char *line)
     ui_tg_text(cx, cy + 20, line, r->w - 16, 245, 245, 245, 200);
 }
 
+/* v110c: the loaded lyrics are one global set; each song tile keeps its own and swaps it in while it is drawn */
+typedef struct {
+    __typeof__(ui_ly) ly;
+    __typeof__(ui_lyr) lyr;
+    __typeof__(ui_ly_path) path;
+    __typeof__(ui_ly_area) area;
+    int n, timed, nr, w, px, gen;
+    double delay, man, at, lo, hi;
+    int64_t man_t;
+} UiTgLy;
+
+static void ui_tg_swap(void *a, void *b, size_t size)
+{
+    uint8_t *p = a, *q = b, t[512];
+
+    while (size) {
+        size_t n = FFMIN(size, sizeof(t));
+
+        memcpy(t, p, n);
+        memcpy(p, q, n);
+        memcpy(q, t, n);
+        p += n;
+        q += n;
+        size -= n;
+    }
+}
+
+static void ui_tg_ly_swap(UiTgLy *s)
+{
+#define UI_TG_SW(field, var) ui_tg_swap(&s->field, &var, sizeof(var))
+    UI_TG_SW(ly, ui_ly);
+    UI_TG_SW(lyr, ui_lyr);
+    UI_TG_SW(path, ui_ly_path);
+    UI_TG_SW(area, ui_ly_area);
+    UI_TG_SW(n, ui_ly_n);
+    UI_TG_SW(timed, ui_ly_timed);
+    UI_TG_SW(nr, ui_ly_nr);
+    UI_TG_SW(w, ui_ly_w);
+    UI_TG_SW(px, ui_ly_px);
+    UI_TG_SW(gen, ui_ly_gen);
+    UI_TG_SW(delay, ui_ly_delay);
+    UI_TG_SW(man, ui_ly_man);
+    UI_TG_SW(at, ui_ly_at);
+    UI_TG_SW(lo, ui_ly_lo);
+    UI_TG_SW(hi, ui_ly_hi);
+    UI_TG_SW(man_t, ui_ly_man_t);
+#undef UI_TG_SW
+}
+
+/* The tab's own music screen, drawn at no less than about 640 x 360 in the tile's shape and scaled into the tile.
+   Returns 0 when it cannot be drawn (the cover is shown instead). */
+static int ui_tg_music(int slot, const SDL_Rect *pic)
+{
+    static struct { SDL_Texture *tex; int w, h; } tt[UI_TAB_MAX];
+    static UiTgLy ly[UI_TAB_MAX];
+    Tab *t = &ui_tabs[slot], *keep = cur_tab;
+    VideoState *is = t->is;
+    SDL_Renderer *ren = renderer, *old_ren;
+    SDL_Texture *prev;
+    SDL_Rect vp, clip, sk, bt[7], wv, cov, vl;
+    SDL_Color dc;
+    float sx, sy;
+    double sc, u;
+    int w, h, vw, vh, iw, ih, clipped, anim, hx = ui_hov_x, ink = ui_ink_dark, cw = 0, ch = 0;
+    int64_t seek_t = ui_ms_seek_t;
+
+    if (!is || !is->ic || !is->audio_st || pic->w < 40 || pic->h < 30)
+        return 0;
+    SDL_RenderGetScale(ren, &sx, &sy);
+    SDL_RenderGetViewport(ren, &vp);
+    SDL_RenderGetClipRect(ren, &clip);
+    clipped = SDL_RenderIsClipEnabled(ren);
+    prev = SDL_GetRenderTarget(ren);
+    w = (int)(pic->w * sx + 0.5);
+    h = (int)(pic->h * sy + 0.5);
+    if (!tt[slot].tex || tt[slot].w != w || tt[slot].h != h) {
+        if (tt[slot].tex)
+            SDL_DestroyTexture(tt[slot].tex);
+        tt[slot].tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, w, h);
+        tt[slot].w = w;
+        tt[slot].h = h;
+        if (tt[slot].tex) {
+            SDL_SetTextureScaleMode(tt[slot].tex, SDL_ScaleModeLinear);
+            SDL_SetTextureBlendMode(tt[slot].tex, SDL_BLENDMODE_BLEND);
+        }
+    }
+    if (!tt[slot].tex || SDL_SetRenderTarget(ren, tt[slot].tex))
+        return 0;
+    if (pic->w * 10 < pic->h * 11)                  /* the tall layout needs more height for the lyrics */
+        sc = FFMAX3(1.0, (double)UI_TG_MS_TALL_W / pic->w, (double)UI_TG_MS_TALL_H / pic->h);
+    else
+        sc = FFMAX3(1.0, (double)UI_TG_MS_LONG / pic->w, (double)UI_TG_MS_SHORT / pic->h);
+    vw = (int)(pic->w * sc + 0.5);
+    vh = (int)(pic->h * sc + 0.5);
+    SDL_RenderSetScale(ren, (float)w / vw, (float)h / vh);
+
+    cur_tab = t;                                    /* its queue, its stream */
+    old_ren = ui_ren_swap(ren);
+    if (t != keep)
+        ui_tg_ly_swap(&ly[slot]);
+    iw = is->width;
+    ih = is->height;
+    is->width = vw;
+    is->height = vh;
+    sk = ui_ms_sk; wv = ui_ms_wv; cov = ui_ms_cov; vl = ui_ms_vl;
+    memcpy(bt, ui_ms_bt, sizeof(bt));
+    u = ui_ms_u;
+    anim = ui_ms_anim;
+    ui_ms_u = 0.0;
+    ui_hov_x = -1;                                  /* the buttons in a tile are picture only */
+    ui_ink_dark = 0;
+    ui_ms_seek_t = 0;
+    ui_ms_tile = 1;
+
+    ui_cov_get(q_pos >= 0 && q_pos < q_count ? q_items[q_pos] : NULL, &cw, &ch);
+    if (q_pos >= 0 && q_pos < q_count) {
+        ui_cov_tone(q_items[q_pos], &dc);
+        SDL_SetRenderDrawColor(ren, dc.r * 2 / 5, dc.g * 2 / 5, dc.b * 2 / 5, 255);
+        SDL_RenderClear(ren);
+        ui_ms_draw(is);
+    }
+
+    ui_ms_tile = 0;
+    ui_ms_seek_t = seek_t;
+    ui_ink_dark = ink;
+    ui_hov_x = hx;
+    ui_ms_anim = anim;
+    ui_ms_u = u;
+    ui_ms_sk = sk; ui_ms_wv = wv; ui_ms_cov = cov; ui_ms_vl = vl;
+    memcpy(ui_ms_bt, bt, sizeof(bt));
+    is->width = iw;
+    is->height = ih;
+    if (t != keep)
+        ui_tg_ly_swap(&ly[slot]);
+    ui_ren_swap(old_ren);
+    cur_tab = keep;
+
+    SDL_SetRenderTarget(ren, prev);
+    SDL_RenderSetScale(ren, sx, sy);
+    SDL_RenderSetViewport(ren, &vp);
+    SDL_RenderSetClipRect(ren, clipped ? &clip : NULL);
+    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+    ui_flow_quad_sq(tt[slot].tex, pic, 255, 255, 0.0, 10);
+    return 1;
+}
+
 static void ui_tg_tile(int slot, const SDL_Rect *tile, SDL_Point m)
 {
     SDL_Rect seek = { 0, 0, 0, 0 }, vol = { 0, 0, 0, 0 };     /* v110b5 */
@@ -41223,7 +41426,9 @@ static void ui_tg_tile(int slot, const SDL_Rect *tile, SDL_Point m)
         SDL_RenderCopyEx(renderer, ui_tg_pic[slot].tex, NULL, &dst, 0, NULL, ui_tg_pic[slot].flip ? SDL_FLIP_VERTICAL : 0);
         set_sdl_yuv_conversion_mode(NULL);
         pic = dst;
-    } else {                                        /* a song: its cover (the music screen itself is v109b) */
+    } else if (ui_tg_music(slot, &pic)) {
+        ;                                           /* v110c: a song: its own music screen */
+    } else {                                        /* it cannot be drawn yet: the cover */
         int cw = 0, ch = 0;
         SDL_Texture *cov = ui_cov_get(is->filename, &cw, &ch);
 
@@ -42547,6 +42752,93 @@ static int ui_un_mouse(VideoState *is, SDL_Event *ev)
     return 1;
 }
 
+static char ui_nt_text[512];
+static Tab *ui_nt_tab = NULL;
+
+static void ui_nt_say(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsnprintf(ui_nt_text, sizeof(ui_nt_text), fmt, ap);
+    va_end(ap);
+    ui_nt_tab = cur_tab;
+    ui_nt_until = av_gettime_relative() + UI_NT_USECS;
+    ui_wake();
+}
+
+static int ui_nt_on(void)
+{
+    return ui_nt_tab == cur_tab && av_gettime_relative() < ui_nt_until && cur_tab->window && !ui_too_small() &&
+           !ui_prefs_open && !ui_pk_open;
+}
+
+/* the same place as the resume and undo cards; above them when one of those is up */
+static void ui_nt_geom(VideoState *is, SDL_Rect *card, SDL_Rect *x)
+{
+    SDL_Rect yes;
+    int ww, wh;
+
+    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
+    ui_rp_geom(ww, wh, card, &yes, x);
+    if (ui_un_on() || (is && is->ui_rp_until > av_gettime_relative()))
+        card->y -= card->h + 8;
+    x->y = card->y + (card->h - x->h) / 2;
+}
+
+static void ui_nt_draw(VideoState *is)
+{
+    SDL_Rect card, x, ln;
+    char line[512];
+    int mx, my, hot, ink_keep = ui_ink_dark;
+    double fade_keep = ui_fade;
+
+    if (!ui_nt_on())
+        return;
+    ui_nt_geom(is, &card, &x);
+    SDL_GetMouseState(&mx, &my);
+    hot = ui_rp_in(&x, mx, my);
+    ui_ink_dark = 0;
+    ui_fade = 1.0;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    ui_glass(&card, 26);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    av_strlcpy(line, ui_nt_text, sizeof(line));
+    ui_fit_text(line, 17, FFMAX(x.x - card.x - 34, 40));
+    ui_label(card.x + 22, card.y + card.h / 2 - 1, line, 17, 245, 245, 245, 255);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 70 : 28);
+    ui_pill(&x);
+    ui_icon(UI_IC_X, x.x + (x.w - 14) / 2, x.y + x.h / 2, 14, 245, 245, 245, hot ? 255 : 210);
+    ln.x = card.x + 22;
+    ln.w = (int)((card.w - 44) * av_clipd((ui_nt_until - av_gettime_relative()) / (double)UI_NT_USECS, 0.0, 1.0));
+    ln.y = card.y + card.h - 5;
+    ln.h = 2;
+    if (ln.w > 0) {
+        SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r + 40, 0, 255), av_clip(cfg_bar_g + 40, 0, 255),
+                               av_clip(cfg_bar_b + 40, 0, 255), 220);
+        SDL_RenderFillRect(renderer, &ln);
+    }
+    ui_fade = fade_keep;
+    ui_ink_dark = ink_keep;
+}
+
+static int ui_nt_mouse(VideoState *is, SDL_Event *ev)
+{
+    SDL_Rect card, x;
+
+    if (ev->type != SDL_MOUSEBUTTONDOWN || ev->button.button != SDL_BUTTON_LEFT || !ui_nt_on())
+        return 0;
+    ui_nt_geom(is, &card, &x);
+    if (!ui_rp_in(&card, ev->button.x, ev->button.y))
+        return 0;
+    if (ui_rp_in(&x, ev->button.x, ev->button.y)) {
+        ui_nt_until = 0;
+        if (is)
+            is->force_refresh = 1;
+    }
+    return 1;
+}
+
 static int ui_std_key(VideoState *is, SDL_Event *ev)
 {
     SDL_Keycode k = ev->key.keysym.sym;
@@ -42732,7 +43024,7 @@ static void ui_idle_loop(void)
             case SDL_MOUSEBUTTONUP:
                 if (ev.type == SDL_MOUSEBUTTONUP && ui_queue_release(&ev))
                     break;
-                if (ui_un_mouse(NULL, &ev))
+                if (ui_nt_mouse(NULL, &ev) || ui_un_mouse(NULL, &ev))
                     break;
                 if (ev.type != SDL_MOUSEBUTTONUP && ui_titlebar_mouse(NULL, &ev))
                     break;
@@ -42994,11 +43286,19 @@ static void event_loop(VideoState *cur_stream)
                 cur_stream->force_refresh = 1;
                 break;
             case SDLK_n:
+                if (!ui_step_ok(1)) {
+                    cur_stream->force_refresh = 1;
+                    break;
+                }
                 ui_user_skip = 1;
                 q_step = 1;
                 ui_end_stream(cur_stream);
                 return;
             case SDLK_p:
+                if (!ui_step_ok(-1)) {
+                    cur_stream->force_refresh = 1;
+                    break;
+                }
                 ui_user_skip = 1;
                 q_step = -1;
                 ui_end_stream(cur_stream);
@@ -43084,7 +43384,7 @@ static void event_loop(VideoState *cur_stream)
             ui_mouse(cur_stream, &event);
             break;
         case SDL_MOUSEBUTTONDOWN:
-            if (ui_un_mouse(cur_stream, &event) || ui_rp_mouse(cur_stream, &event) || ui_titlebar_mouse(cur_stream, &event) || ui_menu_mouse(cur_stream, &event) ||
+            if (ui_nt_mouse(cur_stream, &event) || ui_un_mouse(cur_stream, &event) || ui_rp_mouse(cur_stream, &event) || ui_titlebar_mouse(cur_stream, &event) || ui_menu_mouse(cur_stream, &event) ||
                 ui_window_mouse(cur_stream, &event) || ui_mouse(cur_stream, &event))
                 break;
             if (exit_on_mousedown) {
@@ -43633,6 +43933,8 @@ int main(int argc, char **argv)
         q_forced = -1;
         if (ui_file_missing_now(q_items[q_pos])) {  /* v47: deleted since it was queued: skip it, the next item plays */
             av_log(NULL, AV_LOG_WARNING, "Skipping '%s': the file is not there any more\n", q_items[q_pos]);
+            ui_nt_say("File not found, skipped: %s", strrchr(q_items[q_pos], '/') ?
+                      strrchr(q_items[q_pos], '/') + 1 : q_items[q_pos]);
             ui_user_skip = 1;                   /* so repeat-one does not try it again */
             q_step = skip_dir;                  /* going back stays going back */
             if (++missing_run >= FFMAX(q_count, 1)) {   /* every item is missing: wait on the idle screen */
