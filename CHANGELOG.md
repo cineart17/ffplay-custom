@@ -1,5 +1,11 @@
 # Changelog
 
+## v110s
+
+- ReCap artist page: songs 1 to 5 sit on the left and 6 to 10 on the right.
+- ReCap artist page: music videos and songs from the library fill the window in rows.
+- ReCap artist page: a scroll bar under each grid when there is more to the side.
+
 ## v110r
 
 - ReCap: artists are ranked by the number of different songs played; plays break ties.
