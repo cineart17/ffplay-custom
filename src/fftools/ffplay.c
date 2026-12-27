@@ -5093,7 +5093,7 @@ static void ui_logo(int cx, int cy, int size)
 #include <time.h>
 
 /* ----- sharp text ----- */
-#define UI_FONTS_MAX 32     /* v80: was 8; a size past the limit was drawn with the pixel font */
+#define UI_FONTS_MAX 192     /* v80: was 8; a size past the limit was drawn with the pixel font */
 #define UI_TEXT_CACHE 320
 static int ui_ttf_state = 0;            /* 0 = not tried yet, 1 = working, -1 = not available */
 static char ui_font_path[512];
@@ -34990,8 +34990,14 @@ static void ui_rc_tick(void)            /* every tab, front and background */
 }
 
 /* ----- v108a: the ReCap screen ----- */
+/* v110l: ReCap grows with the window. ui_rc_k is 1 up to about 1400 x 780, then every size and font below follows it. */
+static double ui_rc_k = 1.0;
+#define UI_RS(n)     ((int)lround((n) * ui_rc_k))
+#define UI_RC_FILL_W  1400.0            /* the window size that k = 1 stands for */
+#define UI_RC_FILL_H  750.0
+#define UI_RC_MAXK    2.0
 #define UI_RC_TOP   34                  /* room left for the tab strip */
-#define UI_RC_PAD   28
+#define UI_RC_PAD   UI_RS(28)
 #define UI_RC_ROW   30
 #define UI_RC_N     10                  /* rows in each list */
 #define UI_RC_MAX   2048                /* different songs, and artists, in a period */
@@ -35818,62 +35824,63 @@ static int ui_rc_cmp(const void *a, const void *b)
 
 /* v108e: every size of the screen is here (UI scale will pick them up) */
 #define UI_RC_RECENT   16
-#define UI_RC_TILE     76               /* a Recently played tile */
-#define UI_RC_GAP      10
-#define UI_RC_LINE     40               /* a two-line song row */
-#define UI_RC_CARDW    170
-#define UI_RC_CARDH    70
+#define UI_RC_TILE     UI_RS(76)               /* a Recently played tile */
+#define UI_RC_GAP      UI_RS(10)
+#define UI_RC_LINE     UI_RS(40)               /* a two-line song row */
+#define UI_RC_CARDW    UI_RS(170)
+#define UI_RC_CARDH    UI_RS(70)
 #define UI_RC_CARDS    6                /* cards before "See all" */
-#define UI_RC_HEAD     50               /* title and the period row: they do not scroll */
+#define UI_RC_HEAD     UI_RS(50)               /* title and the period row: they do not scroll */
 #define UI_RC_HITS     4400
 #define UI_RC_EDGE     6                /* the panel from the window's edges */
 #define UI_RC_RAD      28               /* its corners */
-#define UI_RC_PX_TITLE 22
-#define UI_RC_PX_BIG   22               /* the headline and a page's name */
-#define UI_RC_PX_SUM   20
-#define UI_RC_PX_SEC   15               /* section titles */
-#define UI_RC_PX_WORD  14
-#define UI_RC_PX_ROW   14
-#define UI_RC_PX_NUM   13
-#define UI_RC_PX_SUB   12
-#define UI_RC_PX_SMALL 11
-#define UI_RC_HERO     68               /* the cover of Song on repeat */
-#define UI_RC_ROWPIC   32
-#define UI_RC_RANKW    24               /* room for the rank of a row */
-#define UI_RC_TEXTX    66               /* where a row's text starts */
-#define UI_RC_ROWEND   174              /* room a row leaves for the rank, the cover and the count */
-#define UI_RC_CARDPAD  10
-#define UI_RC_CARDPIC  32
-#define UI_RC_CARDSTEP 36
-#define UI_RC_BADGE    14               /* the music or video mark on a cover */
-#define UI_RC_SECGAP   14               /* between sections */
-#define UI_RC_PIE      54               /* v108f: outer radius of the pie */
-#define UI_RC_PIEIN    34               /* its hole */
+#define UI_RC_PX_TITLE UI_RS(22)
+#define UI_RC_PX_BIG   UI_RS(22)               /* the headline and a page's name */
+#define UI_RC_PX_SUM   UI_RS(20)
+#define UI_RC_PX_SEC   UI_RS(15)               /* section titles */
+#define UI_RC_PX_WORD  UI_RS(14)
+#define UI_RC_PX_ROW   UI_RS(14)
+#define UI_RC_PX_NUM   UI_RS(13)
+#define UI_RC_PX_SUB   UI_RS(12)
+#define UI_RC_PX_SMALL UI_RS(11)
+#define UI_RC_HERO     UI_RS(68)               /* the cover of Song on repeat */
+#define UI_RC_ROWPIC   UI_RS(32)
+#define UI_RC_RANKW    UI_RS(24)               /* room for the rank of a row */
+#define UI_RC_TEXTX    UI_RS(66)               /* where a row's text starts */
+#define UI_RC_ROWEND   UI_RS(174)              /* room a row leaves for the rank, the cover and the count */
+#define UI_RC_CARDPAD  UI_RS(10)
+#define UI_RC_CARDPIC  UI_RS(32)
+#define UI_RC_CARDSTEP UI_RS(36)
+#define UI_RC_BADGE    UI_RS(14)               /* the music or video mark on a cover */
+#define UI_RC_SECGAP   UI_RS(14)               /* between sections */
+#define UI_RC_PIE      UI_RS(54)               /* v108f: outer radius of the pie */
+#define UI_RC_PIEIN    UI_RS(34)               /* its hole */
+static int ui_rc_barsh;                 /* v110l: the bars take the height that is left */
 #define UI_RC_SLICES   5                /* artists with a slice of their own */
-#define UI_RC_LEGEND   19               /* a legend row */
-#define UI_RC_CLOCKIN  22               /* the clock: where the hour bars start */
-#define UI_RC_CLOCKLEN 32               /* the longest hour bar */
-#define UI_RC_CLOCKBOX 144              /* room for the clock and its numbers */
-#define UI_RC_SIDE     420              /* from this width the pie and the clock sit side by side */
-#define UI_RC_BARSH    56               /* plays over time */
-#define UI_RC_CELL     12               /* a heatmap day */
-#define UI_RC_CELLGAP  3
-#define UI_RC_PEN      24               /* the Edit credits pencil of a row */
-#define UI_RC_EDW      420              /* the Edit credits card */
-#define UI_RC_EDPAD    22
-#define UI_RC_EDFIELD  58               /* a label with its field */
+#define UI_RC_LEGEND   UI_RS(19)               /* a legend row */
+#define UI_RC_CLOCKIN  UI_RS(22)               /* the clock: where the hour bars start */
+#define UI_RC_CLOCKLEN UI_RS(32)               /* the longest hour bar */
+#define UI_RC_CLOCKBOX UI_RS(144)              /* room for the clock and its numbers */
+#define UI_RC_SIDE     UI_RS(420)              /* from this width the pie and the clock sit side by side */
+#define UI_RC_BARSH    UI_RS(56)               /* plays over time */
+#define UI_RC_CELL     UI_RS(12)               /* a heatmap day */
+#define UI_RC_CELLGAP  UI_RS(3)
+#define UI_RC_PEN      UI_RS(24)               /* the Edit credits pencil of a row */
+#define UI_RC_EDW      UI_RS(420)              /* the Edit credits card */
+#define UI_RC_EDPAD    UI_RS(22)
+#define UI_RC_EDFIELD  UI_RS(58)               /* a label with its field */
 /* v110i: the compact layout */
-#define UI_RC_MAXW     1600             /* the content is no wider, and is centred */
-#define UI_RC_TWOCOL   820              /* from this width there are two columns */
-#define UI_RC_THREE    1340             /* from this width there are three */
-#define UI_RC_THIRD    480              /* the charts' column, of three */
-#define UI_RC_COLGAP   28
-#define UI_RC_TITLEH   18               /* from a section's title to its content */
-#define UI_RC_LEGENDW  190              /* the pie's names */
-#define UI_RC_WORDGAP  16               /* between the words of the header */
-#define UI_RC_STATGAP  24
-#define UI_RC_STATH    44
-#define UI_RC_TILETXT  34               /* the two lines under a Recently played tile */
+#define UI_RC_MAXW     UI_RS(1600)             /* the content is no wider, and is centred */
+#define UI_RC_TWOCOL   UI_RS(820)              /* from this width there are two columns */
+#define UI_RC_THREE    UI_RS(1340)             /* from this width there are three */
+#define UI_RC_THIRD    UI_RS(480)              /* the charts' column, of three */
+#define UI_RC_COLGAP   UI_RS(28)
+#define UI_RC_TITLEH   UI_RS(18)               /* from a section's title to its content */
+#define UI_RC_LEGENDW  UI_RS(190)              /* the pie's names */
+#define UI_RC_WORDGAP  UI_RS(16)               /* between the words of the header */
+#define UI_RC_STATGAP  UI_RS(24)
+#define UI_RC_STATH    UI_RS(44)
+#define UI_RC_TILETXT  UI_RS(34)               /* the two lines under a Recently played tile */
 enum { UI_RC_H_CLOSE, UI_RC_H_BACK, UI_RC_H_PER, UI_RC_H_ALL, UI_RC_H_SONG, UI_RC_H_ART, UI_RC_H_MORE, UI_RC_H_CH, UI_RC_H_CHMORE,
        UI_RC_H_EDIT, UI_RC_H_SAVE, UI_RC_H_CANCEL, UI_RC_H_RESET };
 typedef struct { SDL_Rect r; int kind, idx; } UiRcHit;
@@ -36111,7 +36118,7 @@ static void ui_rc_text(int x, int cy, const char *s, int px, int max_w, int a)
 
 static void ui_rc_word(int x, int y, const char *s, int on, int kind, int idx)
 {
-    int hot, w = ui_text_width(s, UI_RC_PX_WORD), nud = ui_rc_spot(x, y - 14, w, 28, kind, idx, &hot);
+    int hot, w = ui_text_width(s, UI_RC_PX_WORD), nud = ui_rc_spot(x, y - UI_RS(14), w, UI_RS(28), kind, idx, &hot);
 
     ui_label(x + nud / 2, y, s, UI_RC_PX_WORD, 245, 245, 245, on || hot ? 255 : 120);
 }
@@ -36127,18 +36134,18 @@ static void ui_rc_tile(int x, int y, int size, const UiRcTop *s)
     static const Uint8 col[6][3] = { { 150, 60, 100 }, { 70, 90, 160 }, { 50, 120, 110 }, { 150, 100, 50 }, { 100, 70, 150 }, { 130, 60, 60 } };
     SDL_Rect r = { x, y, size, size };
     unsigned h = 0;
-    int i, ic = size / 2, ink = ui_ink_dark, type = s->video ? UI_IC_VIDEO : UI_IC_MUSIC;
+    int i, ic = FFMIN(size / 2, 64), ink = ui_ink_dark, type = s->video ? UI_IC_VIDEO : UI_IC_MUSIC;
 
     for (i = 0; s->key[i]; i++)
         h = h * 31 + (unsigned char)s->key[i];
     h %= 6;
     ui_ink_dark = 0;                            /* v108e: white on a picture, on light glass too */
     if (ui_rc_art_draw(s->path, &r)) {          /* v108c */
-        SDL_Rect b = { x + 3, y + size - UI_RC_BADGE - 3, UI_RC_BADGE, UI_RC_BADGE };
+        SDL_Rect b = { x + UI_RS(3), y + size - UI_RC_BADGE - UI_RS(3), UI_RC_BADGE, UI_RC_BADGE };
 
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 170);
         ui_pill(&b);
-        ui_icon(type, b.x + 3, b.y + b.h / 2, UI_RC_BADGE - 6, 245, 245, 245, 235);
+        ui_icon(type, b.x + UI_RS(3), b.y + b.h / 2, UI_RC_BADGE - UI_RS(6), 245, 245, 245, 235);
     } else {
         SDL_SetRenderDrawColor(renderer, col[h][0], col[h][1], col[h][2], 220);
         ui_tab_card(&r);
@@ -36156,17 +36163,17 @@ static void ui_rc_row(int x, int y, int w, int rank, int si, int featured)
     if (y + UI_RC_LINE < ui_rc_body.y || y > ui_rc_body.y + ui_rc_body.h)
         return;
     {                                           /* v108f: the pencil comes first, so its click wins */
-        int px = x + w - 100, over, move = ui_rc_spot(px, cy - UI_RC_PEN / 2, UI_RC_PEN, UI_RC_PEN, UI_RC_H_EDIT, si, &over);
+        int px = x + w - UI_RS(100), over, move = ui_rc_spot(px, cy - UI_RC_PEN / 2, UI_RC_PEN, UI_RC_PEN, UI_RC_H_EDIT, si, &over);
 
-        ui_icon(UI_IC_PENCIL, px + 5 + move / 2, cy, 14, 245, 245, 245, over ? 255 : 85);
+        ui_icon(UI_IC_PENCIL, px + UI_RS(5) + move / 2, cy, UI_RS(14), 245, 245, 245, over ? 255 : 85);
     }
     nud = ui_rc_spot(x, y, w, UI_RC_LINE, UI_RC_H_SONG, si, &hot);
     snprintf(t, sizeof(t), "%d", rank);
     ui_label(x + nud, cy, t, UI_RC_PX_NUM, 245, 245, 245, 140);
     ui_rc_tile(x + UI_RC_RANKW + nud, cy - UI_RC_ROWPIC / 2, UI_RC_ROWPIC, s);
-    ui_rc_text(x + UI_RC_TEXTX + nud, cy - 8, s->name, UI_RC_PX_ROW, w - UI_RC_ROWEND, hot ? 255 : 235);
+    ui_rc_text(x + UI_RC_TEXTX + nud, cy - UI_RS(8), s->name, UI_RC_PX_ROW, w - UI_RC_ROWEND, hot ? 255 : 235);
     snprintf(t, sizeof(t), "%s%s", featured ? "Featured  \xc2\xb7  " : "", s->by);
-    ui_rc_text(x + UI_RC_TEXTX + nud, cy + 9, t, UI_RC_PX_SUB, w - UI_RC_ROWEND, 140);
+    ui_rc_text(x + UI_RC_TEXTX + nud, cy + UI_RS(9), t, UI_RC_PX_SUB, w - UI_RC_ROWEND, 140);
     snprintf(t, sizeof(t), "%d %s", s->plays, ui_rc_unit(s->other, s->plays));
     ui_label(x + w - ui_text_width(t, UI_RC_PX_NUM), cy, t, UI_RC_PX_NUM, 245, 245, 245, 150);
 }
@@ -36185,7 +36192,7 @@ static void ui_rc_card(int x, int y, int w, int ai, int ch)
     const UiRcTop *a = ch ? &ui_rc_ch[ai] : &ui_rc_art[ai];
     SDL_Rect r = { x, y, w, UI_RC_CARDH };
     char t[64];
-    int i, hot, nud, songs = 0, px = x + UI_RC_CARDPAD, fit = av_clip((w - 2 * UI_RC_CARDPAD - 26) / UI_RC_CARDSTEP, 1, 4);
+    int i, hot, nud, songs = 0, px = x + UI_RC_CARDPAD, fit = av_clip((w - 2 * UI_RC_CARDPAD - UI_RS(26)) / UI_RC_CARDSTEP, 1, 4);
 
     if (y + UI_RC_CARDH < ui_rc_body.y || y > ui_rc_body.y + ui_rc_body.h)
         return;
@@ -36194,31 +36201,31 @@ static void ui_rc_card(int x, int y, int w, int ai, int ch)
     ui_tab_card(&r);
     snprintf(t, sizeof(t), "%d %s", a->plays, ui_rc_unit(ch, a->plays));
     i = ui_text_width(t, UI_RC_PX_SUB);
-    ui_label(x + w - UI_RC_CARDPAD - i + nud, y + 18, t, UI_RC_PX_SUB, 245, 245, 245, 140);
-    ui_rc_text(px + nud, y + 18, a->name, UI_RC_PX_WORD, FFMAX(w - 2 * UI_RC_CARDPAD - i - 8, 20), hot ? 255 : 235);
+    ui_label(x + w - UI_RC_CARDPAD - i + nud, y + UI_RS(18), t, UI_RC_PX_SUB, 245, 245, 245, 140);
+    ui_rc_text(px + nud, y + UI_RS(18), a->name, UI_RC_PX_WORD, FFMAX(w - 2 * UI_RC_CARDPAD - i - UI_RS(8), UI_RS(20)), hot ? 255 : 235);
     for (i = 0; i < ui_rc_nsong; i++)
         if (ui_rc_song[i].other == ch && ui_rc_has(&ui_rc_song[i], a->key, 0)) {
             if (songs < fit)
-                ui_rc_tile(px + nud + songs * UI_RC_CARDSTEP, y + 31, UI_RC_CARDPIC, &ui_rc_song[i]);
+                ui_rc_tile(px + nud + songs * UI_RC_CARDSTEP, y + UI_RS(31), UI_RC_CARDPIC, &ui_rc_song[i]);
             songs++;
         }
     if (songs > fit) {
         snprintf(t, sizeof(t), "+%d", songs - fit);
-        ui_label(px + nud + fit * UI_RC_CARDSTEP, y + 31 + UI_RC_CARDPIC / 2, t, UI_RC_PX_NUM, 245, 245, 245, 170);
+        ui_label(px + nud + fit * UI_RC_CARDSTEP, y + UI_RS(31) + UI_RC_CARDPIC / 2, t, UI_RC_PX_NUM, 245, 245, 245, 170);
     }
 }
 
 /* a titled grid of cards with "See all"; returns the y below it */
-static int ui_rc_grid(int x, int y, int w, const char *title, int n, int more, int more_kind, int ch)
+static int ui_rc_grid(int x, int y, int w, const char *title, int n, int more, int more_kind, int ch, int cap)
 {
     int cols = FFMAX((w + UI_RC_GAP) / (UI_RC_CARDW + UI_RC_GAP), 1), cardw = (w - (cols - 1) * UI_RC_GAP) / cols;
-    int i, shown = more ? n : FFMIN(n, UI_RC_CARDS);
+    int i, shown = more ? n : FFMIN(n, cap);
 
     ui_label(x, y, title, UI_RC_PX_SEC, 245, 245, 245, 255);
-    if (n > UI_RC_CARDS) {
+    if (n > cap) {
         const char *word = more ? "Show less" : "See all";
 
-        ui_rc_word(x + w - ui_text_width(word, UI_RC_PX_WORD) - 6, y, word, 0, more_kind, 0);
+        ui_rc_word(x + w - ui_text_width(word, UI_RC_PX_WORD) - UI_RS(6), y, word, 0, more_kind, 0);
     }
     y += UI_RC_TITLEH;
     for (i = 0; i < shown; i++)
@@ -36231,7 +36238,7 @@ static int ui_rc_hero(int x, int y, int w)
 {
     static const char *const when[4] = { "in the last 7 days", "in the last 30 days", "in the last year", "since ReCap started" };
     char t[320];
-    int i, hot, nud, tx = x + UI_RC_HERO + 14, tw = w - UI_RC_HERO - 14, cy = y + UI_RC_HERO / 2;
+    int i, hot, nud, tx = x + UI_RC_HERO + UI_RS(14), tw = w - UI_RC_HERO - UI_RS(14), cy = y + UI_RC_HERO / 2;
 
     for (i = 0; i < ui_rc_nsong && ui_rc_song[i].other; i++);
     if (i == ui_rc_nsong || ui_rc_song[i].plays < 2)
@@ -36241,12 +36248,12 @@ static int ui_rc_hero(int x, int y, int w)
     av_strlcpy(t, ui_rc_song[i].name, sizeof(t));
     ui_fit_text(t, UI_RC_PX_BIG, tw);
     i = ui_ink_dark ? -60 : 40;                 /* the accent, darker on light glass, lighter on dark */
-    ui_label(tx + nud, cy - 12, t, UI_RC_PX_BIG, av_clip(cfg_bar_r + i, 0, 255), av_clip(cfg_bar_g + i, 0, 255),
+    ui_label(tx + nud, cy - UI_RS(12), t, UI_RC_PX_BIG, av_clip(cfg_bar_r + i, 0, 255), av_clip(cfg_bar_g + i, 0, 255),
              av_clip(cfg_bar_b + i, 0, 255), 255);
     for (i = 0; i < ui_rc_nsong && ui_rc_song[i].other; i++)
         ;
     snprintf(t, sizeof(t), "On repeat %s  \xc2\xb7  %s  \xc2\xb7  %d plays", when[ui_rc_per], ui_rc_song[i].by, ui_rc_song[i].plays);
-    ui_rc_text(tx + nud, cy + 16, t, UI_RC_PX_NUM, tw, 170);
+    ui_rc_text(tx + nud, cy + UI_RS(16), t, UI_RC_PX_NUM, tw, 170);
     return y + UI_RC_HERO + UI_RC_SECGAP;
 }
 
@@ -36287,10 +36294,10 @@ static void ui_rc_heading(int x, int y, int w, const char *title, const char *re
     ui_label(x, y, title, UI_RC_PX_SEC, 245, 245, 245, 255);
     if (readout[0]) {
         char t[320];
-        int room = w - ui_text_width(title, UI_RC_PX_SEC) - 16;
+        int room = w - ui_text_width(title, UI_RC_PX_SEC) - UI_RS(16);
 
         av_strlcpy(t, readout, sizeof(t));
-        ui_fit_text(t, UI_RC_PX_SUB, FFMAX(room, 30));
+        ui_fit_text(t, UI_RC_PX_SUB, FFMAX(room, UI_RS(30)));
         ui_label(x + w - ui_text_width(t, UI_RC_PX_SUB), y, t, UI_RC_PX_SUB, 245, 245, 245, 170);
     }
 }
@@ -36302,7 +36309,7 @@ static int ui_rc_pie(int x, int y, int w, SDL_Point m)
     int top[UI_RC_SLICES], n = 0, i, j, k, parts;
     double total = 0, rest, v[UI_RC_SLICES + 1], at = 0, turn = -1, d;
     char read[320] = "";
-    int cx = x + UI_RC_PIE, cy = y + UI_RC_TITLEH + UI_RC_PIE, lx = x + 2 * UI_RC_PIE + 14;
+    int cx = x + UI_RC_PIE, cy = y + UI_RC_TITLEH + UI_RC_PIE, lx = x + 2 * UI_RC_PIE + UI_RS(14);
 
     for (i = 0; i < ui_rc_nart; i++) {
         double s = ui_rc_art[i].share;
@@ -36334,22 +36341,22 @@ static int ui_rc_pie(int x, int y, int w, SDL_Point m)
     for (i = 0; i < parts; i++) {
         double to = at + v[i] / total;
         int c = i < n ? i : UI_RC_SLICES, hot, cr, cg, cb;
-        int ly = y + UI_RC_TITLEH + 6 + i * UI_RC_LEGEND;
+        int ly = y + UI_RC_TITLEH + UI_RS(6) + i * UI_RC_LEGEND;
         const char *name = i < n ? ui_rc_art[top[i]].name : "Others";
-        SDL_Rect row = { lx, ly - UI_RC_LEGEND / 2, FFMAX(x + w - lx, 1), UI_RC_LEGEND }, dot = { lx, ly - 5, 10, 10 };
+        SDL_Rect row = { lx, ly - UI_RC_LEGEND / 2, FFMAX(x + w - lx, 1), UI_RC_LEGEND }, dot = { lx, ly - UI_RS(5), UI_RS(10), UI_RS(10) };
         char pct[16];
 
         hot = (turn >= at && turn < to) || SDL_PointInRect(&m, &row);
         cr = c ? col[c][0] : cfg_bar_r;
         cg = c ? col[c][1] : cfg_bar_g;
         cb = c ? col[c][2] : cfg_bar_b;
-        ui_rc_arc(cx, cy, UI_RC_PIEIN, UI_RC_PIE + (hot ? 4 : 0), at + (parts > 1 ? 0.003 : 0), FFMAX(to - (parts > 1 ? 0.003 : 0), at + 0.004),
+        ui_rc_arc(cx, cy, UI_RC_PIEIN, UI_RC_PIE + (hot ? UI_RS(4) : 0), at + (parts > 1 ? 0.003 : 0), FFMAX(to - (parts > 1 ? 0.003 : 0), at + 0.004),
                   cr, cg, cb, hot ? 255 : 215);
         SDL_SetRenderDrawColor(renderer, cr, cg, cb, 255);
         ui_pill(&dot);
         snprintf(pct, sizeof(pct), "%d%%", (int)lround(100 * v[i] / total));
-        if (w - (lx - x) > 80) {
-            ui_rc_text(lx + 18 + (hot ? 3 : 0), ly, name, UI_RC_PX_SUB, FFMAX(w - (lx - x) - 66, 20), hot ? 255 : 215);
+        if (w - (lx - x) > UI_RS(80)) {
+            ui_rc_text(lx + UI_RS(18) + (hot ? 3 : 0), ly, name, UI_RC_PX_SUB, FFMAX(w - (lx - x) - UI_RS(66), UI_RS(20)), hot ? 255 : 215);
             ui_label(x + w - ui_text_width(pct, UI_RC_PX_SUB), ly, pct, UI_RC_PX_SUB, 245, 245, 245, 140);
         }
         if (hot)
@@ -36363,35 +36370,35 @@ static int ui_rc_pie(int x, int y, int w, SDL_Point m)
 static int ui_rc_clock(int x, int y, int w, SDL_Point m)
 {
     static const char *const num[4] = { "00", "06", "12", "18" };
-    int cx = x + w / 2, cy = y + UI_RC_TITLEH + UI_RC_CLOCKBOX / 2, i, max = 1, at = -1, edge = UI_RC_CLOCKIN + UI_RC_CLOCKLEN + 10;
+    int cx = x + w / 2, cy = y + UI_RC_TITLEH + UI_RC_CLOCKBOX / 2, i, max = 1, at = -1, edge = UI_RC_CLOCKIN + UI_RC_CLOCKLEN + UI_RS(10);
     double d = hypot(m.x - cx, m.y - cy);
     char read[64] = "";
 
     for (i = 0; i < 24; i++)
         max = FFMAX(max, ui_rc_hour[i]);
-    if (d >= UI_RC_CLOCKIN - 8 && d <= edge) {
+    if (d >= UI_RC_CLOCKIN - UI_RS(8) && d <= edge) {
         double turn = atan2(m.x - cx, cy - m.y) / (2 * M_PI);
 
         at = (int)floor((turn < 0 ? turn + 1 : turn) * 24 + 0.5) % 24;
         snprintf(read, sizeof(read), "%02d:00  \xc2\xb7  %d %s", at, ui_rc_hour[at], ui_rc_hour[at] == 1 ? "play" : "plays");
     }
     for (i = 0; i < 24; i++) {
-        double len = 3 + (double)(UI_RC_CLOCKLEN - 3) * ui_rc_hour[i] / max + (i == at ? 3 : 0);
+        double len = UI_RS(3) + (double)(UI_RC_CLOCKLEN - UI_RS(3)) * ui_rc_hour[i] / max + (i == at ? UI_RS(3) : 0);
 
         ui_rc_arc(cx, cy, UI_RC_CLOCKIN, UI_RC_CLOCKIN + len, (i - 0.32) / 24, (i + 0.32) / 24,
                   cfg_bar_r, cfg_bar_g, cfg_bar_b, i == at ? 255 : ui_rc_hour[i] ? 205 : 70);
     }
     ui_label(cx - ui_text_width(num[0], UI_RC_PX_SMALL) / 2, cy - edge, num[0], UI_RC_PX_SMALL, 245, 245, 245, 130);
-    ui_label(cx + edge - 4, cy, num[1], UI_RC_PX_SMALL, 245, 245, 245, 130);
+    ui_label(cx + edge - UI_RS(4), cy, num[1], UI_RC_PX_SMALL, 245, 245, 245, 130);
     ui_label(cx - ui_text_width(num[2], UI_RC_PX_SMALL) / 2, cy + edge, num[2], UI_RC_PX_SMALL, 245, 245, 245, 130);
-    ui_label(cx - edge + 4 - ui_text_width(num[3], UI_RC_PX_SMALL), cy, num[3], UI_RC_PX_SMALL, 245, 245, 245, 130);
+    ui_label(cx - edge + UI_RS(4) - ui_text_width(num[3], UI_RC_PX_SMALL), cy, num[3], UI_RC_PX_SMALL, 245, 245, 245, 130);
     ui_rc_heading(x, y, w, "Listening clock", read);
     return y + UI_RC_TITLEH + UI_RC_CLOCKBOX + UI_RC_SECGAP;
 }
 
 static int ui_rc_bars(int x, int y, int w, SDL_Point m)
 {
-    int i, max = 1, n = ui_rc_ntime, base = y + UI_RC_TITLEH + UI_RC_BARSH;
+    int i, max = 1, n = ui_rc_ntime, base = y + UI_RC_TITLEH + ui_rc_barsh;
     int ink = ui_ink_dark ? 0 : 255;
     char read[96] = "", a[24], b[24];
 
@@ -36400,9 +36407,9 @@ static int ui_rc_bars(int x, int y, int w, SDL_Point m)
     for (i = 0; i < n; i++)
         max = FFMAX(max, ui_rc_time[i]);
     for (i = 0; i < n; i++) {
-        int x0 = x + i * w / n, x1 = x + (i + 1) * w / n, bw = av_clip(x1 - x0 - 3, 1, 26);
-        int h = ui_rc_time[i] ? FFMAX(ui_rc_time[i] * UI_RC_BARSH / max, 4) : 2;
-        SDL_Rect col = { x0, y + 12, x1 - x0, UI_RC_BARSH + 10 }, bar = { x0 + (x1 - x0 - bw) / 2, base - h, bw, h };
+        int x0 = x + i * w / n, x1 = x + (i + 1) * w / n, bw = av_clip(x1 - x0 - UI_RS(3), 1, UI_RS(26));
+        int h = ui_rc_time[i] ? FFMAX(ui_rc_time[i] * ui_rc_barsh / max, UI_RS(4)) : UI_RS(2);
+        SDL_Rect col = { x0, y + UI_RS(12), x1 - x0, ui_rc_barsh + UI_RS(10) }, bar = { x0 + (x1 - x0 - bw) / 2, base - h, bw, h };
         int hot = SDL_PointInRect(&m, &col), last = ui_rc_today - (n - 1 - i) * ui_rc_step;
 
         if (ui_rc_time[i])
@@ -36418,10 +36425,10 @@ static int ui_rc_bars(int x, int y, int w, SDL_Point m)
         }
     }
     ui_rc_date(ui_rc_today - n * ui_rc_step + 1, a, sizeof(a));
-    ui_label(x, base + 14, a, UI_RC_PX_SMALL, 245, 245, 245, 130);
-    ui_label(x + w - ui_text_width("Today", UI_RC_PX_SMALL), base + 14, "Today", UI_RC_PX_SMALL, 245, 245, 245, 130);
+    ui_label(x, base + UI_RS(14), a, UI_RC_PX_SMALL, 245, 245, 245, 130);
+    ui_label(x + w - ui_text_width("Today", UI_RC_PX_SMALL), base + UI_RS(14), "Today", UI_RC_PX_SMALL, 245, 245, 245, 130);
     ui_rc_heading(x, y, w, "Plays over time", read);
-    return base + 24 + UI_RC_SECGAP;
+    return base + UI_RS(24) + UI_RC_SECGAP;
 }
 
 static int ui_rc_weeks(int x, int y, int w, SDL_Point m)
@@ -36447,18 +36454,18 @@ static int ui_rc_weeks(int x, int y, int w, SDL_Point m)
     }
     ui_rc_heading(x, y, w, "Last 16 weeks", read);
     i = UI_RC_DAYS / 7 * step + UI_RC_COLGAP;   /* the streak goes beside the squares if there is room */
-    if (w - i >= 150) {
+    if (w - i >= UI_RS(150)) {
         snprintf(t, sizeof(t), "Longest streak: %d %s", ui_rc_best, ui_rc_best == 1 ? "day" : "days");
-        ui_rc_text(x + i, y + UI_RC_TITLEH + 8, t, UI_RC_PX_NUM, w - i, 220);
+        ui_rc_text(x + i, y + UI_RC_TITLEH + UI_RS(8), t, UI_RC_PX_NUM, w - i, 220);
         snprintf(t, sizeof(t), "Now: %d %s", ui_rc_run, ui_rc_run == 1 ? "day" : "days");
-        ui_rc_text(x + i, y + UI_RC_TITLEH + 30, t, UI_RC_PX_NUM, w - i, 170);
+        ui_rc_text(x + i, y + UI_RC_TITLEH + UI_RS(30), t, UI_RC_PX_NUM, w - i, 170);
         return y + UI_RC_TITLEH + 7 * step + UI_RC_SECGAP;
     }
     snprintf(t, sizeof(t), "Longest streak: %d %s  \xc2\xb7  Now: %d %s", ui_rc_best, ui_rc_best == 1 ? "day" : "days",
              ui_rc_run, ui_rc_run == 1 ? "day" : "days");
-    y += UI_RC_TITLEH + 7 * step + 8;
+    y += UI_RC_TITLEH + 7 * step + UI_RS(8);
     ui_rc_text(x, y, t, UI_RC_PX_SUB, w, 170);
-    return y + 10 + UI_RC_SECGAP;
+    return y + UI_RS(10) + UI_RC_SECGAP;
 }
 
 /* ----- v108f: the Edit credits card ----- */
@@ -36559,7 +36566,7 @@ static void ui_rc_ed_draw(const SDL_Rect *area)
 {
     static const char *const music[3] = { "Song", "Main artists, separated by ;", "Featured, separated by ;" };
     static const char *const video[2] = { "Title", "Channel" };
-    int h = 2 * UI_RC_EDPAD + 30 + ui_rc_nfield * UI_RC_EDFIELD + 36, ink = ui_ink_dark, i, x, y, w, fy, c;
+    int h = 2 * UI_RC_EDPAD + UI_RS(30) + ui_rc_nfield * UI_RC_EDFIELD + UI_RS(36), ink = ui_ink_dark, i, x, y, w, fy, c;
     SDL_Rect card = { 0, 0, FFMIN(UI_RC_EDW, area->w - 16), h };
     int64_t now = av_gettime_relative();
 
@@ -36575,16 +36582,16 @@ static void ui_rc_ed_draw(const SDL_Rect *area)
     c = ui_ink_dark ? 20 : 245;
     x = card.x + UI_RC_EDPAD;
     w = card.w - 2 * UI_RC_EDPAD;
-    y = card.y + UI_RC_EDPAD + 6;
+    y = card.y + UI_RC_EDPAD + UI_RS(6);
     ui_label(x, y, "Edit credits", UI_RC_PX_SUM, 245, 245, 245, 255);
-    for (i = 0, y += 26; i < ui_rc_nfield; i++, y += UI_RC_EDFIELD) {
+    for (i = 0, y += UI_RS(26); i < ui_rc_nfield; i++, y += UI_RC_EDFIELD) {
         int id = UI_TX_R0 + i, st, on = i == ui_rc_ef;
         SDL_Rect box;
         char t[512];
 
-        ui_label(x, y + 6, ui_rc_nfield == 2 ? video[i] : music[i], UI_RC_PX_SMALL, 245, 245, 245, 140);
-        fy = y + 30;
-        box = (SDL_Rect){ x, fy - 14, w, 30 };
+        ui_label(x, y + UI_RS(6), ui_rc_nfield == 2 ? video[i] : music[i], UI_RC_PX_SMALL, 245, 245, 245, 140);
+        fy = y + UI_RS(30);
+        box = (SDL_Rect){ x, fy - UI_RS(14), w, UI_RS(30) };
         st = ui_ed_start(ui_rc_et[i], av_clip(ui_rc_ecur[i], 0, (int)strlen(ui_rc_et[i])), UI_RC_PX_SEC, w - 8);
         ui_tx_reg(id, ui_rc_et[i], i ? (int)sizeof(ui_rc_et[i]) - 1 : 255, &ui_rc_ecur[i], &box, x, st, UI_RC_PX_SEC,
                   on && ui_rc_efresh ? &ui_rc_efresh : NULL);
@@ -36595,19 +36602,19 @@ static void ui_rc_ed_draw(const SDL_Rect *area)
         if (t[0])
             ui_label(x, fy, t, UI_RC_PX_SEC, 245, 245, 245, 255);
         SDL_SetRenderDrawColor(renderer, on ? cfg_bar_r : c, on ? cfg_bar_g : c, on ? cfg_bar_b : c, on ? 220 : 60);
-        SDL_RenderDrawLine(renderer, x, fy + 15, x + w, fy + 15);
+        SDL_RenderDrawLine(renderer, x, fy + UI_RS(15), x + w, fy + UI_RS(15));
         ui_ib_add(&box);
         if (on && (now / 500000) % 2 == 0) {
             int cx = x + ui_ed_cx(ui_rc_et[i], st, ui_rc_ecur[i], UI_RC_PX_SEC) + 1;
 
             SDL_SetRenderDrawColor(renderer, c, c, c, 220);
-            SDL_RenderDrawLine(renderer, cx, fy - 10, cx, fy + 10);
+            SDL_RenderDrawLine(renderer, cx, fy - UI_RS(10), cx, fy + UI_RS(10));
         }
     }
-    y += 16;
+    y += UI_RS(16);
     ui_rc_word(x, y, "Reset", 0, UI_RC_H_RESET, 0);
     ui_rc_word(x + w - ui_text_width("Save", UI_RC_PX_WORD), y, "Save", 1, UI_RC_H_SAVE, 0);
-    ui_rc_word(x + w - ui_text_width("Save", UI_RC_PX_WORD) - 28 - ui_text_width("Cancel", UI_RC_PX_WORD), y, "Cancel", 0, UI_RC_H_CANCEL, 0);
+    ui_rc_word(x + w - ui_text_width("Save", UI_RC_PX_WORD) - UI_RS(28) - ui_text_width("Cancel", UI_RC_PX_WORD), y, "Cancel", 0, UI_RC_H_CANCEL, 0);
     ui_ink_dark = ink;
 }
 
@@ -36629,29 +36636,40 @@ static int ui_rc_stats(int x, int y, int max_w, int right, int songs)
     if (right)
         x -= total;
     for (i = 0; i < n && (right || total <= max_w || i < 4); i++) {
-        ui_label(x, y + 12, num[i], UI_RC_PX_SUM, 245, 245, 245, 255);
-        ui_label(x, y + 33, word[i], UI_RC_PX_SMALL, 245, 245, 245, 140);
+        ui_label(x, y + UI_RS(12), num[i], UI_RC_PX_SUM, 245, 245, 245, 255);
+        ui_label(x, y + UI_RS(33), word[i], UI_RC_PX_SMALL, 245, 245, 245, 140);
         x += wd[i] + UI_RC_STATGAP;
     }
     return total;
 }
 
-static int ui_rc_songs(int x, int y, int w)
+/* v110l: bottom = the y to fill down to (0 = the usual number of rows) */
+static int ui_rc_songs(int x, int y, int w, int bottom)
 {
-    int i;
+    int i, rows = FFMAX(UI_RC_N, (bottom - y - UI_RC_TITLEH + UI_RS(6)) / UI_RC_LINE);
 
     ui_label(x, y, ui_rc_all ? "Most played and watched" : "Top songs", UI_RC_PX_SEC, 245, 245, 245, 255);
-    for (i = 0, y += UI_RC_TITLEH - 6; i < ui_rc_nsong && i < UI_RC_N; i++, y += UI_RC_LINE)
+    for (i = 0, y += UI_RC_TITLEH - UI_RS(6); i < ui_rc_nsong && i < rows; i++, y += UI_RC_LINE)
         ui_rc_row(x, y, w, i + 1, i, 0);
-    return y + UI_RC_SECGAP + 6;
+    return y + UI_RC_SECGAP + UI_RS(6);
 }
 
-static int ui_rc_people(int x, int y, int w)
+static int ui_rc_people(int x, int y, int w, int bottom)
 {
-    if (ui_rc_nart)
-        y = ui_rc_grid(x, y, w, "Your artists", ui_rc_nart, ui_rc_more, UI_RC_H_MORE, 0);
-    if (ui_rc_all && ui_rc_nch)
-        y = ui_rc_grid(x, y, w, "Your channels", ui_rc_nch, ui_rc_chmore, UI_RC_H_CHMORE, 1);
+    int cols = FFMAX((w + UI_RC_GAP) / (UI_RC_CARDW + UI_RC_GAP), 1), rowh = UI_RC_CARDH + UI_RC_GAP;
+    int chrows = ui_rc_all ? FFMIN((ui_rc_nch + cols - 1) / cols, 2) : 0;
+    int keep = chrows ? UI_RC_TITLEH + UI_RC_SECGAP + chrows * rowh : 0;    /* room held for the channels */
+    int rows;
+
+    if (ui_rc_nart) {
+        rows = (bottom - y - UI_RC_TITLEH - keep) / rowh;
+        y = ui_rc_grid(x, y, w, "Your artists", ui_rc_nart, ui_rc_more, UI_RC_H_MORE, 0, FFMAX(UI_RC_CARDS, rows * cols));
+    }
+    if (ui_rc_all && ui_rc_nch) {
+        rows = (bottom - y - UI_RC_TITLEH) / rowh;
+        y = ui_rc_grid(x, y, w, "Your channels", ui_rc_nch, ui_rc_chmore, UI_RC_H_CHMORE, 1,
+                       bottom ? FFMAX(chrows, rows) * cols : UI_RC_CARDS);
+    }
     return y;
 }
 
@@ -36676,13 +36694,17 @@ static void ui_rc_draw(int ww, int wh)
 {
     static const char *const per[4] = { "Week", "Month", "Year", "All time" };
     static int64_t last = 0;
+    double zoom = ui_rc_k =                     /* v110l: set before any size is read */
+        floor(av_clipd(FFMIN(ww / UI_RC_FILL_W, (wh - UI_RC_TOP) / UI_RC_FILL_H), 1.0, UI_RC_MAXK) * 20) / 20;
     SDL_Rect r = { UI_RC_EDGE, UI_RC_TOP, ww - 2 * UI_RC_EDGE, wh - UI_RC_TOP - UI_RC_EDGE };
     int w = FFMIN(r.w - 2 * UI_RC_PAD, UI_RC_MAXW), x0 = r.x + (r.w - w) / 2;
-    int i, x, y = r.y + UI_RC_HEAD / 2 + 2, top, hot, nud;
+    int i, x, y = r.y + UI_RC_HEAD / 2 + UI_RS(2), top, hot, nud;
     int64_t now = av_gettime_relative();
     const UiRcTop *a = NULL;
     char t[400];
 
+    (void)zoom;
+    ui_rc_barsh = UI_RC_BARSH;
     ui_rc_nhit = 0;
     if (!ui_rc_on)
         return;
@@ -36691,7 +36713,7 @@ static void ui_rc_draw(int ww, int wh)
     ui_ink_dark = 0;
     ui_glass(&r, UI_RC_RAD);                    /* on a light Solid fill this turns the text dark */
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    ui_rc_body = (SDL_Rect){ r.x, r.y + UI_RC_HEAD, r.w, FFMAX(r.h - UI_RC_HEAD - 6, 1) };
+    ui_rc_body = (SDL_Rect){ r.x, r.y + UI_RC_HEAD, r.w, FFMAX(r.h - UI_RC_HEAD - UI_RS(6), 1) };
 
     /* one row: the name, the periods, what is counted; Back and Close at the right */
     ui_label(x0, y, "ReCap", UI_RC_PX_TITLE, 245, 245, 245, 255);
@@ -36713,14 +36735,14 @@ static void ui_rc_draw(int ww, int wh)
     if (ui_rc_art_open >= 0 && ui_rc_art_open < (ui_rc_open_ch ? ui_rc_nch : ui_rc_nart))
         a = ui_rc_open_ch ? &ui_rc_ch[ui_rc_art_open] : &ui_rc_art[ui_rc_art_open];
     if (!ui_rc_plays) {
-        ui_label(x, y + 24, "Nothing counted in this period yet.", UI_RC_PX_WORD, 245, 245, 245, 170);
+        ui_label(x, y + UI_RS(24), "Nothing counted in this period yet.", UI_RC_PX_WORD, 245, 245, 245, 170);
     } else if (a) {                             /* one artist or channel: everything of theirs, in two columns if wide */
         int rank = 0, cols = w >= UI_RC_TWOCOL ? 2 : 1, cw = (w - (cols - 1) * UI_RC_COLGAP) / cols;
 
-        ui_rc_text(x, y + 20, a->name, UI_RC_PX_BIG, w - 120, 255);
+        ui_rc_text(x, y + UI_RS(20), a->name, UI_RC_PX_BIG, w - UI_RS(120), 255);
         snprintf(t, sizeof(t), "%d %s", a->plays, ui_rc_unit(ui_rc_open_ch, a->plays));
-        ui_label(x + w - ui_text_width(t, UI_RC_PX_NUM), y + 20, t, UI_RC_PX_NUM, 245, 245, 245, 150);
-        y += 40;
+        ui_label(x + w - ui_text_width(t, UI_RC_PX_NUM), y + UI_RS(20), t, UI_RC_PX_NUM, 245, 245, 245, 150);
+        y += UI_RS(40);
         for (i = 0; i < ui_rc_nsong; i++)
             if (ui_rc_song[i].other == ui_rc_open_ch && ui_rc_has(&ui_rc_song[i], a->key, 0)) {
                 ui_rc_row(x + rank % cols * (cw + UI_RC_COLGAP), y + rank / cols * UI_RC_LINE, cw, rank + 1, i,
@@ -36729,7 +36751,7 @@ static void ui_rc_draw(int ww, int wh)
             }
         y += (rank + cols - 1) / cols * UI_RC_LINE;
     } else {
-        int songs = 0, y0, sw, beside;
+        int songs = 0, y0, sw, beside, fits, tile;
         SDL_Point m;
 
         SDL_GetMouseState(&m.x, &m.y);
@@ -36739,9 +36761,9 @@ static void ui_rc_draw(int ww, int wh)
             songs += !ui_rc_song[i].other;
 
         /* the headline, with the numbers beside it when wide */
-        y0 = y + 2;
-        sw = (ui_rc_all ? 6 : 4) * (48 + UI_RC_STATGAP);
-        beside = w - sw >= 340;
+        y0 = y + UI_RS(2);
+        sw = (ui_rc_all ? 6 : 4) * (UI_RS(48) + UI_RC_STATGAP);
+        beside = w - sw >= UI_RS(340);
         y = ui_rc_hero(x, y0, beside ? w - sw : w);
         if (y > y0 && beside) {
             ui_rc_stats(x + w, y0 + (UI_RC_HERO - UI_RC_STATH) / 2, sw, 1, songs);
@@ -36750,49 +36772,54 @@ static void ui_rc_draw(int ww, int wh)
             y += UI_RC_STATH + UI_RC_SECGAP;
         }
 
-        ui_label(x, y + 6, "Recently played", UI_RC_PX_SEC, 245, 245, 245, 255);
-        y += UI_RC_TITLEH + 6;
-        ui_rc_rrow = (SDL_Rect){ x, y, w, UI_RC_TILE + UI_RC_TILETXT };
-        ui_rc_side_max = FFMAX(ui_rc_nrecent * (UI_RC_TILE + UI_RC_GAP) - UI_RC_GAP - w, 0);
+        ui_label(x, y + UI_RS(6), "Recently played", UI_RC_PX_SEC, 245, 245, 245, 255);
+        y += UI_RC_TITLEH + UI_RS(6);
+        fits = FFMAX((w + UI_RC_GAP) / (UI_RC_TILE + UI_RC_GAP), 1);   /* v110l: the strip ends at the edge */
+        tile = ui_rc_nrecent >= fits ? (w - (fits - 1) * UI_RC_GAP) / fits : UI_RC_TILE;
+        ui_rc_rrow = (SDL_Rect){ x, y, w, tile + UI_RC_TILETXT };
+        ui_rc_side_max = FFMAX(ui_rc_nrecent * (tile + UI_RC_GAP) - UI_RC_GAP - w, 0);
         ui_rc_side = av_clip(ui_rc_side, 0, ui_rc_side_max);
-        SDL_RenderSetClipRect(renderer, &(SDL_Rect){ x - 2, ui_rc_body.y, w + 4, ui_rc_body.h });
+        SDL_RenderSetClipRect(renderer, &(SDL_Rect){ x, ui_rc_body.y, w, ui_rc_body.h });
         for (i = 0; i < ui_rc_nrecent; i++) {
             const UiRcTop *s = &ui_rc_song[ui_rc_recent[i]];
-            int tx = x + i * (UI_RC_TILE + UI_RC_GAP) - ui_rc_side;
+            int tx = x + i * (tile + UI_RC_GAP) - ui_rc_side;
 
-            if (tx + UI_RC_TILE < x || tx > x + w)
+            if (tx + tile < x || tx > x + w)
                 continue;
-            nud = ui_rc_spot(tx, y, UI_RC_TILE, UI_RC_TILE + UI_RC_TILETXT, UI_RC_H_SONG, ui_rc_recent[i], &hot);
-            ui_rc_tile(tx, y - nud / 2, UI_RC_TILE, s);
-            ui_rc_text(tx, y + UI_RC_TILE + 11, s->name, UI_RC_PX_SUB, UI_RC_TILE, hot ? 255 : 230);
-            ui_rc_text(tx, y + UI_RC_TILE + 26, s->by, UI_RC_PX_SMALL, UI_RC_TILE, 140);
+            nud = ui_rc_spot(tx, y, tile, tile + UI_RC_TILETXT, UI_RC_H_SONG, ui_rc_recent[i], &hot);
+            ui_rc_tile(tx, y - nud / 2, tile, s);
+            ui_rc_text(tx, y + tile + UI_RS(11), s->name, UI_RC_PX_SUB, tile, hot ? 255 : 230);
+            ui_rc_text(tx, y + tile + UI_RS(26), s->by, UI_RC_PX_SMALL, tile, 140);
         }
         SDL_RenderSetClipRect(renderer, &ui_rc_body);
-        y += UI_RC_TILE + UI_RC_TILETXT + UI_RC_SECGAP + 6;
+        y += tile + UI_RC_TILETXT + UI_RC_SECGAP + UI_RS(6);
 
         if (w >= UI_RC_THREE) {                 /* songs, people, charts: a big screen shows it all at once */
             int lw = (w - 2 * UI_RC_COLGAP) * 30 / 100, mw = w - 2 * UI_RC_COLGAP - lw - UI_RC_THIRD;
             int mx = x + lw + UI_RC_COLGAP, rx = mx + mw + UI_RC_COLGAP;
-            int yl = ui_rc_songs(x, y, lw), ym = ui_rc_people(mx, y, mw), yr = ui_rc_round(rx, y, UI_RC_THIRD, m);
+            int bottom = top + ui_rc_body.h - UI_RS(14);      /* v110l: the window's lower edge, unscrolled */
+            int yl = ui_rc_songs(x, y, lw, bottom), ym = ui_rc_people(mx, y, mw, bottom), yr = ui_rc_round(rx, y, UI_RC_THIRD, m);
+            int spare = FFMAX(yl - UI_RC_SECGAP - UI_RS(6), bottom) - (yr + UI_RC_TITLEH + UI_RC_BARSH + UI_RS(24));
 
+            ui_rc_barsh += av_clip(spare, 0, 2 * UI_RC_BARSH);
             yr = ui_rc_bars(rx, yr, UI_RC_THIRD, m);
             y = FFMAX(FFMAX(yl, ym), yr);
         } else if (w >= UI_RC_TWOCOL) {         /* songs and plays over time left, people and the round charts right */
             int lw = (w - UI_RC_COLGAP) * 47 / 100, rw = w - UI_RC_COLGAP - lw, rx = x + lw + UI_RC_COLGAP;
-            int yl = ui_rc_songs(x, y, lw), yr = ui_rc_people(rx, y, rw);
+            int yl = ui_rc_songs(x, y, lw, 0), yr = ui_rc_people(rx, y, rw, 0);
 
             yl = ui_rc_bars(x, yl, lw, m);
             yr = ui_rc_round(rx, yr, rw, m);
             y = FFMAX(yl, yr);
         } else {
-            y = ui_rc_people(x, y, w);
-            y = ui_rc_songs(x, y, w);
+            y = ui_rc_people(x, y, w, 0);
+            y = ui_rc_songs(x, y, w, 0);
             y = ui_rc_round(x, y, w, m);
             y = ui_rc_bars(x, y, w, m);
         }
         y -= UI_RC_SECGAP;
     }
-    ui_rc_max = FFMAX(y - top + 12 - ui_rc_body.h, 0);
+    ui_rc_max = FFMAX(y - top + UI_RS(12) - ui_rc_body.h, 0);
     ui_rc_scroll = av_clip(ui_rc_scroll, 0, ui_rc_max);
     SDL_RenderSetClipRect(renderer, NULL);
     if (ui_rc_ed)                               /* v108f */

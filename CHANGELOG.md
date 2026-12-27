@@ -1,5 +1,11 @@
 # Changelog
 
+## v110l
+
+- ReCap grows with the window: sizes and text scale up to fill it, and stay sharp.
+- On wide screens the songs, artists and plays-over-time chart run to the bottom of the window.
+- The Recently played strip ends at the right edge.
+
 ## v110k
 - Tab grid: every tile has its own resize grips, inside its four edges and four corners. The gaps do nothing.
 - Neighbours resize live and never overlap. On release the grid only tiles again if that fills clearly more.
