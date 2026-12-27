@@ -2,6 +2,8 @@
 
 ## v110t
 
+- install.sh writes the app-menu launcher once; the tools for drives and Show in Files are now listed as dependencies.
+- Fedora package (.rpm), built with scripts/make-rpm.sh.
 - ReCap artist page: the library glides when scrolled sideways.
 - ReCap artist page: a rubber band bounce at either end of the library.
 

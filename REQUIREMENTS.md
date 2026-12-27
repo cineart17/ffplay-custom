@@ -17,6 +17,9 @@ features we added. On Ubuntu or elementary OS, one command installs everything:
 | SDL2 and SDL2_ttf | `libsdl2-2.0-0 libsdl2-ttf-2.0-0` | The window, the drawing and the text. |
 | fontconfig and a font | `fontconfig fonts-dejavu-core` | The text font. The player asks fontconfig for your system's sans-serif font and falls back to DejaVu Sans. You can set your own in `~/.config/ffplay-custom/settings.conf`. |
 | dav1d | `libdav1d7` | AV1 video, because the build is configured with `--enable-libdav1d`. |
+| udisks2 and gio | `udisks2 libglib2.0-bin` | Mounting and unmounting drives in the file picker. |
+| dbus-send and xdg-open | `dbus-bin xdg-utils` | Show in Files. |
+| lsblk | `util-linux` (already installed) | Listing drives. |
 | A sound server | PipeWire or PulseAudio (already on a desktop install) | Sound. The crossfade plays two streams at once, which these allow. |
 | A D-Bus session | already on a desktop install | Only for the media controls. |
 
@@ -27,6 +30,12 @@ install -m 755 tools/ffplay-mpris ~/.local/bin/ffplay-mpris
 ```
 
 The optional logo for the idle screen goes in `~/.config/ffplay-custom/logo.png`.
+
+## Fedora
+
+The `.rpm` pulls in what it needs. The names differ from apt: `zenity`, `python3-gobject`, `fontconfig`,
+`dejavu-sans-fonts`, SDL2, SDL2_ttf and `libdav1d`. `scripts/make-rpm.sh` installs the build packages inside its own
+container, so all you need on your computer is `podman` (or `docker`).
 
 ## To build the player
 

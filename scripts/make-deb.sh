@@ -133,6 +133,7 @@ Architecture: $ARCH
 Maintainer: cineart17 <https://github.com/cineart17/ffplay-custom>
 Installed-Size: $SIZE
 Depends: $SHLIBS, $EXTRA
+Recommends: udisks2, libglib2.0-bin, xdg-utils, dbus-bin
 Suggests: playerctl
 Homepage: https://github.com/cineart17/ffplay-custom
 Description: Music and video player built by reworking FFmpeg's ffplay

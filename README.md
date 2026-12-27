@@ -17,8 +17,8 @@ ffplay-custom started as a simple question: *what if ffplay, the tiny player tha
 player?*
 
 It is still ffplay underneath, so it plays almost anything FFmpeg can decode. On top of that it now has browser-style tabs, a
-queue you can see and rearrange, its own file picker, a mini window you can park in a corner, and a theme you can change from a
-Preferences page.
+queue you can see and rearrange, its own file picker, a mini window you can park in a corner, and a Theme panel to make it
+yours.
 
 It is a personal project that keeps growing, so you may meet a rough edge now and then. If you do, please
 [open an issue](../../issues). It really helps.
@@ -28,33 +28,43 @@ It is a personal project that keeps growing, so you may meet a rough edge now an
 
 ## What you get
 
-**Tabs, like a browser.** Every tab has its own queue and its own idle screen. Tabs keep playing in the background, and you can
-choose per tab whether switching away pauses it. Drag tabs to reorder them, right-click one for more, and mute a single tab with
-the little speaker on it.
+**Hyprland-inspired tiling.** `Ctrl+G` shows every open tab at once, tiled like a tiling window manager. Each tile takes the
+shape of its video and the layout reflows as tabs open and close. Drag tiles to rearrange them, or pull any edge or corner to
+resize one while its neighbours make room. Videos keep playing, and song tiles have their own controls, queue and lyrics.
 
-**A queue you can see.** Press `Tab` (or swipe up with two fingers) to open the tiled view and see everything that is queued as
-tiles. Videos keep playing inside their tile, and you can search by just typing. Drag to rearrange, right-click a tile for
-*Play next*, *Add to queue* and *Add to playlist*. Swipe up again on a video queue for **Stripfilm**, a big playing video with a
-strip of small tiles below it.
+**Tabs, like a browser.** Every tab has its own queue, idle screen and file picker. Drag tabs to reorder them, mute one with
+its little speaker, or choose to pause it when you switch away.
 
-**Picture in picture.** Send any tab to its own small window that stays on top. It has its own seek bar, volume, and a mute button.
-Switching to another tab can send the video to PiP automatically, if you turn that option on.
+**A queue you can see.** Press `Tab` (or swipe up with two fingers) for the tiled queue view. Search by typing, drag to
+rearrange, and right-click for *Play next*, *Add to queue* and *Add to playlist*. Swipe up again for **Stripfilm**, a large
+playing item with a strip of small tiles below it. Removed something by mistake? Undo it.
 
-**A proper file picker.** Back, forward and up arrows, grid or list view, sorting, folders you can expand in place, search by
-typing, and your other drives show up on their own. Right-click a folder to play it, add it to the queue, or open it in a new tab.
+**A ten-band equaliser.** 31 Hz to 16 kHz with a live response curve, and presets from Pop and Rock to Jazz, Classical and
+Acoustic. Hold `Ctrl` to move neighbouring bands together. **Normalize volume** keeps songs at a similar loudness.
 
-**Made for the music too.** Cover art comes from the file, a spinning disc turns while a song plays, and the waveform shows the
-shape of the whole track and moves with the music. Crossfade between songs and a sleep timer are built in.
+**ReCap.** `Ctrl+R` shows your week, month, year or all time: top songs and artists, charts, a listening clock, streaks,
+badges and forgotten favourites. Play your ReCap or save it as a playlist. The history stays on your computer, and you can
+switch it off or clear it in Preferences.
+
+**Made for music.** Cover art, a waveform of the whole track, lyrics from the file or a `.lrc` (click a timed line to jump
+there), crossfade and a sleep timer.
+
+**Video and subtitles.** Text subtitles from the video or a file, with your choice of font, size, colour, position and delay.
+
+**Picture in picture.** Send a tab to its own small window that stays on top, with its own seek bar, volume and mute.
+
+**A proper file picker.** Grid or list view, sorting, folders that expand in place, search by typing, playlists, and your
+other drives.
 
 **Handy things you stop noticing.**
 - Playback speed from 0.5x to 3x, with the pitch kept natural
-- Picks up where you left off in long files (it asks first, if you want it to)
-- Drop files or folders onto the window to play them or add them to the queue
-- Desktop media keys and the sound menu work, thanks to a small helper (MPRIS)
-- A control bar you can rearrange by dragging its pieces around
+- A-B loop, screenshot and jump to a time, from the Playback panel
+- Picks up where you left off in long files
+- Desktop media keys and the sound menu, through a small helper (MPRIS)
+- Standard text editing, a Recent list and a control bar you can rearrange
 
-**Yours to style.** Preferences has Glass or Solid looks, a live colour picker, adjustable roundness and tint, and a searchable
-settings page. The default accent is a hot pink. Change it to whatever suits you.
+**Yours to style.** The Theme panel has Glass or Solid looks, a live colour picker, animated backdrops, your installed fonts,
+and adjustable roundness and tint. Preferences is a searchable settings page.
 
 Every change, version by version, is in the [CHANGELOG](CHANGELOG.md).
 
@@ -79,6 +89,16 @@ patched: the player is called `ffplay-custom` and keeps its own settings in `~/.
 Built and tested on **Ubuntu 24.04**, so use 24.04 or newer (or a system based on it, such as elementary OS).
 
 To remove it later: `sudo apt remove ffplay-custom`.
+
+### Fedora (44 or newer)
+
+Download the `.rpm` file from the [Releases page](../../releases/latest), then in the folder you saved it in:
+
+```bash
+sudo dnf install ./ffplay-custom-*.rpm
+```
+
+It installs as `ffplay-custom` only and leaves Fedora's own FFmpeg alone. To remove it: `sudo dnf remove ffplay-custom`.
 
 ### Or build it yourself
 
@@ -163,6 +183,15 @@ That last line also removes your settings and playlists, so skip `~/.config/ffpl
 | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
 | `Ctrl+Tab` (and `Shift`) | Next / previous tab |
 | `Ctrl+,` | Preferences |
+| `Ctrl+G` | Tab grid (two or more tabs) |
+| `Ctrl+R` | ReCap |
+| `Ctrl+J` | Jump to a time |
+| `Ctrl+O` / `Ctrl+V` | Open media / open a copied path |
+| `F11` | Full screen |
+| `Delete`, then `Ctrl+Z` | Remove from the queue, then undo |
+| Two-finger swipe down | Close the tiled view |
+| Two-finger swipe sideways | Change page, or go back, in panels, Preferences and the file picker |
+| `Menu` or `Shift+F10` | Open the right-click menu |
 | `Q` | Quit |
 | Drag a file onto the window | Play it, or add it to the queue (your choice in Preferences) |
 
@@ -176,13 +205,29 @@ The tab keys work in the Tabs layout. If you prefer one plain window, switch to 
 | Settings | `~/.config/ffplay-custom/settings.conf` |
 | Your playlists (plain `.m3u` files you can edit) | `~/.config/ffplay-custom/playlists/` |
 | Logo for the idle screen | `~/.config/ffplay-custom/logo.png` |
+| Recent files and folders | `~/.config/ffplay-custom/recent_files.txt`, `recent_places.txt` |
+| Resume positions, lyric and subtitle timing | `~/.config/ffplay-custom/resume.conf`, `timing.conf` |
+| Volume and picture in picture position | `~/.config/ffplay-custom/volume`, `miniplayer.conf` |
+| ReCap history, edits and thumbnails | `~/.config/ffplay-custom/recap*` |
+| Cover art cache | `~/.cache/ffplay-custom/` |
 | A log you can attach to a bug report | `~/.cache/ffplay-custom/log.txt` |
+
+These all stay on your computer. **Preferences > General > Privacy** has switches and Clear buttons for your history.
 
 ## Something not working?
 
 - **Open file / Open folder does nothing.** Run `./scripts/install-deps.sh` again, because `zenity` or a font may be missing.
 - **No media keys or sound-menu entry.** The helper needs `python3-gi`. `./scripts/install-deps.sh` installs it.
 - **AV1 videos do not play.** Make sure `libdav1d7` is installed. The same script covers it.
+- **Drives don't mount, or Show in Files does nothing.** Run `./scripts/install-deps.sh` again.
+- **A held swipe lets go when your fingers pause.** The player can only tell your fingers are still down if it may read the
+  touchpad. This optional udev rule allows that. It also lets any program you run read the touchpad, so skip it if you
+  would rather not:
+
+  ```bash
+  echo 'SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-ffplay-custom-touchpad.rules
+  sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=input
+  ```
 - **Anything else.** Look at `~/.cache/ffplay-custom/log.txt`, then [open an issue](../../issues) and paste what it says. It
   helps to mention your distro and what you were doing when it happened.
 
@@ -201,7 +246,7 @@ system. That is why the repo is shaped the way it is.
 | `patches/ffplay-custom.patch` | Every change as a single patch against the original FFmpeg 6.1.1 `ffplay.c`. `build.sh` applies it. |
 | `patch_queue/` | The update scripts (`patch_queue_vN.py`) the project was built with, one per version. Kept as history. |
 | `tools/ffplay-mpris` | Small Python helper that connects the player to your desktop's media controls. |
-| `scripts/` | `install-deps.sh`, `build.sh` and `install.sh` for visitors. `sync.sh` and `make-deb.sh` (builds the `.deb` for a release) are for maintainers. |
+| `scripts/` | `install-deps.sh`, `build.sh` and `install.sh` for visitors. `sync.sh`, `make-deb.sh` and `make-rpm.sh` (build the `.deb` and `.rpm` for a release) are for maintainers. |
 | `assets/logo.png` | The logo. |
 | `CHANGELOG.md`, `REQUIREMENTS.md`, `NOTICE.md`, `LICENSE` | What changed, what you need, credits and licence. |
 

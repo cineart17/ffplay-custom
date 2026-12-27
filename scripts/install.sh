@@ -58,22 +58,8 @@ case ":$PATH:" in
 esac
 echo "Done."
 
-# Create application launcher and Desktop shortcut on first install
-DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-mkdir -p "$DESKTOP_DIR"
-cat << 'DESK' > "$DESKTOP_DIR/ffplay-custom.desktop"
-[Desktop Entry]
-Type=Application
-Name=ffplay-custom
-Comment=Custom media player based on FFmpeg and SDL2
-Exec=ffplay-custom %F
-Icon=$HOME/.config/ffplay-custom/logo.png
-Terminal=false
-Categories=AudioVideo;Audio;Video;Player;
-MimeType=audio/mpeg;audio/mp4;audio/x-m4a;audio/ogg;audio/opus;audio/x-opus+ogg;audio/flac;audio/wav;audio/x-wav;audio/webm;video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/ogg;
-DESK
-sed -i "s|\$HOME|$HOME|g" "$DESKTOP_DIR/ffplay-custom.desktop"
+# A Desktop shortcut on first install: a copy of the launcher written above
 if [ -d "$HOME/Desktop" ] && [ ! -f "$HOME/Desktop/ffplay-custom.desktop" ]; then
-    cp "$DESKTOP_DIR/ffplay-custom.desktop" "$HOME/Desktop/ffplay-custom.desktop"
+    cp "$HOME/.local/share/applications/ffplay-custom.desktop" "$HOME/Desktop/ffplay-custom.desktop"
     chmod +x "$HOME/Desktop/ffplay-custom.desktop"
 fi
