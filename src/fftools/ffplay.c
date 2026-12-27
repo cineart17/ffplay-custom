@@ -40009,6 +40009,7 @@ static void ui_tabs_draw(int w, int cy)
 #define UI_TCM_ROW 40                   /* v96: larger rows, an icon in front of each */
 #define UI_TCM_W 300
 #define UI_TCM_GAP 11                   /* v96: the room (with a thin line) between two groups of rows */
+static int ui_tcm_y;                    /* v110b5: 0 = the menu hangs under the tab strip */
 static int ui_tcm_pos = -1, ui_tcm_hover = -1, ui_tcm_x = 0;   /* the tab's place in the strip (-1 = closed), the row under the mouse, where it opens */
 static int ui_tdrag = -1, ui_tdrag_x0 = 0, ui_tdrag_on = 0;    /* the slot of the tab pressed (-1 = none), where it was pressed, 1 = it is being moved */
 
@@ -40017,6 +40018,11 @@ static int ui_tcm_rows(int pos, int *id)        /* the rows of the menu of the t
     Tab *t = &ui_tabs[ui_tab_order[pos]];
     int n = 0;
 
+    if (ui_tcm_y) {                             /* v110b5: opened on a tile: 5 open the tab, 6 play or pause */
+        id[n++] = 5;
+        if (t->is)
+            id[n++] = 6;
+    }
     if (ui_tab_pip_show(t))
         id[n++] = 0;
     if (ui_tab_mute_show(t))
@@ -40037,6 +40043,8 @@ static const char *ui_tcm_label(int pos, int id)
     case 0:  return t->pip_win ? "Exit picture-in-picture" : "Picture-in-picture";
     case 1:  return t->is && t->is->muted ? "Unmute tab" : "Mute tab";
     case 2:  return "New tab";
+    case 5:  return "Open tab";
+    case 6:  return t->is && t->is->paused ? "Play" : "Pause";
     case 3:  return "Close tab";
     default: return "Close other tabs";
     }
@@ -40044,7 +40052,7 @@ static const char *ui_tcm_label(int pos, int id)
 
 static int ui_tcm_grp(int id)                   /* v96: the rows are in three groups: PiP and mute, New tab, Close tab and Close other tabs */
 {
-    return id <= 1 ? 0 : id == 2 ? 1 : 2;
+    return id <= 1 || id >= 5 ? 0 : id == 2 ? 1 : 2;
 }
 
 static int ui_tcm_ry(const int *id, int i)      /* v96: where row i starts, from the top of the card */
@@ -40065,6 +40073,12 @@ static SDL_Rect ui_tcm_rect(int w, const int *id, int n)
     r.h = ui_tcm_ry(id, n - 1) + UI_TCM_ROW + 10;
     r.x = av_clip(ui_tcm_x, 6, FFMAX(w - r.w - 6, 6));
     r.y = UI_TB_H + 4;
+    if (ui_tcm_y && cur_tab->window) {          /* v110b5: at the mouse, kept inside the window */
+        int ww, wh;
+
+        SDL_GetWindowSize(cur_tab->window, &ww, &wh);
+        r.y = av_clip(ui_tcm_y, UI_TB_H + 4, FFMAX(wh - r.h - 6, UI_TB_H + 4));
+    }
     return r;
 }
 
@@ -40154,6 +40168,10 @@ static void ui_tcm_draw(int w)
             SDL_RenderFillRect(renderer, &ln);
         }
         ic = id[i] == 0 ? UI_IC_PIP : id[i] == 1 ? UI_IC_VOLUME : id[i] == 2 ? UI_IC_PLUS : id[i] == 3 ? UI_IC_POWER : UI_IC_X;
+        if (id[i] == 5)                         /* v110b5 */
+            ic = UI_IC_VIDEO;
+        if (id[i] == 6)
+            ic = t->is && t->is->paused ? UI_IC_T_PLAY : UI_IC_T_PAUSE;
         ui_icon(ic, x0, cy, 20, 245, 245, 245, (int)((on ? 255 : 205) * f));
         if (id[i] == 1 && !(t->is && t->is->muted)) {   /* Mute tab: the speaker struck through */
             SDL_SetRenderDrawColor(renderer, 245, 245, 245, (int)((on ? 255 : 205) * f));
@@ -40185,6 +40203,14 @@ static void ui_tcm_act(int pos, int id)
     Tab *t = &ui_tabs[ui_tab_order[pos]];
 
     switch (id) {
+    case 5:
+        ui_tg_close();
+        ui_tab_request((int)(t - ui_tabs));
+        break;
+    case 6:
+        if (t->is)
+            toggle_pause(t->is);
+        break;
     case 0:
         ui_pip_toggle_tab(t);
         break;
@@ -40739,6 +40765,14 @@ static struct {
 static struct { UiTgRect from, to, now; int64_t t0; int live; } ui_tg_an[UI_TG_MAX + 1];     /* by slot; the last is + */
 static struct { int slot; SDL_Rect tile, pic, x, spk; } ui_tg_hit[UI_TG_MAX];                   /* slot -1 = + */
 static int ui_tg_nhit, ui_tg_used, ui_tg_keep_dir, ui_tg_known;
+#define UI_TG_PEEK    56                /* v110b5: how much room each neighbour of a grown tile gets */
+#define UI_TG_VOL_W   110               /* v110b5: the volume slider */
+#define UI_TG_SEEK_H  18                /* v110b5: where the seek bar can be grabbed */
+static int ui_tg_focus = -1;            /* v110b5: the slot of the grown tile, -1 = the plain grid */
+static int ui_tg_focus_on(void) { return ui_tg_focus >= 0; }
+static int ui_tg_axis;                  /* 0 = the others sit left and right, 1 = above and below */
+static double ui_tg_frac;               /* where a held seek bar is */
+static struct { SDL_Rect seek, vol; } ui_tg_ctl[UI_TG_MAX];     /* same order as ui_tg_hit */
 static double ui_tg_scroll, ui_tg_shown, ui_tg_max;
 static SDL_Rect ui_tg_dir_r;
 static struct { int n, w, h, dir; double ratio[UI_TG_MAX]; UiTgRect out[UI_TG_MAX]; int used, first;
@@ -40756,6 +40790,24 @@ static SDL_Rect ui_tg_pics[UI_TG_MAX];          /* v110b2: where each tile's pic
 #define UI_TG_CORNER_IN  5              /* and this far inside (the close and speaker buttons start after it) */
 static int ui_tg_dirty;
 
+/* seek a tab to the place under the mouse on its bar */
+static void ui_tg_seek_to(VideoState *is, const SDL_Rect *bar, int x)
+{
+    if (!is || !is->ic || is->ic->duration <= 0 || bar->w <= 0)
+        return;
+    ui_tg_frac = av_clipd((double)(x - bar->x) / bar->w, 0.0, 1.0);
+    stream_seek(is, (is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time : 0) +
+                    (int64_t)(ui_tg_frac * is->ic->duration), 0, 0);
+}
+
+static void ui_tg_vol_to(VideoState *is, const SDL_Rect *bar, int x)
+{
+    if (!is || bar->w <= 0)
+        return;
+    is->audio_volume = ui_vol_at(av_clipd((double)(x - bar->x) / bar->w, 0.0, 1.0));
+    is->muted = 0;
+}
+
 static void ui_tg_drag_end(void)
 {
     memset(&ui_tg_drag, 0, sizeof(ui_tg_drag));
@@ -40766,7 +40818,7 @@ static int ui_tg_cut_at(int x, int y)          /* the divider under the mouse, -
     int i;
     double px = x - UI_TG_EDGE + (ui_tg_used == 2 ? ui_tg_shown : 0), py = y - UI_TG_TOP + (ui_tg_used == 1 ? ui_tg_shown : 0);
 
-    if (y < UI_TG_TOP)
+    if (y < UI_TG_TOP || ui_tg_focus_on())       /* v110b5: no dividers or corners while a tile is grown */
         return -1;
     for (i = 0; i < ui_tg_last.split.ncut; i++) {
         const UiTgCut *c = &ui_tg_last.split.c[i];
@@ -40787,7 +40839,7 @@ static int ui_tg_corner_at(int x, int y, int c[2], double line[2], int *place)
     double sx = ui_tg_used == 2 ? ui_tg_shown : 0, sy = ui_tg_used == 1 ? ui_tg_shown : 0;
     int i, k, corner, pass;
 
-    if (y < UI_TG_TOP)
+    if (y < UI_TG_TOP || ui_tg_focus_on())       /* v110b5 */
         return 0;
     for (i = 0; i < ui_tg_last.first && i < ui_tg_last.n; i++) {
         const UiTgRect *o = &ui_tg_last.out[i];
@@ -40862,6 +40914,7 @@ static void ui_tg_close(void)
         memset(&ui_tg_pic[i], 0, sizeof(ui_tg_pic[i]));
     }
     ui_tg_on = 0;
+    ui_tg_focus = -1;
     ui_tg_nhit = 0;
     ui_tg_cur = 0;
     ui_tg_drag_end();
@@ -41008,6 +41061,7 @@ static void ui_tg_card(const SDL_Rect *r, int icon, const char *line)
 
 static void ui_tg_tile(int slot, const SDL_Rect *tile, SDL_Point m)
 {
+    SDL_Rect seek = { 0, 0, 0, 0 }, vol = { 0, 0, 0, 0 };     /* v110b5 */
     static double nud[UI_TG_MAX][2];
     static int64_t last[UI_TG_MAX];
     Tab *t = slot >= 0 ? &ui_tabs[slot] : NULL;
@@ -41057,7 +41111,7 @@ static void ui_tg_tile(int slot, const SDL_Rect *tile, SDL_Point m)
                    current ? av_clip(cfg_bar_r + 60, 0, 255) : 245, current ? av_clip(cfg_bar_g + 60, 0, 255) : 245,
                    current ? av_clip(cfg_bar_b + 60, 0, 255) : 245, hot || current ? 255 : 190);
     }
-    if (slot >= 0 && hot && pic.w > 3 * UI_TG_BTN * 2) {
+    if (slot >= 0 && hot && (ui_tg_focus < 0 || ui_tg_focus == slot) && pic.w > 3 * UI_TG_BTN * 2) {     /* v110b5 */
         int64_t now = av_gettime_relative();
         double dt = FFMIN((now - last[i]) / 1000000.0, 0.05);
         int bx = pic.x + pic.w - UI_TG_BTN - 6, sx = pic.x + UI_TG_BTN + 6, by = pic.y + UI_TG_BTN + 6, over, nx;
@@ -41077,14 +41131,96 @@ static void ui_tg_tile(int slot, const SDL_Rect *tile, SDL_Point m)
             nx = sx + ui_nudge(&nud[i][1], over, dt);
             ui_fan(sx, by, UI_TG_BTN, 0, 6.28318531, 28, 0, 0, 0, 150);
             ui_vol_anim(nx, by, 0.75, is->muted ? 0 : ui_vol_frac(is->audio_volume), over ? 255 : 200);
+            /* v110b5: the slider opens while the mouse is on the speaker or on the slider */
+            vol = (SDL_Rect){ spk.x + spk.w + 6, by - 9, FFMIN(UI_TG_VOL_W, pic.x + pic.w - spk.x - spk.w - 2 * UI_TG_BTN - 18), 18 };
+            {
+                SDL_Rect zone = { spk.x, spk.y, spk.w + 6 + vol.w, spk.h };
+
+                if (vol.w >= 40 && (SDL_PointInRect(&m, &zone) || (ui_tg_drag.kind == 5 && ui_tg_drag.slot == slot)))
+                    ui_ms_volbar(vol.x, by, vol.w, vol.w, vol.h, is->muted ? 0 : ui_vol_frac(is->audio_volume));
+                else
+                    vol.w = 0;
+            }
         }
     }
+    /* v110b5: the seek bar of a video tile: a thin track, thicker under the mouse, the time at its right end */
+    if (slot >= 0 && is && !t->pip_win && ui_pip_isvid(t) && is->ic && is->ic->duration > 0 && pic.w > 160 &&
+        ((ui_tg_focus < 0 ? hot : ui_tg_focus == slot) || (ui_tg_drag.kind == 4 && ui_tg_drag.slot == slot))) {
+        double dur = is->ic->duration / (double)AV_TIME_BASE, pos = get_master_clock(is), frac;
+        double start = is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time / (double)AV_TIME_BASE : 0;
+        char when[32];
+        int tw, on, h, r, g, b, s;
+        SDL_Rect line;
+
+        pos = isnan(pos) ? is->seek_pos / (double)AV_TIME_BASE - start : pos - start;
+        frac = ui_tg_drag.kind == 4 && ui_tg_drag.slot == slot ? ui_tg_frac : av_clipd(pos / dur, 0.0, 1.0);
+        s = (int)(frac * dur);
+        if (s >= 3600)
+            snprintf(when, sizeof(when), "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+        else
+            snprintf(when, sizeof(when), "%d:%02d", s / 60, s % 60);
+        tw = ui_text_width(when, UI_TG_PX);
+        seek = (SDL_Rect){ pic.x + 10, pic.y + pic.h - UI_TG_SEEK_H - 4, pic.w - tw - 30, UI_TG_SEEK_H };
+        on = SDL_PointInRect(&m, &seek) || (ui_tg_drag.kind == 4 && ui_tg_drag.slot == slot);
+        h = on ? 7 : 4;
+        line = (SDL_Rect){ seek.x, seek.y + (seek.h - h) / 2, seek.w, h };
+        ui_col_pick(cfg_volc, &r, &g, &b);
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 110);
+        ui_pill(&line);
+        line.w = (int)(seek.w * frac);
+        SDL_SetRenderDrawColor(renderer, r, g, b, 235);
+        if (line.w > 0)
+            ui_pill(&line);
+        ui_label(seek.x + seek.w + 10, seek.y + seek.h / 2, when, UI_TG_PX, 245, 245, 245, 230);
+    }
+    ui_tg_ctl[i].seek = seek;
+    ui_tg_ctl[i].vol = vol;
     ui_tg_hit[i].slot = slot;
     ui_tg_hit[i].tile = *tile;
     ui_tg_hit[i].pic = pic;
     ui_tg_hit[i].x = x;
     ui_tg_hit[i].spk = spk;
     ui_tg_nhit++;
+}
+
+/* v110b5: change the targets so the grown tile fills nearly the whole area and its neighbours peek.
+   The easing in ui_tg_anim() makes it grow. */
+static void ui_tg_grow(const int *slot, const double *ratio, int n, const SDL_Rect *area, UiTgRect *to)
+{
+    double along[UI_TG_MAX], cross[UI_TG_MAX], at[UI_TG_MAX], pos = 0, shift;
+    int i, f = -1;
+
+    for (i = 0; i < n; i++)
+        if (slot[i] == ui_tg_focus)
+            f = i;
+    if (f < 0 || n < 2) {                           /* that tab is gone */
+        ui_tg_focus = -1;
+        return;
+    }
+    ui_tg_axis = ui_tg_used ? ui_tg_used == 1 : area->h > area->w;
+    for (i = 0; i < n; i++) {
+        double r = ratio[i] > 0 ? ratio[i] : UI_TG_FLEX_ROW;
+        double W = area->w - (ui_tg_axis ? 0 : 2 * UI_TG_PEEK);
+        double H = area->h - (ui_tg_axis ? 2 * UI_TG_PEEK : 0);
+        double w = FFMIN(W, r * (H - UI_TG_LABEL)), h = w / r + UI_TG_LABEL;
+
+        along[i] = ui_tg_axis ? h : w;
+        cross[i] = ui_tg_axis ? w : h;
+        at[i] = pos;
+        pos += along[i] + UI_TG_GAP;
+    }
+    shift = ((ui_tg_axis ? area->h : area->w) - along[f]) / 2 - at[f];
+    for (i = 0; i < n; i++) {
+        double a = at[i] + shift, c = ((ui_tg_axis ? area->w : area->h) - cross[i]) / 2;
+
+        to[i] = ui_tg_axis ? (UiTgRect){ c, a, cross[i], along[i] } : (UiTgRect){ a, c, along[i], cross[i] };
+        /* the draw takes the scroll off again */
+        if (ui_tg_used == 2)
+            to[i].x += ui_tg_shown;
+        if (ui_tg_used == 1)
+            to[i].y += ui_tg_shown;
+    }
 }
 
 static void ui_tg_draw(int ww, int wh)
@@ -41096,6 +41232,7 @@ static void ui_tg_draw(int ww, int wh)
     int i, n = ui_ntabs, plus = 0 /* v110b2: the tab strip's + does it */, dir = cfg_grid_scroll ? cfg_grid_scroll : ui_tg_keep_dir;
     double ratio[UI_TG_MAX], dt = FFMIN((now - prev) / 1000000.0, 0.1), end = 0;
     int slot[UI_TG_MAX], grown;
+    UiTgRect to[UI_TG_MAX];                         /* v110b5 */
     SDL_Point m;
     char t[64];
 
@@ -41181,16 +41318,19 @@ static void ui_tg_draw(int ww, int wh)
     if (ui_tg_cur || ui_tg_drag.moved)
         m.x = m.y = -10000;                         /* no hover while a divider or a tile has the mouse */
     SDL_RenderSetClipRect(renderer, &area);
+    memcpy(to, ui_tg_last.out, n * sizeof(*to));
+    if (ui_tg_focus >= 0)
+        ui_tg_grow(slot, ratio, n, &area, to);
     for (i = 0; i < n; i++) {
         int key = slot[i] < 0 ? UI_TG_MAX : slot[i];
         UiTgRect q;
         SDL_Rect tile;
 
-        if (ui_tg_drag.kind >= 2) {                 /* a dragged divider: the tiles follow at once */
+        if (ui_tg_drag.kind == 2 || ui_tg_drag.kind == 3) {   /* a dragged divider: the tiles follow at once */
             ui_tg_an[key].from = ui_tg_an[key].to = ui_tg_an[key].now = ui_tg_last.out[i];
             ui_tg_an[key].live = 1;
         }
-        q = ui_tg_anim(key, ui_tg_last.out[i], now);
+        q = ui_tg_anim(key, to[i], now);
         tile = (SDL_Rect){ area.x + (int)lround(q.x - (ui_tg_used == 2 ? ui_tg_shown : 0)),
                           area.y + (int)lround(q.y - (ui_tg_used == 1 ? ui_tg_shown : 0)),
                           (int)lround(q.w), (int)lround(q.h) };
@@ -41259,14 +41399,33 @@ static int ui_tg_event(VideoState *is, SDL_Event *e)
         SDL_Keycode k = e->key.keysym.sym;
         int ctrl = e->key.keysym.mod & KMOD_CTRL;
 
-        if (k == SDLK_ESCAPE)
+        if (k == SDLK_ESCAPE && ui_tg_focus >= 0)       /* v110b5: first back to the grid */
+            ui_tg_focus = -1;
+        else if (k == SDLK_ESCAPE)
             ui_tg_close();
+        else if (ui_tg_focus >= 0 && (k == SDLK_LEFT || k == SDLK_UP || k == SDLK_RIGHT || k == SDLK_DOWN)) {
+            int at = ui_tab_pos(ui_tg_focus) + (k == SDLK_LEFT || k == SDLK_UP ? -1 : 1);
+
+            if (at >= 0 && at < ui_ntabs)
+                ui_tg_focus = ui_tab_order[at];
+        }
         else if (k == SDLK_q || (ctrl && (k == SDLK_t || k == SDLK_w || k == SDLK_TAB || k == SDLK_r)))
             return 0;
     } else if (e->type == SDL_MOUSEWHEEL) {
         int d = ui_tg_used == 2 && e->wheel.x ? e->wheel.x : -e->wheel.y;
 
-        ui_tg_scroll = av_clipd(ui_tg_scroll + d * UI_TG_WHEEL, 0, ui_tg_max);
+        if (ui_tg_focus >= 0) {                     /* v110b5: one tile per swipe or notch */
+            static int64_t stepped;
+            int64_t t = av_gettime_relative();
+            int step = e->wheel.y ? -e->wheel.y : e->wheel.x;
+            int at = ui_tab_pos(ui_tg_focus) + (step > 0 ? 1 : -1);
+
+            if (step && t - stepped > 350000 && at >= 0 && at < ui_ntabs) {
+                ui_tg_focus = ui_tab_order[at];
+                stepped = t;
+            }
+        } else
+            ui_tg_scroll = av_clipd(ui_tg_scroll + d * UI_TG_WHEEL, 0, ui_tg_max);
     } else if (mouse) {
         int y = e->type == SDL_MOUSEMOTION ? e->motion.y : e->button.y;
         SDL_Point p = { e->type == SDL_MOUSEMOTION ? e->motion.x : e->button.x, y };
@@ -41275,9 +41434,21 @@ static int ui_tg_event(VideoState *is, SDL_Event *e)
             int up = (e->type == SDL_MOUSEBUTTONUP && e->button.button == SDL_BUTTON_LEFT) ||
                      (e->type == SDL_MOUSEMOTION && !(e->motion.state & SDL_BUTTON_LMASK));
 
-            if (e->type == SDL_MOUSEMOTION && !up) {
+            if (ui_tg_drag.kind >= 4) {             /* v110b5: a held seek bar or volume slider */
+                int slot = ui_tg_drag.slot;
+
+                for (i = 0; !up && e->type == SDL_MOUSEMOTION && i < ui_tg_nhit; i++)
+                    if (ui_tg_hit[i].slot == slot) {
+                        if (ui_tg_drag.kind == 4)
+                            ui_tg_seek_to(ui_tabs[slot].is, &ui_tg_ctl[i].seek, p.x);
+                        else
+                            ui_tg_vol_to(ui_tabs[slot].is, &ui_tg_ctl[i].vol, p.x);
+                    }
+                if (up)
+                    ui_tg_drag_end();
+            } else if (e->type == SDL_MOUSEMOTION && !up) {
                 if (FFABS(p.x - ui_tg_drag.x0) > UI_TG_SLACK || FFABS(p.y - ui_tg_drag.y0) > UI_TG_SLACK)
-                    ui_tg_drag.moved = 1;
+                    ui_tg_drag.moved = ui_tg_focus < 0;
                 if (ui_tg_drag.moved && ui_tg_drag.kind == 3) {       /* v110b2: a corner moves both its cuts */
                     int k;
 
@@ -41310,7 +41481,11 @@ static int ui_tg_event(VideoState *is, SDL_Event *e)
                 ui_tg_drag_end();
                 for (i = 0; click && i < ui_tg_nhit; i++)
                     if (ui_tg_hit[i].slot == slot && SDL_PointInRect(&p, &ui_tg_hit[i].tile)) {
-                        ui_tg_close();
+                        if (slot >= 0 && ui_tg_focus != slot) {
+                            ui_tg_focus = slot;     /* v110b5: the first click grows it */
+                            break;
+                        }
+                        ui_tg_close();              /* a click on the grown tile opens its tab */
                         if (slot < 0)
                             ui_tab_new();
                         else if (ui_tab_pos(slot) >= 0)
@@ -41326,9 +41501,34 @@ static int ui_tg_event(VideoState *is, SDL_Event *e)
             return 1;
         if (y < UI_TB_H)
             return 0;                               /* the title bar and the tabs keep working */
+        if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_RIGHT) {     /* v110b5 */
+            for (i = 0; i < ui_tg_nhit; i++)
+                if (ui_tg_hit[i].slot >= 0 && SDL_PointInRect(&p, &ui_tg_hit[i].tile)) {
+                    ui_tcm_pos = ui_tab_pos(ui_tg_hit[i].slot);
+                    ui_tcm_x = p.x;
+                    ui_tcm_y = p.y;
+                    ui_tcm_hover = -1;
+                    ui_tcm_left = 0;
+                    break;
+                }
+        }
         if (e->type != SDL_MOUSEBUTTONDOWN || e->button.button != SDL_BUTTON_LEFT) {
             if (is)
                 is->force_refresh = 1;
+            return 1;
+        }
+        for (i = 0; i < ui_tg_nhit; i++) {          /* v110b5: the sliders come before corners and dividers */
+            int slot = ui_tg_hit[i].slot, kind = SDL_PointInRect(&p, &ui_tg_ctl[i].seek) ? 4 :
+                                                 SDL_PointInRect(&p, &ui_tg_ctl[i].vol) ? 5 : 0;
+
+            if (slot < 0 || !kind)
+                continue;
+            ui_tg_drag.kind = kind;
+            ui_tg_drag.slot = slot;
+            if (kind == 4)
+                ui_tg_seek_to(ui_tabs[slot].is, &ui_tg_ctl[i].seek, p.x);
+            else
+                ui_tg_vol_to(ui_tabs[slot].is, &ui_tg_ctl[i].vol, p.x);
             return 1;
         }
         {                                           /* v110b2: a corner? (the close and speaker buttons come first) */
@@ -41670,6 +41870,7 @@ static int ui_titlebar_mouse(VideoState *is, SDL_Event *ev)
         }
         if (ev->button.button == SDL_BUTTON_RIGHT && tk != 3 && tk != 4 && cfg_tabs) {      /* v95: the tab's menu */
             ui_tcm_pos = ti;
+            ui_tcm_y = 0;                       /* v110b5 */
             ui_tcm_x = x - 20;
             ui_tcm_hover = -1;
             ui_tcm_left = 0;                    /* v96b */

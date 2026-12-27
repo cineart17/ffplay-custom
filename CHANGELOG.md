@@ -1,5 +1,11 @@
 # Changelog
 
+## v110b5
+
+- Tab grid: a click grows a tile, with its neighbours peeking; a second click opens the tab.
+- Tab grid: video tiles have a seek bar, and the speaker button opens a volume slider on hover.
+- Tab grid: right-click a tile for Open tab, Play or Pause, and the tab actions.
+
 ## v110b4
 
 - Tab grid: the gap between tiles is 4 px (was 8).
