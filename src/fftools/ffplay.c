@@ -437,6 +437,7 @@ typedef struct UiPipSt {
     UiPipCv cv[UI_PIP_CV];
     UiPipTx tx[UI_PIP_TX];
     int tx_next;
+    SDL_Texture *xf_tex;                /* v110p: the next video during a crossfade */
 } UiPipSt;
 
 typedef struct Tab {
@@ -1975,6 +1976,8 @@ static int     cfg_ly_pct = 100;            /* v103j: size of the lyrics, a perc
 static int     cfg_show_lyrics = 1;         /* v100d: 1 = a song shows its lyrics when it has them */
 static int     cfg_tab_pip_close = 0;       /* v97: Tab Options default for new tabs: closing the tab leaves its PiP window playing */
 static int     cfg_drop_add = 0;            /* v94: a dropped file: 0 = plays right away, 1 = is added to the queue */
+static int     cfg_one = 0;                 /* v110p: 1 = files opened from the file manager open in the Classic layout */
+static int     ui_one_saved = -1;           /* v110p: the saved layout while Classic is forced (-1 = not forced) */
 static int     cfg_resume_ask = 1;          /* v94c: 1 = a file left part-way asks (the resume card), 0 = it goes on from there at once */
 static int     cfg_resume_min = 10;         /* v94c: minutes: shorter files are not remembered (0 = every file) */
 static int     cfg_resume = 1;              /* v94: 1 = a long file starts again where it was left */
@@ -2171,6 +2174,9 @@ static const Setting settings_table[] = {
     { "drop_action", ST_INT, &cfg_drop_add, 0, 0, 1, 0,
       "A file or folder dropped on the window: 0 = it plays right away (the queue is kept), 1 = it is added to the end of the queue of the tab it is dropped on",
       "Dropped media action", SC_PLAYBACK, 16 },
+    { "one_instance", ST_BOOL, &cfg_one, 0, 0, 1, 0,
+      "v110p: 1 = files opened from the file manager open in the Classic layout (one window, no tabs)",
+      "One instance mode", SC_PLAYBACK, 41 },
     { "resume_files", ST_BOOL, &cfg_resume, 1, 0, 1, 0,
       "1 = a long file (see Resume files longer than) remembers where it was left and goes on from there (see Ask before resuming), 0 = nothing is remembered or offered. Each tab also has its own switch in the Playback panel. The places are kept in resume.conf",
       "Remember playback position", SC_PLAYBACK, 17 },
@@ -2400,6 +2406,7 @@ static void settings_load(void)
 /* Write all the settings back to the file (the Preferences panel uses this) */
 static void settings_save(void)
 {
+    int tabs_now;
     char path[1024], val[512];
     const char *home = getenv("HOME");
     FILE *f;
@@ -2411,6 +2418,9 @@ static void settings_save(void)
     f = fopen(path, "w");
     if (!f)
         return;
+    tabs_now = cfg_tabs;                        /* v110p: a forced Classic layout is not saved */
+    if (ui_one_saved >= 0)
+        cfg_tabs = ui_one_saved;
     fprintf(f, "# ffplay-custom settings. Lines starting with # are ignored.\n");
     fprintf(f, "# Change a value, save the file, and start ffplay-custom again.\n\n");
     for (i = 0; i < SETTINGS_N; i++) {
@@ -2423,6 +2433,7 @@ static void settings_save(void)
     }
     ui_key_save(f);
     fclose(f);
+    cfg_tabs = tabs_now;                        /* v110p */
 }
 
 /* ---- remember the last volume between runs ---- */
@@ -4717,6 +4728,10 @@ static void ui_inbox_selection(int first, const char *path, VideoState *is)
     int before = ui_ntabs;
 
     if (first) {
+        if (cfg_one && cfg_tabs) {              /* v110p: One instance mode: Classic */
+            ui_one_saved = cfg_tabs;
+            cfg_tabs = 0;
+        }
         ui_inbox_tab = (int)(keep - ui_tabs);
         if (cfg_tabs && (is || q_count > 0)) {  /* the shown tab is busy: a new tab */
             ui_tab_new();
@@ -7225,7 +7240,7 @@ static void ui_blobs(void)
 }
 
 /* ----- the Preferences panel ----- */
-#define UI_PREF_ROWS 41                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
+#define UI_PREF_ROWS 42                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
 #define UI_ROW_BAR 13                   /* v84: the row that is the control bar editor */
 static int ui_be_height(int qw);
 #define UI_PREF_SHOWN 7                 /* v83: the rows of the page that show at the full size (the page scrolls when it has more) */
@@ -7391,7 +7406,7 @@ static const char *ui_pref_name[UI_PREF_ROWS] = {
     [24] = "Subtitle text size", [25] = "Subtitle background", [26] = "Subtitle position", [27] = "Subtitle text colour", [28] = "Load subtitle files found beside videos",
     [29] = "Subtitle background opacity", [30] = "Subtitle font", [31] = "Bold subtitles", [32] = "Subtitle outline",
     [33] = "Remember recent files", [34] = "Recent files and folders", [35] = "Resume positions", [36] = "Cached covers", [37] = "Record listening history", [38] = "Listening history",
-    [39] = "Folders that count", [40] = "Open ReCap"
+    [39] = "Folders that count", [40] = "Open ReCap", [41] = "One instance mode"
 };
 
 /* v97: the line under the name of a row: what it does, in a few plain words (by row number, "" = none). It shows when the panel
@@ -7429,7 +7444,8 @@ static const char *const ui_pref_hint[UI_PREF_ROWS] = {
     [37] = "Logs plays for ReCap. Kept on this computer only.",
     [38] = "Erases the listening history that ReCap uses.",
     [39] = "Videos in these folders count as music in ReCap.",
-    [40] = "Shows what you played. Ctrl+R does the same."
+    [40] = "Shows what you played. Ctrl+R does the same.",
+    [41] = "Files from the file manager open in the Classic layout."
 };
 /* v103q: the pages are cards of rows. A row that starts a card has a title here (NULL = it goes on in the same card) */
 #define UI_PG_GRP 34                    /* room for the title of a card */
@@ -7663,6 +7679,12 @@ static int ui_pref_choices(int row, const char *names[10], char store[10][32], i
         n = 2;
         *sel = cfg_remember_recent ? 1 : 0;
         break;
+    case 42:                                    /* v110p: One instance mode */
+        snprintf(store[0], 20, "Off");
+        snprintf(store[1], 20, "On");
+        n = 2;
+        *sel = cfg_one ? 1 : 0;
+        break;
     case 38:                                    /* v108: Record listening history */
         snprintf(store[0], 20, "Off");
         snprintf(store[1], 20, "On");
@@ -7860,6 +7882,7 @@ static void ui_pref_choose(int row, int idx)
     case 12: cfg_solid = idx != 0; break;       /* v83: Interface style: Glass or Solid */
     case 15:                                    /* v88: Interface layout: Tabs or Classic (the other tabs wait, paused) */
         cfg_tabs = idx == 0;
+        ui_one_saved = -1;                      /* v110p */
         break;
     case 16: cfg_home = idx != 0; break;        /* v90: Home button */
     case 17: cfg_drop_add = idx != 0; break;    /* v94: Dropping a file: Play or Add to queue */
@@ -7873,6 +7896,13 @@ static void ui_pref_choose(int row, int idx)
     case 36: ui_privacy_clear(1); break;
     case 37: ui_privacy_clear(2); break;
     case 38: cfg_rc_rec = idx != 0; break;          /* v108 */
+    case 42:                                        /* v110p: One instance mode */
+        cfg_one = idx != 0;
+        if (!cfg_one && ui_one_saved >= 0) {
+            cfg_tabs = ui_one_saved;
+            ui_one_saved = -1;
+        }
+        break;
     case 39: ui_privacy_clear(3); break;
     case 40: ui_fn_open(3); break;                  /* v108e: the folders list */
     case 41: ui_rc_toggle(); break;                 /* v108e */
@@ -8125,6 +8155,7 @@ static const char *const ui_pref_keys[UI_PREF_ROWS] = {
     [38] = "recap clear listening history privacy erase",
     [39] = "recap folders that count music video add remove",
     [40] = "recap open show statistics summary listening",
+    [41] = "one single instance window classic file manager explorer open files",
 };
 
 static int ui_ps_active(void)                   /* search is on: the box has the focus or something is typed */
@@ -10641,7 +10672,7 @@ static void ui_prefs_draw(void)
     [24] = UI_IC_EXPAND, [25] = UI_IC_DROP, [26] = UI_IC_VIDEO, [27] = UI_IC_DROP, [28] = UI_IC_FILE,
     [29] = UI_IC_DROP, [30] = UI_IC_TSIZE, [31] = UI_IC_TSIZE, [32] = UI_IC_SUBS,
     [33] = UI_IC_CLOCK, [34] = UI_IC_TRASH, [35] = UI_IC_TRASH, [36] = UI_IC_TRASH,
-    [37] = UI_IC_CLOCK, [38] = UI_IC_TRASH, [39] = UI_IC_FOLDER, [40] = UI_IC_RECAP
+    [37] = UI_IC_CLOCK, [38] = UI_IC_TRASH, [39] = UI_IC_FOLDER, [40] = UI_IC_RECAP, [41] = UI_IC_FILE
 };       /* v96b: the three tab defaults */    /* v96: row 15 (Home button) is the house */
         double hv;
         int nudge, gr;
@@ -12328,8 +12359,13 @@ static void ui_glass_frame(VideoState *is)
         ;
     else if (is && ui_pip_music_now(is) && !ui_tv_on(is) && !ui_pip_ms_ok(is))     /* v100i: unless the Stripfilm / tiles are open: they are drawn here */
         ui_flow_n = 0;                          /* v96c: the music tiles are in the PiP window */
-    else if (is)
+    else if (is) {
+        int was_view = ui_flow_video(is);       /* v110p */
+
         ui_flow_draw(is);
+        if (was_view && !ui_flow_video(is))
+            ui_picture_draw(is);                /* the view ended in this drawing: show the video now */
+    }
     if (is && !ui_tg_on)
         ui_draw(is);
     ui_titlebar_draw(is);                       /* on the idle screen too */
@@ -20389,6 +20425,8 @@ static void ui_tv_song(char *s)
     }
 }
 
+static const Tab *ui_tv_owner = NULL;       /* v110p: the tab the text in the search box belongs to */
+
 /* v98b: a swipe down that leaves the tiles with a search open parks the search: its text is kept with the tab and the box is cleared, so
    the view that comes next shows the queue. Coming back to the tiles puts the text back (and the caret). */
 static void ui_tv_park(void)
@@ -20419,13 +20457,16 @@ static void ui_tv_unpark(void)
 static void ui_tv_reset(VideoState *is, int64_t now)
 {
     int R, L, s;
+    int keep = ui_tv_q[0] && ui_tv_owner == cur_tab;    /* v110p: the view was never closed: the search stays */
 
-    ui_tv_q[0] = 0;
-    ui_tv_searching = 0;
+    if (!keep) {
+        ui_tv_q[0] = 0;
+        ui_tv_searching = 0;
+    }
     ui_tvp_open = 0;                            /* v74 */
     ui_tv_lb_init = 1;                          /* v74: the List view opens with the playing tile in sight */
-    ui_tv_lkey = -1;
-    for (s = 0; s < 4; s++)
+    ui_tv_lkey = keep ? 0 : -1;
+    for (s = 0; s < 4 && !keep; s++)
         ui_tv_sec_free(&ui_tv_sec[s]);
     ui_tv_focus = av_clip(q_pos, 0, q_count - 1);
     ui_sf_pos = ui_sf_target = ui_sf_sel = ui_tv_focus;     /* v57 (v69: and the highlight) */
@@ -20449,6 +20490,8 @@ static void ui_tv_enter(VideoState *is)
         return;
     if (UI_TV_NO_AUDIO_ONLY && !ui_tv_has_video())
         return;                                 /* v66: a queue of songs only has no tile view */
+    ui_tv_q[0] = 0;                             /* v110p: a fresh view (a parked search is brought back separately) */
+    ui_tv_searching = 0;
     if (is->video_st && !(is->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
         if (!ui_vflow) {                        /* the same start as key L */
             ui_vflow = 1;
@@ -22650,6 +22693,7 @@ static void ui_tv_draw(VideoState *is)
     if (now - ui_tv_seen > 350000)
         ui_tv_reset(is, now);                   /* the view has just opened */
     ui_tv_seen = now;
+    ui_tv_owner = cur_tab;                      /* v110p */
     ui_tv_moving = 0;
     dt = ui_tv_t ? av_clipd((now - ui_tv_t) / 1000000.0, 0.0, 0.1) : 0.0;
     ui_tv_t = now;
@@ -22706,6 +22750,8 @@ static void ui_tv_draw(VideoState *is)
         ui_sf_lift_px = 0;
     if (q_pos != last_q) {                      /* a new item started: the focus goes to it */
         last_q = q_pos;
+        if (ui_sf_mode && ui_tv_q[0])
+            ui_tv_park();                       /* v110p: the strip never turns into result tiles by itself */
         if (!ui_tv_q[0])
             ui_tv_focus = q_pos;
         ui_sf_target = q_pos;                   /* v57: the strip follows */
@@ -25041,6 +25087,8 @@ static void ui_flow_draw(VideoState *is)
         ui_flow_n = 0;
         ui_flow_moving = 0;
         ui_sf_mode = 0;
+        if (ui_tv_q[0])
+            ui_tv_park();                       /* v110p */
     }
     if (!ui_flow_on(is) || W < 260 || H < 200) {
         ui_flow_n = 0;
@@ -25870,8 +25918,13 @@ static void video_display(VideoState *is)
         }
         if (ui_pip_music_now(is) && !ui_tv_on(is) && !ui_pip_ms_ok(is))      /* v100i */
             ui_flow_n = 0;                      /* v95b: the tiles are in the PiP window */
-        else
+        else {
+            int was_view = ui_flow_video(is);   /* v110p */
+
             ui_flow_draw(is);
+            if (was_view && !ui_flow_video(is))
+                ui_picture_draw(is);            /* the view ended in this drawing: show the video now */
+        }
         if (scene) {
             SDL_SetRenderTarget(renderer, NULL);
             SDL_RenderCopy(renderer, ui_scene_tex, NULL, NULL);
@@ -38940,6 +38993,8 @@ static void ui_pip_free_window(Tab *t)          /* only the window, the renderer
             SDL_DestroyTexture(t->pipx.tx[k].tex);
     if (t->pipx.th_tex)
         SDL_DestroyTexture(t->pipx.th_tex);
+    if (t->pipx.xf_tex)                         /* v110p */
+        SDL_DestroyTexture(t->pipx.xf_tex);
     memset(&t->pipx, 0, sizeof(t->pipx));
     if (t->pip_tex)
         SDL_DestroyTexture(t->pip_tex);
@@ -39637,6 +39692,8 @@ static void ui_pip_render(Tab *t, int force)
     int w, h, newf = 0, anim, music, moving = 0, q = -1, n = 0;
     double ar;
     float want;
+    Frame *nf = NULL;                   /* v110p: the next video's picture during a crossfade */
+    double xfa = 0.0;                   /* v110p: and how solid it is, 0 to 1 */
 
     if (!t->pip_win || !t->pip_ren)
         return;
@@ -39657,6 +39714,24 @@ static void ui_pip_render(Tab *t, int force)
     }
     if (vp)
         newf = t->pip_is != (const void *)is || t->pip_vp != (const void *)vp || t->pip_pts != vp->pts || t->pip_serial != vp->serial;
+    /* v110p: a crossfade is going: get the next video's picture, to draw over this one */
+    if (!music && vp) {
+        Tab *keep = cur_tab;
+        VideoState *xf;
+
+        cur_tab = t;                            /* xf_stream is the current tab's */
+        xf = xf_stream;
+        cur_tab = keep;
+        if (xf && xf->video_st && !(xf->video_st->disposition & AV_DISPOSITION_ATTACHED_PIC) && xf->pictq.size > 0) {
+            nf = frame_queue_peek_last(&xf->pictq);
+            if (!nf->frame || !nf->frame->width || nf->width <= 0 || nf->height <= 0)
+                nf = NULL;
+            else
+                xfa = asin(av_clipd(xf->xf_gain, 0.0, 1.0)) * 2.0 / M_PI;  /* how far the fade has gone, from its loudness */
+            if (xfa > 0.0)
+                moving = 1;                     /* keep drawing while it fades */
+        }
+    }
     if (!newf && !force && !anim && !moving && now - t->pip_drawn < (music && is && !is->paused ? 33000 : 500000))
         return;
     if (!force && !newf && now - t->pip_drawn < 15000)
@@ -39685,6 +39760,17 @@ static void ui_pip_render(Tab *t, int force)
         set_sdl_yuv_conversion_mode(vp->frame);
         SDL_RenderCopyEx(t->pip_ren, t->pip_tex, NULL, &rect, 0, NULL, vp->frame->linesize[0] < 0 ? SDL_FLIP_VERTICAL : 0);
         set_sdl_yuv_conversion_mode(NULL);
+        if (nf && xfa > 0.0) {                  /* v110p: the crossfade */
+            set_sdl_yuv_conversion_mode(nf->frame);
+            if (upload_texture(&t->pipx.xf_tex, nf->frame) >= 0) {
+                SDL_SetTextureBlendMode(t->pipx.xf_tex, SDL_BLENDMODE_BLEND);
+                SDL_SetTextureAlphaMod(t->pipx.xf_tex, (Uint8)(255.0 * xfa));
+                calculate_display_rect(&rect, 0, 0, w, h, nf->width, nf->height, nf->sar);
+                SDL_RenderCopyEx(t->pip_ren, t->pipx.xf_tex, NULL, &rect, 0, NULL,
+                                 nf->frame->linesize[0] < 0 ? SDL_FLIP_VERTICAL : 0);
+            }
+            set_sdl_yuv_conversion_mode(NULL);
+        }
     }
     ui_pip_bar(t, w, h);
     SDL_RenderPresent(t->pip_ren);
@@ -45304,10 +45390,22 @@ static void ui_wheel_action(VideoState *is, SDL_Event *ev)
         is->force_refresh = 1;
         return;
     }
-    if (cur_tab->park_on && !zone && ay * UI_TV_UP_SIGN > 0.0 && ui_tv_on(is) && (ui_tv_audio || ui_sf_cur(is) == 2))
+    if (cur_tab->park_on && !zone && ay * UI_TV_UP_SIGN > 0.0 && ui_tv_on(is) && ui_sf_cur(is) == 2)     /* v110p: not from the strip */
         ui_tv_unpark();                         /* v98b: swiped back up before the view was left: the search comes back, and the swipe goes on as usual */
     if ((ui_tv_q[0] || ui_tv_searching) && ui_tv_on(is) && !zone) {     /* v64: while searching, up and down scroll the page of sections (v65: also when the search was started by a tap) */
         if (ay * UI_TV_UP_SIGN < 0.0 && ui_tv_vt <= 1.0) {      /* v98b: a swipe down with the page of results at its top leaves the view, like overscroll: the search is parked, not closed */
+            static double down = 0.0;           /* v110p: only a swipe long enough to really leave */
+            static int64_t down_at = 0;
+            int64_t t1 = av_gettime_relative();
+
+            if (t1 - down_at > 250000)
+                down = 0.0;
+            down_at = t1;
+            down += fabs(ay);
+            if (down < 1.2)
+                return;
+            ay = ay < 0 ? -down : down;         /* the whole swipe goes on to close the view */
+            down = 0.0;
             ui_tv_park();
             if (ui_sf_video(is) || ui_sfm_fits(is))
                 ui_sf_swipe(is, ay);
@@ -45978,6 +46076,10 @@ int main(int argc, char **argv)
     }
 
     settings_load();
+    if (cfg_one && cfg_tabs && q_count > 0) {   /* v110p: opened with files */
+        ui_one_saved = cfg_tabs;
+        cfg_tabs = 0;
+    }
     ui_tabs[0].close_at_end = cfg_tab_close_end;    /* v90: Tab Options default */
     ui_tabs[0].pause_switch = cfg_tab_pause_switch; /* v94 */
     ui_tabs[0].resume = 1;                          /* v96 */

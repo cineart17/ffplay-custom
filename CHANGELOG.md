@@ -1,5 +1,11 @@
 # Changelog
 
+## v110p
+- Video crossfades now show in the picture in picture window.
+- New Playback preference: One instance mode (files from the file manager open in Classic).
+- Fixed searches being dropped, or reopening the result tiles, around item changes.
+- Fixed a black flicker when the Stripfilm or tile view finishes closing.
+
 ## v110o
 
 - ReCap: artist pages show the top 10 songs, then sideways-scrolling rows of the artist's music videos and songs found in your home folder (Music and Videos checked first, hidden and program folders skipped, right-click a tile for the song menu).
