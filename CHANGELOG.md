@@ -1,5 +1,11 @@
 # Changelog
 
+## v110i
+
+- ReCap is compact: a one-line header, smaller covers, rows, cards and charts, and the period's numbers beside the headline.
+- The layout follows the window: one column when narrow, two from 820 px of content, three from 1340 px.
+- On light Solid, the headline's accent color is darker so it can be read.
+
 ## v110g
 
 - Tab grid: the music screen in a tile is usable: controls, seeking, volume bar, lyric scrolling and tapping.
