@@ -1,5 +1,9 @@
 # Changelog
 
+## v110b3
+
+- Tab grid: each title sits just under its picture.
+
 ## v110b2
 
 - Tab grid: the "New tab" card is gone; the + in the tab strip adds tabs.

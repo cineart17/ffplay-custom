@@ -35036,7 +35036,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +36713,5763 @@
+@@ -3266,6 +36713,5764 @@
  }
  
  /* handle an event sent by the GUI */
@@ -39303,7 +39303,8 @@
 +        int current = t == cur_tab;
 +
 +        ui_tab_name(slot, name, sizeof(name));
-+        ui_tg_text(cx, tile->y + tile->h - UI_TG_LABEL / 2, name, tile->w - 8,
++        ui_tg_text(cx, pic.y + pic.h + UI_TG_LABEL / 2, name,     /* v110b3: under the picture */
++                   tile->w - 8,
 +                   current ? av_clip(cfg_bar_r + 60, 0, 255) : 245, current ? av_clip(cfg_bar_g + 60, 0, 255) : 245,
 +                   current ? av_clip(cfg_bar_b + 60, 0, 255) : 245, hot || current ? 255 : 190);
 +    }
@@ -40800,7 +40801,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +42478,124 @@
+@@ -3274,86 +42479,124 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -40975,7 +40976,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +42612,86 @@
+@@ -3370,40 +42613,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -41074,7 +41075,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +42728,23 @@
+@@ -3440,9 +42729,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -41098,7 +41099,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +42754,32 @@
+@@ -3452,9 +42755,32 @@
              }
              break;
          case SDL_QUIT:
@@ -41132,7 +41133,7 @@
          default:
              break;
          }
-@@ -3524,17 +42849,70 @@
+@@ -3524,17 +42850,70 @@
      return 0;
  }
  
@@ -41210,7 +41211,7 @@
  
      return 0;
  }
-@@ -3678,13 +43056,7 @@
+@@ -3678,13 +43057,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -41225,7 +41226,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +43072,35 @@
+@@ -3700,13 +43073,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -41262,7 +41263,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +43111,156 @@
+@@ -3717,40 +43112,156 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif

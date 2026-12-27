@@ -40976,7 +40976,8 @@ static void ui_tg_tile(int slot, const SDL_Rect *tile, SDL_Point m)
         int current = t == cur_tab;
 
         ui_tab_name(slot, name, sizeof(name));
-        ui_tg_text(cx, tile->y + tile->h - UI_TG_LABEL / 2, name, tile->w - 8,
+        ui_tg_text(cx, pic.y + pic.h + UI_TG_LABEL / 2, name,     /* v110b3: under the picture */
+                   tile->w - 8,
                    current ? av_clip(cfg_bar_r + 60, 0, 255) : 245, current ? av_clip(cfg_bar_g + 60, 0, 255) : 245,
                    current ? av_clip(cfg_bar_b + 60, 0, 255) : 245, hot || current ? 255 : 190);
     }
