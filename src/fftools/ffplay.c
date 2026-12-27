@@ -17954,14 +17954,16 @@ typedef struct UiCov {
     SDL_Texture *ntex;
     uint8_t *ppx;               /* v95b: a half-size copy of the pixels, for the PiP windows (their renderer cannot use the textures above) */
     int pw, ph, pcw, pch;
+    int taken;                  /* v110q: 1 = the reader has it */
+    unsigned asked;             /* v110q: when a tile last wanted it (0 = only read ahead) */
 } UiCov;
 
 static UiCov *ui_cov = NULL;
 static int ui_cov_n = 0, ui_cov_cap = 0;
 static SDL_mutex *ui_cov_mu = NULL;
 static SDL_cond *ui_cov_cv = NULL;
-static int ui_cov_todo[1024];
-static unsigned ui_cov_head = 0, ui_cov_tail = 0;
+static unsigned ui_cov_clock = 0;           /* v110q: counts the requests of tiles */
+static int ui_cov_ahead = 0;                /* v110q: 1 = this request is only reading ahead */
 
 /* v101v: the transparent corners baked into a square picture (a circle of a 11th of its size), as the reader used to do */
 static void ui_cov_bake(uint8_t *out, int sz)
@@ -18131,9 +18133,18 @@ static int ui_cov_thread(void *arg)
 
     for (;;) {
         SDL_LockMutex(ui_cov_mu);
-        while (ui_cov_head >= ui_cov_tail)
+        for (;;) {                              /* v110q: the one a tile asked for last, else the first unread */
+            int i;
+
+            k = -1;
+            for (i = 0; i < ui_cov_n; i++)
+                if (!ui_cov[i].taken && (k < 0 || ui_cov[i].asked > ui_cov[k].asked))
+                    k = i;
+            if (k >= 0)
+                break;
             SDL_CondWait(ui_cov_cv, ui_cov_mu);
-        k = ui_cov_todo[ui_cov_head++ % 1024];
+        }
+        ui_cov[k].taken = 1;
         p = av_strdup(ui_cov[k].path);
         SDL_UnlockMutex(ui_cov_mu);
 
@@ -18197,13 +18208,14 @@ static SDL_Texture *ui_cov_get(const char *path, int *w, int *h)
             c->path = av_strdup(path);
             if (c->path) {
                 found = ui_cov_n++;
-                ui_cov_todo[ui_cov_tail++ % 1024] = found;
                 SDL_CondSignal(ui_cov_cv);
             }
         }
     }
     if (found >= 0) {
         c = &ui_cov[found];
+        if (!c->state && !ui_cov_ahead)
+            c->asked = ++ui_cov_clock;          /* v110q */
         if (c->state == 1) {                    /* the pixels are ready: make the texture here, in the drawing thread */
             if (c->px && c->w == c->h && c->w >= 64) {      /* v101v: a picture with square corners, then the rounded one */
                 c->sqtex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, c->w, c->h);
@@ -18586,7 +18598,9 @@ static void ui_cov_warm(void)
 
         if (i < 0 || i >= q_count || !q_items[i])
             continue;
+        ui_cov_ahead = 1;                       /* v110q */
         ui_cov_get(q_items[i], &w, &h);
+        ui_cov_ahead = 0;
         done++;
     }
 }
@@ -19654,6 +19668,8 @@ static char ui_tv_skip[2][1024];                /* the Music and Videos folders:
 static int ui_tv_visits = 0;                    /* how many directory entries the reading may still look at */
 static int ui_tv_keep_scan = 0;                 /* v64: 1 = do not read the folders again now (a menu action rebuilds the lists) */
 static SDL_mutex *ui_tv_mu = NULL;
+static UiTvLib ui_tv_new[3];                    /* v110q: what the reading has found so far */
+static volatile int ui_tv_scan_new = 0;         /* v110q: 1 = a reading is finished, search again */
 static volatile int ui_tv_scan_state = 0;       /* 0 = not yet, 1 = reading, 2 = read */
 static int64_t ui_tv_scan_at = 0;
 static const char * const ui_tv_ext[2][16] = {
@@ -19663,7 +19679,7 @@ static const char * const ui_tv_ext[2][16] = {
 
 static void ui_tv_lib_add(int kind, const char *path)
 {
-    UiTvLib *l = &ui_tv_lib[kind];
+    UiTvLib *l = &ui_tv_new[kind];              /* v110q */
     char *c;
 
     SDL_LockMutex(ui_tv_mu);
@@ -19832,6 +19848,19 @@ static int ui_tv_scan_thread(void *arg)
             ui_tv_scan_dir(home, 2, 0, &budget2);
         }
     }
+    SDL_LockMutex(ui_tv_mu);                    /* v110q: the new lists replace the old ones in one go */
+    for (k = 0; k < 3; k++) {
+        UiTvLib old = ui_tv_lib[k];
+        int i;
+
+        ui_tv_lib[k] = ui_tv_new[k];
+        for (i = 0; i < old.n; i++)
+            av_free(old.p[i]);
+        old.n = 0;
+        ui_tv_new[k] = old;                     /* empty, ready for the next reading */
+    }
+    SDL_UnlockMutex(ui_tv_mu);
+    ui_tv_scan_new = 1;
     ui_tv_scan_state = 2;
     return 0;
 }
@@ -19840,19 +19869,11 @@ static void ui_tv_scan_start(void)
 {
     int64_t now = av_gettime_relative();
     SDL_Thread *th;
-    int k, i;
 
     if (!ui_tv_mu)
         ui_tv_mu = SDL_CreateMutex();
     if (!ui_tv_mu || ui_tv_scan_state == 1 || (ui_tv_scan_state == 2 && (ui_tv_keep_scan || now - ui_tv_scan_at < 60000000)))
         return;                                 /* it is being read, or it was read less than a minute ago */
-    SDL_LockMutex(ui_tv_mu);
-    for (k = 0; k < 3; k++) {
-        for (i = 0; i < ui_tv_lib[k].n; i++)
-            av_free(ui_tv_lib[k].p[i]);
-        ui_tv_lib[k].n = 0;
-    }
-    SDL_UnlockMutex(ui_tv_mu);
     ui_tv_scan_state = 1;
     ui_tv_scan_at = now;
     th = SDL_CreateThread(ui_tv_scan_thread, "library", NULL);
@@ -20273,6 +20294,34 @@ static void ui_tv_search(void)
     for (s = 3; s >= 0; s--)
         if (ui_tv_sec[s].n > 0)
             ui_tv_act = s;                      /* the keys start in the first section that has something */
+}
+
+/* v110q: the folders have been read again: the results are brought up to date, the page stays where it is */
+static void ui_tv_refresh(void)
+{
+    double vs = ui_tv_vs, vt = ui_tv_vt, pos[4];
+    int act = ui_tv_act, target[4], s;
+    int64_t born[4];
+
+    for (s = 0; s < 4; s++) {
+        pos[s] = ui_tv_sec[s].pos;
+        target[s] = ui_tv_sec[s].target;
+        born[s] = ui_tv_sec[s].born;
+    }
+    ui_tv_keep_scan = 1;                        /* no new reading from here */
+    ui_tv_search();
+    ui_tv_keep_scan = 0;
+    for (s = 0; s < 4; s++) {
+        if (ui_tv_sec[s].n <= 0)
+            continue;
+        ui_tv_sec[s].pos = FFMIN(pos[s], ui_tv_sec[s].n - 1);
+        ui_tv_sec[s].target = FFMIN(target[s], ui_tv_sec[s].n - 1);
+        ui_tv_sec[s].born = born[s];            /* the tiles do not spring in again */
+    }
+    if (ui_tv_sec[act].n > 0)
+        ui_tv_act = act;
+    ui_tv_vs = vs;
+    ui_tv_vt = vt;
 }
 
 /* ======================= v57: the Stripfilm view ======================= */
@@ -22653,7 +22702,7 @@ static void ui_tv_list_search(VideoState *is, double dt, int64_t now, double ep,
     SDL_RenderSetClipRect(renderer, NULL);
     ui_tv_list_cull(h0, 0, cbot);               /* a tile that is scrolled out of sight cannot be hit */
     ui_tv_list_bar(W, ctop, avail, total, ui_tv_vs, maxs);
-    if (ui_tv_scan_state == 1)
+    if (ui_tv_scan_state == 1 || ui_tv_scan_new)
         ui_tv_moving = 1;                       /* the folders are still being read: the lists grow */
 }
 
@@ -22694,6 +22743,11 @@ static void ui_tv_draw(VideoState *is)
         ui_tv_reset(is, now);                   /* the view has just opened */
     ui_tv_seen = now;
     ui_tv_owner = cur_tab;                      /* v110p */
+    if (ui_tv_scan_new) {                       /* v110q */
+        ui_tv_scan_new = 0;
+        if (ui_tv_q[0])
+            ui_tv_refresh();
+    }
     ui_tv_moving = 0;
     dt = ui_tv_t ? av_clipd((now - ui_tv_t) / 1000000.0, 0.0, 0.1) : 0.0;
     ui_tv_t = now;
@@ -22934,7 +22988,7 @@ static void ui_tv_draw(VideoState *is)
             if (ui_tvh[hk].r.y + ui_tvh[hk].r.h / 2 >= 0 && ui_tvh[hk].r.y + ui_tvh[hk].r.h / 2 < cbot)
                 ui_tvh[hn++] = ui_tvh[hk];
         ui_tvh_n = hn;
-        if (ui_tv_scan_state == 1)
+        if (ui_tv_scan_state == 1 || ui_tv_scan_new)
             ui_tv_moving = 1;                   /* the folders are still being read: the lists grow */
     }
     SDL_RenderSetClipRect(renderer, NULL);
@@ -33031,12 +33085,14 @@ static void ui_pk_draw(void)
             SDL_Rect t = { sx + 4, sy + 4, w->r.w - 8, UI_PK_TILE_H - 8 };
             SDL_Rect box = { t.x + (t.w - 112) / 2, t.y + 8, 112, 63 };
             int rr = (int)(14 * ui_round_k()), has;
+            static double nud_grid[64];         /* v110q */
+            int up = ui_nudge(&nud_grid[i & 63], i == ui_pk_hrow, pdt) * 2 / 3;
+
+            t.y -= up;
+            box.y -= up;
 
             if (i == ui_pk_cur && ui_pk_touched) {
                 SDL_SetRenderDrawColor(renderer, ar, ag, ab, 85);
-                ui_rr_fill(&t, rr);
-            } else if (i == ui_pk_hrow || i == ui_pk_cur) {
-                SDL_SetRenderDrawColor(renderer, 255, 255, 255, i == ui_pk_hrow ? 30 : 16);
                 ui_rr_fill(&t, rr);
             }
             has = ui_pk_thumb_draw(e, &box);    /* v51: a picture from the file, or from inside the folder */
@@ -33045,13 +33101,12 @@ static void ui_pk_draw(void)
             } else if (e->dir) {                /* a small folder on the picture says it is a folder */
                 SDL_Rect bd = { box.x - 4, box.y + box.h - 22, 34, 26 };
 
-                SDL_SetRenderDrawColor(renderer, 0, 0, 0, 170);
-                ui_pill(&bd);
+                ui_icon(UI_IC_FOLDER, bd.x + 9, bd.y + bd.h / 2 + 1, 18, 0, 0, 0, 170);    /* v110q: no box */
                 ui_icon(UI_IC_FOLDER, bd.x + 8, bd.y + bd.h / 2, 18, 245, 245, 245, 255);
             }
             snprintf(tmp, sizeof(tmp), "%s", e->name);
             ui_fit_text(tmp, 15, t.w - 14);
-            ui_label_c(t.x + t.w / 2, t.y + 88, tmp, 15, 245, 245, 245, 255);
+            ui_label_c(t.x + t.w / 2, t.y + 88, tmp, 15, 245, 245, 245, 255);     /* (t.y has the nudge) */
             if (e->dir && e->count >= 0)
                 snprintf(buf, sizeof(buf), "%d item%s", e->count, e->count == 1 ? "" : "s");
             else if (!e->dir)
@@ -33090,9 +33145,6 @@ static void ui_pk_draw(void)
         tx += nud;
         if (i == ui_pk_cur && ui_pk_touched) {
             SDL_SetRenderDrawColor(renderer, ar, ag, ab, 85);
-            ui_pill(&r);
-        } else if (i == ui_pk_hrow || i == ui_pk_cur) {
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, i == ui_pk_hrow ? 30 : 16);
             ui_pill(&r);
         }
         if (selecting && !e->dir) {             /* a box to tick */
@@ -39178,12 +39230,10 @@ static void ui_pip_label_c(Tab *t, int cx, int cy, const char *s, int px, int r,
 /* A small label in a dark pill, centred on cx (kept inside a window w wide) */
 static void ui_pip_tip(Tab *t, int cx, int cy, const char *s, int w)
 {
-    int pw = ui_text_width(s, 13) + 16, x = av_clip(cx - pw / 2, 4, FFMAX(w - pw - 4, 4));
-    SDL_Rect pill = { x, cy - 10, pw, 20 };
+    int pw = ui_text_width(s, 13), x = av_clip(cx - pw / 2, 4, FFMAX(w - pw - 4, 4));
 
-    SDL_SetRenderDrawColor(t->pip_ren, 0, 0, 0, 185);
-    ui_pill(&pill);
-    ui_pip_label(t, x + 8, cy, s, 13, 245, 245, 245, 255);
+    ui_pip_label(t, x + 1, cy + 1, s, 13, 0, 0, 0, 170);    /* v110q: no box, a thin dark edge keeps it readable */
+    ui_pip_label(t, x, cy, s, 13, 245, 245, 245, 255);
 }
 
 /* The preview of the seek bar for the fraction f of the stream, as a texture of the PiP window (NULL if there is none: the previews

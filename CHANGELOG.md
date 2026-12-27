@@ -1,5 +1,10 @@
 # Changelog
 
+## v110q
+- Search results no longer go empty when the folders are read again.
+- Thumbnails of tiles on screen are read first.
+- No box behind the PiP time or the folder badge; hovered picker items nudge without a highlight.
+
 ## v110p
 - Video crossfades now show in the picture in picture window.
 - New Playback preference: One instance mode (files from the file manager open in Classic).
