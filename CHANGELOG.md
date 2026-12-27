@@ -1,5 +1,10 @@
 # Changelog
 
+## v110b6
+
+- Tab grid: swipe up or down on a tile's volume or seek bar.
+- Recent: deleted files no longer show. ReCap history is unchanged.
+
 ## v110b5
 
 - Tab grid: a click grows a tile, with its neighbours peeking; a second click opens the tab.

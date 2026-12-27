@@ -12629,6 +12629,8 @@ static void ui_prefs_toggle(void);
 static int ui_recent_count(void);
 static const char *ui_recent_get(int i);
 static void ui_recent_clear(void);
+static void ui_recent_refresh(void);            /* v110b6 */
+static unsigned ui_recent_off;                  /* v110b6: bit i = entry i cannot be opened just now */
 
 /* ----- the queue panel: in the menu's card, under its header ----- */
 #define UI_Q_W 450              /* panel width */
@@ -15176,7 +15178,8 @@ static int ui_pb_rows(UiPbRow *r)
 
     if (ui_info_mode == 4) {                    /* v103s: the files played last */
         for (i = 0; i < ui_recent_count() && n < UI_PB_MAXR - 1; i++)
-            ui_pb_add(r, &n, UI_PB_RECENT, i, UI_PB_ROW);
+            if (!(ui_recent_off & (1u << i)))   /* v110b6 */
+                ui_pb_add(r, &n, UI_PB_RECENT, i, UI_PB_ROW);
         ui_pb_add(r, &n, UI_PB_RECCLR, 0, UI_PB_ROW);
         return n;
     }
@@ -17089,6 +17092,8 @@ static void ui_menu_panel(int mode)
         ui_q_show();
         ui_info_open = 0;
     } else {
+        if (mode == 4)                          /* v110b6: the Recent card */
+            ui_recent_refresh();
         ui_info_mode = mode;
         ui_info_open = 1;
         ui_q_open = 0;
@@ -27801,6 +27806,20 @@ static void ui_recent_write(void)
     fclose(f);
 }
 
+/* v110b6: deleted files leave the list. A file whose whole folder is missing may be on an unplugged drive,
+   so it is only hidden, and comes back with the drive. ReCap keeps its own log and is not touched. */
+static void ui_recent_refresh(void)
+{
+    int i;
+
+    ui_recent_count();
+    ui_recent_prune();
+    ui_recent_off = 0;
+    for (i = 0; i < ui_recent_n; i++)
+        if (ui_file_missing_now(ui_recent[i]))
+            ui_recent_off |= 1u << i;
+}
+
 static void ui_recent_add(const char *name)
 {
     char full[PATH_MAX + 1];
@@ -27833,6 +27852,7 @@ static void ui_recent_add(const char *name)
     for (i = at; i > 0; i--)
         ui_recent[i] = ui_recent[i - 1];
     ui_recent[0] = copy;
+    ui_recent_off = 0;                          /* v110b6: the places changed */
     ui_recent_write();
 }
 
@@ -41414,7 +41434,35 @@ static int ui_tg_event(VideoState *is, SDL_Event *e)
     } else if (e->type == SDL_MOUSEWHEEL) {
         int d = ui_tg_used == 2 && e->wheel.x ? e->wheel.x : -e->wheel.y;
 
-        if (ui_tg_focus >= 0) {                     /* v110b5: one tile per swipe or notch */
+        int mx, my, on_vol = 0, on_seek = 0, slot = -1;     /* v110b6 */
+
+        SDL_GetMouseState(&mx, &my);
+        {
+            SDL_Point p = { mx, my };
+
+            for (i = 0; i < ui_tg_nhit && !on_vol && !on_seek; i++) {
+                on_vol = ui_tg_ctl[i].vol.w > 0 &&          /* the slider is open: it or its speaker */
+                         (SDL_PointInRect(&p, &ui_tg_ctl[i].vol) || SDL_PointInRect(&p, &ui_tg_hit[i].spk));
+                on_seek = SDL_PointInRect(&p, &ui_tg_ctl[i].seek);
+                slot = ui_tg_hit[i].slot;
+            }
+        }
+        if ((on_vol || on_seek) && slot >= 0 && ui_tabs[slot].is) {
+            VideoState *tile = ui_tabs[slot].is;
+            double ay = e->wheel.y;
+            int k;
+
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+            ay = e->wheel.preciseY;
+#endif
+            if (e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED)
+                ay = -ay;
+            k = ui_vol_wheel(ay);                   /* small touchpad moves add up to whole steps */
+            if (on_seek && k)
+                ui_seek_relative(tile, -k * ui_seek_len(tile));     /* same direction as the main seek bar */
+            for (; on_vol && k; k += k > 0 ? -1 : 1)
+                update_volume(tile, k > 0 ? -1 : 1, 0);             /* same direction as the main volume bar */
+        } else if (ui_tg_focus >= 0) {              /* v110b5: one tile per swipe or notch */
             static int64_t stepped;
             int64_t t = av_gettime_relative();
             int step = e->wheel.y ? -e->wheel.y : e->wheel.x;
