@@ -1,5 +1,14 @@
 # Changelog
 
+## v110e
+
+- Tab grid: a resized tile keeps its size; the others rearrange while it is dragged and scroll past the window.
+
+## v110d
+
+- Tab grid: larger minimum tile sizes for each shape.
+- Music controls drop buttons instead of overlapping when space is short.
+
 ## v110c
 
 - Next / previous at either end of the queue now shows a notice card; the current item keeps playing instead of the player closing.
