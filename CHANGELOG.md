@@ -1,5 +1,11 @@
 # Changelog
 
+## v110r
+
+- ReCap: artists are ranked by the number of different songs played; plays break ties.
+- ReCap: the Main artists chart is shared out by songs.
+- ReCap: artist cards show the song count. Top songs are still ranked by plays.
+
 ## v110q
 - Search results no longer go empty when the folders are read again.
 - Thumbnails of tiles on screen are read first.

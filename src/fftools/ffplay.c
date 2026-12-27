@@ -35152,7 +35152,8 @@ typedef struct {
     int plays, video;
     int other;                          /* v108e: songs: not music (a video of a channel) */
     char *fk, *mains, *feats;           /* v108f: songs: keys for Edit credits, and the names to edit */
-    double share;                       /* v108f: artists: plays as a main artist, co-mains share one */
+    double share;                       /* v108f: artists: songs as a main artist, co-mains share one */
+    int songs;                          /* v110r: artists: different songs played */
     double secs;
     int was, moved;                     /* v110m: rank in the period before (0 = not there), places climbed */
 } UiRcTop;
@@ -35915,7 +35916,7 @@ static void ui_rc_song_fix(int i, const char *key, const char *mains, const char
 static void ui_rc_count(const UiRcCred *r)
 {
     char song[600], first[256], by[192] = "", names[2048], *p, *sv = NULL;
-    int si, nmain = 0, mains;
+    int si, nmain = 0;
 
     ui_rc_plays++;
     if (!r->music) {                            /* v108e: a title belongs to its channel */
@@ -35943,12 +35944,8 @@ static void ui_rc_count(const UiRcCred *r)
     }
     snprintf(names, sizeof(names), "%s;%s", r->mains, r->feats);
     sv = NULL;
-    mains = nmain;                              /* v108f */
     for (p = strtok_r(names, ";", &sv); p; p = strtok_r(NULL, ";", &sv), nmain--) {
-        int ai = ui_rc_add(ui_rc_art, &ui_rc_nart, p, r->secs, r->when);
-
-        if (ai >= 0 && nmain > 0)
-            ui_rc_art[ai].share += 1.0 / mains;
+        ui_rc_add(ui_rc_art, &ui_rc_nart, p, r->secs, r->when);
         if (si >= 0)
             ui_rc_song_artist(si, p, nmain > 0);
     }
@@ -35963,6 +35960,41 @@ static int ui_rc_cmp(const void *a, const void *b)
     if (x->secs != y->secs)
         return y->secs > x->secs ? 1 : -1;
     return (y->last > x->last) - (y->last < x->last);
+}
+
+static int ui_rc_has(const UiRcTop *song, const char *art_key, int main_only);
+
+/* v110r: each song counts once per artist, however often it was played; co-mains share it in the pie */
+static void ui_rc_artsongs(void)
+{
+    int i, k;
+
+    for (i = 0; i < ui_rc_nsong; i++) {
+        const UiRcTop *s = &ui_rc_song[i];
+        const char *p;
+        int semis = 0;
+
+        if (s->other)
+            continue;
+        for (p = s->main; *p; p++)
+            semis += *p == ';';                 /* every main artist is ";key;" */
+        for (k = 0; k < ui_rc_nart; k++)
+            if (ui_rc_has(s, ui_rc_art[k].key, 0)) {
+                ui_rc_art[k].songs++;
+                if (semis && ui_rc_has(s, ui_rc_art[k].key, 1))
+                    ui_rc_art[k].share += 2.0 / semis;
+            }
+    }
+}
+
+/* v110r: artists: most songs first, then plays, time and the latest */
+static int ui_rc_artcmp(const void *a, const void *b)
+{
+    const UiRcTop *x = a, *y = b;
+
+    if (x->songs != y->songs)
+        return y->songs - x->songs;
+    return ui_rc_cmp(a, b);
 }
 
 /* v108e: every size of the screen is here (UI scale will pick them up) */
@@ -36321,7 +36353,8 @@ static void ui_rc_load(void)
     }
     av_free(r);
     qsort(ui_rc_song, ui_rc_nsong, sizeof(UiRcTop), ui_rc_cmp);
-    qsort(ui_rc_art, ui_rc_nart, sizeof(UiRcTop), ui_rc_cmp);
+    ui_rc_artsongs();                           /* v110r */
+    qsort(ui_rc_art, ui_rc_nart, sizeof(UiRcTop), ui_rc_artcmp);
     qsort(ui_rc_ch, ui_rc_nch, sizeof(UiRcTop), ui_rc_cmp);
     for (i = 0; i < ui_rc_nsong; i++) {         /* v110m: the arrows */
         for (j = 0; j < nprev && strcmp(prev[j], ui_rc_song[i].key); j++);
@@ -36790,7 +36823,10 @@ static void ui_rc_card(int x, int y, int w, int ai, int ch)
     nud = ui_rc_spot(x, y, w, UI_RC_CARDH, ch ? UI_RC_H_CH : UI_RC_H_ART, ai, &hot);
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, 24);
     ui_tab_card(&r);
-    snprintf(t, sizeof(t), "%d %s", a->plays, ui_rc_unit(ch, a->plays));
+    if (ch)
+        snprintf(t, sizeof(t), "%d %s", a->plays, ui_rc_unit(ch, a->plays));
+    else                                        /* v110r */
+        snprintf(t, sizeof(t), "%d %s", a->songs, a->songs == 1 ? "song" : "songs");
     i = ui_text_width(t, UI_RC_PX_SUB);
     ui_label(x + w - UI_RC_CARDPAD - i + nud, y + UI_RS(18), t, UI_RC_PX_SUB, 245, 245, 245, 140);
     ui_rc_text(px + nud, y + UI_RS(18), a->name, UI_RC_PX_WORD, FFMAX(w - 2 * UI_RC_CARDPAD - i - UI_RS(8), UI_RS(20)), hot ? 255 : 235);
@@ -37446,7 +37482,11 @@ static void ui_rc_draw(int ww, int wh)
         int rank = 0, cols = w >= UI_RC_TWOCOL ? 2 : 1, cw = (w - (cols - 1) * UI_RC_COLGAP) / cols;
 
         ui_rc_text(x, y + UI_RS(20), a->name, UI_RC_PX_BIG, w - UI_RS(120), 255);
-        snprintf(t, sizeof(t), "%d %s", a->plays, ui_rc_unit(ui_rc_open_ch, a->plays));
+        if (ui_rc_open_ch)
+            snprintf(t, sizeof(t), "%d %s", a->plays, ui_rc_unit(ui_rc_open_ch, a->plays));
+        else                                    /* v110r */
+            snprintf(t, sizeof(t), "%d %s  \xc2\xb7  %d %s", a->songs, a->songs == 1 ? "song" : "songs",
+                     a->plays, ui_rc_unit(0, a->plays));
         ui_label(x + w - ui_text_width(t, UI_RC_PX_NUM), y + UI_RS(20), t, UI_RC_PX_NUM, 245, 245, 245, 150);
         y += UI_RS(40);
         for (i = 0; i < ui_rc_nsong; i++)
