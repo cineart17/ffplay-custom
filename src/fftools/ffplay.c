@@ -40673,7 +40673,11 @@ static struct { int n, w, h, dir; double ratio[UI_TG_MAX]; UiTgRect out[UI_TG_MA
 #define UI_TG_AUTO_SPEED 900.0          /* pixels a second at the very edge */
 #define UI_TG_GRIP    6                 /* half the width that takes hold of a divider */
 static struct { int on, n, slot[UI_TG_MAX]; UiTgSplit s; } ui_tg_lock;            /* cuts that were dragged */
-static struct { int kind, moved, slot, cut, x0, y0, dx, dy; int64_t swapped; } ui_tg_drag;   /* kind 1 = tile, 2 = divider */
+static struct { int kind, moved, slot, cut, x0, y0, dx, dy; int64_t swapped;
+                int c[2], cur; double line[2]; } ui_tg_drag;    /* kind 1 = tile, 2 = divider, 3 = corner */
+static SDL_Rect ui_tg_pics[UI_TG_MAX];          /* v110b2: where each tile's picture is, by place */
+#define UI_TG_CORNER_OUT 12             /* the grip around a corner: this far outside */
+#define UI_TG_CORNER_IN  5              /* and this far inside (the close and speaker buttons start after it) */
 static int ui_tg_dirty;
 
 static void ui_tg_drag_end(void)
@@ -40698,6 +40702,63 @@ static int ui_tg_cut_at(int x, int y)          /* the divider under the mouse, -
             return i;
     }
     return -1;
+}
+
+/* v110b2: the corner of a tile or of its picture under the mouse. c[0] = the upright cut on that side, c[1] = the flat one
+   (-1 = the window's edge). Returns the cursor, 0 = no corner; *place = the tile */
+static int ui_tg_corner_at(int x, int y, int c[2], double line[2], int *place)
+{
+    double sx = ui_tg_used == 2 ? ui_tg_shown : 0, sy = ui_tg_used == 1 ? ui_tg_shown : 0;
+    int i, k, corner, pass;
+
+    if (y < UI_TG_TOP)
+        return 0;
+    for (i = 0; i < ui_tg_last.first && i < ui_tg_last.n; i++) {
+        const UiTgRect *o = &ui_tg_last.out[i];
+        SDL_Rect tile = { UI_TG_EDGE + (int)(o->x - sx), UI_TG_TOP + (int)(o->y - sy), (int)o->w, (int)o->h };
+
+        for (pass = 0; pass < 2; pass++) {
+            const SDL_Rect *r = pass ? &tile : &ui_tg_pics[i];
+
+            for (corner = 0; r->w > 0 && corner < 4; corner++) {
+                int right = corner & 1, low = corner >> 1;
+                int ox = right ? x - (r->x + r->w) : r->x - x, oy = low ? y - (r->y + r->h) : r->y - y;   /* outwards */
+                double ex = right ? o->x + o->w + UI_TG_GAP / 2 : o->x - UI_TG_GAP / 2;
+                double ey = low ? o->y + o->h + UI_TG_GAP / 2 : o->y - UI_TG_GAP / 2;
+
+                if (ox > UI_TG_CORNER_OUT || ox < -UI_TG_CORNER_IN || oy > UI_TG_CORNER_OUT || oy < -UI_TG_CORNER_IN)
+                    continue;
+                c[0] = c[1] = -1;
+                for (k = 0; k < ui_tg_last.split.ncut; k++) {
+                    const UiTgCut *q = &ui_tg_last.split.c[k];
+                    double at = q->side ? q->area.x + q->area.w * q->f : q->area.y + q->area.h * q->f;
+                    int inside = o->x + o->w / 2 > q->area.x && o->x + o->w / 2 < q->area.x + q->area.w &&
+                                 o->y + o->h / 2 > q->area.y && o->y + o->h / 2 < q->area.y + q->area.h;
+
+                    if (inside && fabs(at - (q->side ? ex : ey)) < 1.5) {
+                        c[q->side ? 0 : 1] = k;
+                        line[q->side ? 0 : 1] = at;
+                    }
+                }
+                if (c[0] < 0 && c[1] < 0)
+                    continue;
+                if (place)
+                    *place = i;
+                return c[0] >= 0 && c[1] >= 0 ? (right == low ? 3 : 4) : c[0] >= 0 ? 1 : 2;
+            }
+        }
+    }
+    return 0;
+}
+
+static void ui_tg_lock_now(void)                /* from here on the cuts are the person's */
+{
+    if (ui_tg_lock.on)
+        return;
+    ui_tg_lock.s = ui_tg_last.split;
+    ui_tg_lock.n = ui_tg_last.n;
+    memcpy(ui_tg_lock.slot, ui_tg_last.slot, sizeof(ui_tg_lock.slot));
+    ui_tg_lock.on = 1;
 }
 
 static void ui_tg_reorder(int slot, int onto)  /* slot takes the place of onto, the rest move over */
@@ -40955,7 +41016,7 @@ static void ui_tg_draw(int ww, int wh)
     static int64_t prev = 0;
     SDL_Rect area = { UI_TG_EDGE, UI_TG_TOP, ww - 2 * UI_TG_EDGE, wh - UI_TG_TOP - UI_TG_EDGE };
     int64_t now = av_gettime_relative();
-    int i, n = ui_ntabs, plus = ui_ntabs < UI_TG_MAX, dir = cfg_grid_scroll ? cfg_grid_scroll : ui_tg_keep_dir;
+    int i, n = ui_ntabs, plus = 0 /* v110b2: the tab strip's + does it */, dir = cfg_grid_scroll ? cfg_grid_scroll : ui_tg_keep_dir;
     double ratio[UI_TG_MAX], dt = FFMIN((now - prev) / 1000000.0, 0.1), end = 0;
     int slot[UI_TG_MAX], grown;
     SDL_Point m;
@@ -40978,7 +41039,7 @@ static void ui_tg_draw(int ww, int wh)
     if (ui_tg_lock.on && (n != ui_tg_lock.n || memcmp(slot, ui_tg_lock.slot, n * sizeof(*slot)))) {
         ui_tg_lock.on = 0;                          /* a tab opened, closed or moved */
         ui_tg_dirty = 1;
-        if (ui_tg_drag.kind == 2)
+        if (ui_tg_drag.kind >= 2)
             ui_tg_drag_end();
     }
     memcpy(ui_tg_last.slot, slot, n * sizeof(*slot));
@@ -41024,6 +41085,15 @@ static void ui_tg_draw(int ww, int wh)
                 ui_tg_cut_at(m.x, m.y) : -1;
 
         ui_tg_cur = c >= 0 && c < ui_tg_last.split.ncut ? ui_tg_last.split.c[c].side ? 1 : 2 : 0;
+        if (ui_tg_drag.kind == 3)                   /* v110b2: corners win over the plain divider */
+            ui_tg_cur = ui_tg_drag.cur;
+        else if (!ui_tg_drag.kind && SDL_GetMouseFocus() == cur_tab->window) {
+            int cc[2], k;
+            double line[2];
+
+            if ((k = ui_tg_corner_at(m.x, m.y, cc, line, NULL)))
+                ui_tg_cur = k;
+        }
     }
     snprintf(t, sizeof(t), "Scroll: %s", dname[av_clip(cfg_grid_scroll, 0, 2)]);
     ui_tg_dir_r = (SDL_Rect){ ww - UI_TG_EDGE - 10 - ui_text_width(t, UI_TG_PX), UI_TG_TOP - 22, ui_text_width(t, UI_TG_PX) + 10, 20 };
@@ -41039,7 +41109,7 @@ static void ui_tg_draw(int ww, int wh)
         UiTgRect q;
         SDL_Rect tile;
 
-        if (ui_tg_drag.kind == 2) {                 /* a dragged divider: the tiles follow at once */
+        if (ui_tg_drag.kind >= 2) {                 /* a dragged divider: the tiles follow at once */
             ui_tg_an[key].from = ui_tg_an[key].to = ui_tg_an[key].now = ui_tg_last.out[i];
             ui_tg_an[key].live = 1;
         }
@@ -41050,8 +41120,14 @@ static void ui_tg_draw(int ww, int wh)
 
         if (ui_tg_drag.moved && ui_tg_drag.kind == 1 && slot[i] == ui_tg_drag.slot)
             continue;                               /* drawn last, on top */
-        if (SDL_HasIntersection(&tile, &area))      /* tiles scrolled away keep playing, they are just not drawn */
+        ui_tg_pics[i] = (SDL_Rect){ 0, 0, 0, 0 };
+        if (SDL_HasIntersection(&tile, &area)) {    /* tiles scrolled away keep playing, they are just not drawn */
+            int before = ui_tg_nhit;
+
             ui_tg_tile(slot[i], &tile, m);
+            if (ui_tg_nhit > before)
+                ui_tg_pics[i] = ui_tg_hit[before].pic;
+        }
     }
     if (ui_tg_drag.moved && ui_tg_drag.kind == 1 && ui_tab_pos(ui_tg_drag.slot) >= 0) {
         int key = ui_tg_drag.slot, mx, my;
@@ -41125,22 +41201,34 @@ static int ui_tg_event(VideoState *is, SDL_Event *e)
             if (e->type == SDL_MOUSEMOTION && !up) {
                 if (FFABS(p.x - ui_tg_drag.x0) > UI_TG_SLACK || FFABS(p.y - ui_tg_drag.y0) > UI_TG_SLACK)
                     ui_tg_drag.moved = 1;
-                if (ui_tg_drag.moved && ui_tg_drag.kind == 2 && ui_tg_drag.cut < ui_tg_last.split.ncut) {
+                if (ui_tg_drag.moved && ui_tg_drag.kind == 3) {       /* v110b2: a corner moves both its cuts */
+                    int k;
+
+                    ui_tg_lock_now();
+                    for (k = 0; k < 2; k++) {
+                        int n = ui_tg_drag.c[k];
+                        const UiTgCut *c;
+                        double at;
+
+                        if (n < 0 || n >= ui_tg_lock.s.ncut)
+                            continue;
+                        c = &ui_tg_lock.s.c[n];
+                        at = ui_tg_drag.line[k] + (k ? p.y - ui_tg_drag.y0 : p.x - ui_tg_drag.x0);
+                        ui_tg_cut_to(&ui_tg_lock.s, n, k ? (at - c->area.y) / FFMAX(c->area.h, 1)
+                                                          : (at - c->area.x) / FFMAX(c->area.w, 1), ui_tg_last.w, ui_tg_last.h);
+                    }
+                    ui_tg_dirty = 1;
+                } else if (ui_tg_drag.moved && ui_tg_drag.kind == 2 && ui_tg_drag.cut < ui_tg_last.split.ncut) {
                     const UiTgCut *c = &ui_tg_last.split.c[ui_tg_drag.cut];
                     double f = c->side ? (p.x - UI_TG_EDGE + (ui_tg_used == 2 ? ui_tg_shown : 0) - c->area.x) / FFMAX(c->area.w, 1)
                                        : (p.y - UI_TG_TOP + (ui_tg_used == 1 ? ui_tg_shown : 0) - c->area.y) / FFMAX(c->area.h, 1);
 
-                    if (!ui_tg_lock.on) {
-                        ui_tg_lock.s = ui_tg_last.split;
-                        ui_tg_lock.n = ui_tg_last.n;
-                        memcpy(ui_tg_lock.slot, ui_tg_last.slot, sizeof(ui_tg_lock.slot));
-                        ui_tg_lock.on = 1;
-                    }
+                    ui_tg_lock_now();
                     ui_tg_cut_to(&ui_tg_lock.s, ui_tg_drag.cut, f, ui_tg_last.w, ui_tg_last.h);
                     ui_tg_dirty = 1;
                 }
             } else if (up) {
-                int slot = ui_tg_drag.slot, click = ui_tg_drag.kind == 1 && !ui_tg_drag.moved;
+                int slot = ui_tg_drag.slot, click = (ui_tg_drag.kind == 1 || ui_tg_drag.kind == 3) && !ui_tg_drag.moved;
 
                 ui_tg_drag_end();
                 for (i = 0; click && i < ui_tg_nhit; i++)
@@ -41165,6 +41253,23 @@ static int ui_tg_event(VideoState *is, SDL_Event *e)
             if (is)
                 is->force_refresh = 1;
             return 1;
+        }
+        {                                           /* v110b2: a corner? (the close and speaker buttons come first) */
+            int c[2], place = 0, k, button = 0;
+            double line[2];
+
+            for (i = 0; i < ui_tg_nhit; i++)
+                button |= SDL_PointInRect(&p, &ui_tg_hit[i].x) || SDL_PointInRect(&p, &ui_tg_hit[i].spk);
+            if (!button && (k = ui_tg_corner_at(p.x, p.y, c, line, &place))) {
+                ui_tg_drag.kind = 3;
+                ui_tg_drag.cur = k;
+                memcpy(ui_tg_drag.c, c, sizeof(c));
+                memcpy(ui_tg_drag.line, line, sizeof(line));
+                ui_tg_drag.x0 = p.x;
+                ui_tg_drag.y0 = p.y;
+                ui_tg_drag.slot = ui_tg_last.slot[place];
+                return 1;
+            }
         }
         if (SDL_PointInRect(&p, &ui_tg_dir_r)) {
             cfg_grid_scroll = (cfg_grid_scroll + 1) % 3;

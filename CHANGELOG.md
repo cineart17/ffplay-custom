@@ -1,5 +1,10 @@
 # Changelog
 
+## v110b2
+
+- Tab grid: the "New tab" card is gone; the + in the tab strip adds tabs.
+- Tab grid: drag a tile or picture corner to resize both ways at once.
+
 ## v110b1
 
 - Tab grid: dragging a tile near the edge scrolls the grid.
