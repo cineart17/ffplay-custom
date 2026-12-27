@@ -1,5 +1,9 @@
 # Changelog
 
+## v110b7
+
+- File picker: each tab has its own. It stays open on its tab while you use the others.
+
 ## v110b6
 
 - Tab grid: swipe up or down on a tile's volume or seek bar.
