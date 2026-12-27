@@ -40893,9 +40893,10 @@ static void ui_tg_shares(UiTgSplit *s, const UiTgLine *first, int *at, int i, in
 }
 
 /* the first n tabs on one screen; returns 1 if every tile is big enough */
-static int ui_tg_one_screen(const UiTgTrees *t, int n, double W, double H, UiTgRect *out, double *fill_out, UiTgSplit *s)
+static int ui_tg_one_screen(const UiTgTrees *t, int from, int n, double W, double H, UiTgRect *out, double *fill_out,
+                            UiTgSplit *s)          /* v110j: n tiles starting at 'from' */
 {
-    const UiTgCell *c = &t->c[0][n];
+    const UiTgCell *c = &t->c[from][from + n];
     UiTgLine first[UI_TG_MAX];
     double best = -1, bw = 0, bh = 0;
     int i, at = 0, ncut = 0;
@@ -40908,7 +40909,7 @@ static int ui_tg_one_screen(const UiTgTrees *t, int n, double W, double H, UiTgR
     }
     for (i = 0; i < c->n; i++) {
         int count = 0;
-        UiTgLine l = ui_tg_solve(t, 0, n, i, first, &count);
+        UiTgLine l = ui_tg_solve(t, from, from + n, i, first, &count);
         double h = FFMIN(H, (W - l.b) / l.a), w = l.a * h + l.b;
         double score = w * h / (W * H) * sqrt(FFMIN(1.0, c->v[i].ms * n / 0.5));    /* mark down tiny tiles */
 
@@ -40919,8 +40920,13 @@ static int ui_tg_one_screen(const UiTgTrees *t, int n, double W, double H, UiTgR
         *fill_out = 0;
         return 0;
     }
-    ui_tg_solve(t, 0, n, at, first, &ncut);     /* again, for the chosen tree's cuts */
-    ui_tg_cuts(t, 0, n, at, s);
+    ui_tg_solve(t, from, from + n, at, first, &ncut);   /* again, for the chosen tree's cuts */
+    ui_tg_cuts(t, from, from + n, at, s);
+    for (i = 0; i < s->ncut; i++) {             /* v110j: count from this run's first tile */
+        s->c[i].i -= from;
+        s->c[i].j -= from;
+        s->c[i].k -= from;
+    }
     s->r = (bw + UI_TG_GAP) / (bh + UI_TG_GAP);
     ncut = 0;
     ui_tg_shares(s, first, &ncut, 0, n, bw, bh);
@@ -41019,49 +41025,15 @@ static int ui_tg_dblcmp(const void *a, const void *b)
 
 /* tabs: the video's ratio, or 0 for a flexible tile. dir: 0 = auto, 1 = down, 2 = right.
    Returns 0 if all fit one screen, else the direction used. first = how many are on the first screen. */
-static int ui_tg_layout(const double *ratio, int n, double W, double H, int dir, UiTgRect *out, int *first,
-                        UiTgSplit *sp, const UiTgSplit *lock)      /* lock = the cuts to keep, or NULL */
+/* v110j: put the tiles after the first 'page' (already in out) past the window; returns 1 = down, 2 = right */
+static int ui_tg_overflow(const double *ratio, int n, int page, double W, double H, int dir, UiTgRect *out)
 {
-    UiTgTrees *t = NULL;
-    UiTgRect tmp[UI_TG_MAX], down[UI_TG_MAX], across[UI_TG_MAX];
-    double rest[UI_TG_MAX], turned[UI_TG_MAX], med[UI_TG_MAX], fill, area_d = 0, area_a = 0, end_d = 0, end_a = 0;
-    int i, j, k, m, page = 1, used;
-    double best_fill = 0;                       /* v110b4 */
+    UiTgRect down[UI_TG_MAX], across[UI_TG_MAX];
+    double rest[UI_TG_MAX], turned[UI_TG_MAX], med[UI_TG_MAX], area_d = 0, area_a = 0, end_d = 0, end_a = 0;
+    int i, m = n - page, used = dir;
 
-    *first = 0;
-    ui_tg_rat = ratio;
-    if (n < 1 || W < 1 || H < 1)
+    if (m <= 0)
         return 0;
-    if (lock && lock->page <= n) {
-        *sp = *lock;
-        page = sp->page;
-        ui_tg_apply(sp, W, H, out, &fill);
-    } else {
-    if (!(t = av_mallocz(sizeof(*t))))
-        return 0;
-    for (k = 1; k <= n; k++) {
-        for (i = k - 1; i >= 0; i--)
-            ui_tg_build(t, ratio, i, k);
-        if (!ui_tg_one_screen(t, k, W, H, tmp, &fill, sp))
-            break;                              /* a tile got too small: keep the last good count */
-        if (k <= UI_TG_PAGE_MIN || fill > best_fill + UI_TG_BETTER || fill >= UI_TG_FULL) {
-            page = k;
-            best_fill = fill;
-        }
-        if (fill >= UI_TG_FULL && k >= UI_TG_PAGE_MIN)
-            break;
-    }
-    ui_tg_one_screen(t, page, W, H, out, &fill, sp);
-    for (i = 0; i < UI_TG_MAX; i++)
-        for (j = 0; j <= UI_TG_MAX; j++)
-            av_free(t->c[i][j].v);
-    av_free(t);
-    }
-    *first = page;
-    if (page == n)
-        return 0;
-
-    m = n - page;
     for (i = 0; i < m; i++) {
         rest[i] = ratio[page + i] > 0 ? ratio[page + i] : UI_TG_FLEX_ROW;
         turned[i] = 1 / rest[i];
@@ -41082,12 +41054,53 @@ static int ui_tg_layout(const double *ratio, int n, double W, double H, int dir,
         end_d = FFMAX(end_d, down[i].y + down[i].h);
         end_a = FFMAX(end_a, across[i].x + across[i].w);
     }
-    used = dir;
     if (!used)
         used = area_d / (W * (end_d - H)) >= area_a / (H * (end_a - W)) - 0.01 ? 1 : 2;
     for (i = 0; i < m; i++)
         out[page + i] = used == 1 ? down[i] : across[i];
     return used;
+}
+
+static int ui_tg_layout(const double *ratio, int n, double W, double H, int dir, UiTgRect *out, int *first,
+                        UiTgSplit *sp, const UiTgSplit *lock)      /* lock = the cuts to keep, or NULL */
+{
+    UiTgTrees *t = NULL;
+    UiTgRect tmp[UI_TG_MAX];
+    double fill;
+    int i, j, k, page = 1;
+    double best_fill = 0;                       /* v110b4 */
+
+    *first = 0;
+    ui_tg_rat = ratio;
+    if (n < 1 || W < 1 || H < 1)
+        return 0;
+    if (lock && lock->page <= n) {
+        *sp = *lock;
+        page = sp->page;
+        ui_tg_apply(sp, W, H, out, &fill);
+    } else {
+    if (!(t = av_mallocz(sizeof(*t))))
+        return 0;
+    for (k = 1; k <= n; k++) {
+        for (i = k - 1; i >= 0; i--)
+            ui_tg_build(t, ratio, i, k);
+        if (!ui_tg_one_screen(t, 0, k, W, H, tmp, &fill, sp))
+            break;                              /* a tile got too small: keep the last good count */
+        if (k <= UI_TG_PAGE_MIN || fill > best_fill + UI_TG_BETTER || fill >= UI_TG_FULL) {
+            page = k;
+            best_fill = fill;
+        }
+        if (fill >= UI_TG_FULL && k >= UI_TG_PAGE_MIN)
+            break;
+    }
+    ui_tg_one_screen(t, 0, page, W, H, out, &fill, sp);
+    for (i = 0; i < UI_TG_MAX; i++)
+        for (j = 0; j <= UI_TG_MAX; j++)
+            av_free(t->c[i][j].v);
+    av_free(t);
+    }
+    *first = page;
+    return ui_tg_overflow(ratio, n, page, W, H, dir, out);
 }
 
 /* ----- v109: the tab grid view: every open tab at once (Ctrl+G, or the button left of Theme) ----- */
@@ -41229,6 +41242,120 @@ static int ui_tg_pinned(const double *ratio, int n, int p, double W, double H, U
     ui_tg_rat = ratio;
     for (i = 0; i < n; i++)
         used |= out[i].y + out[i].h > H + .5;
+    return used;
+}
+
+#define UI_TG_COST      0.25            /* v110j: fill given up per 100% the resized tile is changed */
+
+/* v110j: exactly tiles from..from+k-1 in a box; returns 0 if one would be too small */
+static int ui_tg_fit(const UiTgTrees *t, const double *ratio, int from, int k,
+                     double x, double y, double w, double h, UiTgRect *out)
+{
+    UiTgSplit sp;
+    double fill;
+    int i;
+
+    if (!k)
+        return 1;
+    if (w < 1 || h < 1)
+        return 0;
+    ui_tg_rat = ratio + from;
+    if (!ui_tg_one_screen(t, from, k, w, h, out, &fill, &sp))
+        return 0;
+    for (i = 0; i < k; i++) {
+        out[i].x += x;
+        out[i].y += y;
+    }
+    return 1;
+}
+
+/* v110j: tile p was resized and let go. Tile the others around all of its free sides, let it give way a
+   little to close holes, and send what does not fit comfortably past the window.
+   Same as settle() in tile_layout.py. Returns 0 none, 1 scrolls down, 2 scrolls right. */
+static int ui_tg_settle(const double *ratio, int n, int p, double W, double H, int dir, UiTgRect *out)
+{
+    static const double scales[] = { 1.0, 0.96, 1.04, 0.92, 1.08, 1.12 };
+    double rest[UI_TG_MAX], shape[UI_TG_MAX], score[UI_TG_MAX], best = 0;
+    UiTgRect pin[UI_TG_MAX], keep[UI_TG_MAX][UI_TG_MAX], tmp[UI_TG_MAX], shown[UI_TG_MAX];
+    UiTgTrees *t;
+    int at[UI_TG_MAX], i, j, m = 0, s, cut, q, k, pick = 0, used;
+
+    for (i = 0; i < n; i++)
+        if (i != p) {
+            at[m] = i;
+            rest[m++] = ratio[i];
+        }
+    if (!m || !(t = av_mallocz(sizeof(*t))))
+        return ui_tg_pinned(ratio, n, p, W, H, out);
+    for (j = 1; j <= m; j++)                    /* every run of the other tiles, built once */
+        for (i = j - 1; i >= 0; i--)
+            ui_tg_build(t, rest, i, j);
+    for (q = 0; q <= m; q++)
+        score[q] = -1e9;
+    ui_tg_slack = 0.95;
+    for (s = 0; s < (int)FF_ARRAY_ELEMS(scales); s++) {
+        double w = ui_tg_pin.w * scales[s], h = ui_tg_pin.h * scales[s], x, y, sw, bh, bx, by;
+
+        if (ratio[p] > 0) {                     /* a video keeps its shape */
+            w = FFMIN3(w, W, (H - UI_TG_LABEL) * ratio[p]);
+            h = w / ratio[p] + UI_TG_LABEL;
+        } else {
+            w = FFMIN(w, W);
+            h = FFMIN(h, H);
+        }
+        x = ui_tg_pin.ax ? W - w : 0;
+        y = ui_tg_pin.ay ? H - h : 0;
+        sw = W - w - UI_TG_GAP;                 /* what is left beside and above / below */
+        bh = H - h - UI_TG_GAP;
+        bx = ui_tg_pin.ax ? 0 : w + UI_TG_GAP;
+        by = ui_tg_pin.ay ? 0 : h + UI_TG_GAP;
+        for (cut = 0; cut < 2; cut++)
+            for (q = 0; q <= m; q++)
+                for (k = q; k >= 0; k--) {      /* k tiles in one free box, q - k in the other */
+                    double area = w * h, sc;
+                    int ok;
+
+                    if (!cut)                   /* a full-height side strip + the space under it */
+                        ok = ui_tg_fit(t, rest, 0, k, bx, 0, sw, H, tmp) &&
+                             ui_tg_fit(t, rest, k, q - k, x, by, w, bh, tmp + k);
+                    else                        /* a full-width strip + the space beside it */
+                        ok = ui_tg_fit(t, rest, 0, k, 0, by, W, bh, tmp) &&
+                             ui_tg_fit(t, rest, k, q - k, bx, y, sw, h, tmp + k);
+                    if (!ok)
+                        continue;
+                    for (i = 0; i < q; i++)
+                        area += tmp[i].w * tmp[i].h;
+                    sc = area / (W * H) - UI_TG_COST * fabs(scales[s] - 1);
+                    if (sc > score[q] + 1e-9) {
+                        score[q] = sc;
+                        pin[q] = (UiTgRect){ x, y, w, h };
+                        for (i = 0; i < q; i++)
+                            keep[q][i] = tmp[i];
+                    }
+                }
+    }
+    ui_tg_slack = 1.0;
+    for (i = 0; i < UI_TG_MAX; i++)
+        for (j = 0; j <= UI_TG_MAX; j++)
+            av_free(t->c[i][j].v);
+    av_free(t);
+
+    for (q = 0; q <= m; q++)                    /* more tiles on screen only if they fill as well */
+        if (score[q] > -1e8 && (q + 1 <= UI_TG_PAGE_MIN || score[q] > best + UI_TG_BETTER || score[q] >= UI_TG_FULL)) {
+            pick = q;
+            best = score[q];
+        }
+    shown[0] = pin[pick];                       /* the resized tile first, then the rest in tab order */
+    shape[0] = ratio[p];
+    for (i = 0; i < pick; i++)
+        shown[i + 1] = keep[pick][i];
+    for (i = 0; i < m; i++)
+        shape[i + 1] = rest[i];
+    used = ui_tg_overflow(shape, n, pick + 1, W, H, dir, shown);
+    out[p] = shown[0];
+    for (i = 0; i < m; i++)
+        out[at[i]] = shown[i + 1];
+    ui_tg_rat = ratio;
     return used;
 }
 
@@ -41954,7 +42081,9 @@ static void ui_tg_draw(int ww, int wh)
         for (i = 0; i < n && !(ui_tg_pin.on && slot[i] == ui_tg_pin.slot); i++)
             ;
         if (i < n) {
-            ui_tg_last.used = ui_tg_pinned(ratio, n, i, area.w, area.h, ui_tg_last.out);
+            ui_tg_last.used = ui_tg_drag.kind == 2 && ui_tg_drag.moved      /* v110j */
+                ? ui_tg_pinned(ratio, n, i, area.w, area.h, ui_tg_last.out)
+                : ui_tg_settle(ratio, n, i, area.w, area.h, dir, ui_tg_last.out);
             ui_tg_last.first = n;
         } else
             ui_tg_last.used = ui_tg_layout(ratio, n, area.w, area.h, dir, ui_tg_last.out, &ui_tg_last.first,
@@ -42321,6 +42450,10 @@ static int ui_tg_event(VideoState *is, SDL_Event *e)
             } else if (up) {
                 int slot = ui_tg_drag.slot, click = ui_tg_drag.kind == 1 && !ui_tg_drag.moved;
 
+                if (ui_tg_drag.kind == 2 && ui_tg_drag.moved) {     /* v110j: let go of an edge: tile again */
+                    ui_tg_dirty = 1;
+                    ui_tg_scroll = 0;       /* the resized tile is on the first screen */
+                }
                 ui_tg_drag_end();
                 for (i = 0; click && i < ui_tg_nhit; i++)
                     if (ui_tg_hit[i].slot == slot && SDL_PointInRect(&p, &ui_tg_hit[i].tile)) {

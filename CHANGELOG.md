@@ -1,5 +1,9 @@
 # Changelog
 
+## v110j
+- Tab grid: letting go of a resized tile tiles the grid again. The other tabs use all the free space around it.
+- The resized tile may give way by up to 12% to close gaps. Tabs that no longer fit comfortably scroll.
+
 ## v110i
 
 - ReCap is compact: a one-line header, smaller covers, rows, cards and charts, and the period's numbers beside the headline.

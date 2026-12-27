@@ -476,16 +476,11 @@
  
  static const struct TextureFormatEntry {
      enum AVPixelFormat format;
-@@ -926,434 +1307,24574 @@
-             } else {
-                 ret = SDL_UpdateTexture(*tex, NULL, frame->data[0], frame->linesize[0]);
-             }
--            break;
-+            break;
-+    }
-+    return ret;
-+}
-+
+@@ -931,429 +1312,24569 @@
+     return ret;
+ }
+ 
+-static void set_sdl_yuv_conversion_mode(AVFrame *frame)
 +static void set_sdl_yuv_conversion_mode(AVFrame *frame)
 +{
 +#if SDL_VERSION_ATLEAST(2,0,8)
@@ -23406,25 +23401,11 @@
 +            for (p += n; *p == ' '; p++)
 +                ;
 +        } while (*p && ui_ly_nr < UI_LY_ROWS);
-     }
--    return ret;
- }
- 
--static void set_sdl_yuv_conversion_mode(AVFrame *frame)
++    }
++}
++
 +static int ui_ly_line_at(int x, int y)          /* v103j: the timed line drawn at x, y (-1 = none) */
- {
--#if SDL_VERSION_ATLEAST(2,0,8)
--    SDL_YUV_CONVERSION_MODE mode = SDL_YUV_CONVERSION_AUTOMATIC;
--    if (frame && (frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUYV422 || frame->format == AV_PIX_FMT_UYVY422)) {
--        if (frame->color_range == AVCOL_RANGE_JPEG)
--            mode = SDL_YUV_CONVERSION_JPEG;
--        else if (frame->colorspace == AVCOL_SPC_BT709)
--            mode = SDL_YUV_CONVERSION_BT709;
--        else if (frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M)
--            mode = SDL_YUV_CONVERSION_BT601;
--    }
--    SDL_SetYUVConversionMode(mode); /* FIXME: no support for linear transfer */
--#endif
++{
 +    int lh = ui_ly_px * 17 / 10, i, ly;
 +
 +    if (!ui_ly_timed || !ui_ly_area.h || lh <= 0 || x < ui_ly_area.x || x >= ui_ly_area.x + ui_ly_area.w ||
@@ -23435,14 +23416,19 @@
 +        return -1;
 +    ly = (int)(ui_ly_area.y + i * lh - ui_ly_at);
 +    return ly < ui_ly_area.y || ly + lh > ui_ly_area.y + ui_ly_area.h ? -1 : ui_lyr[i].line;
- }
- 
--static void video_image_display(VideoState *is)
++}
++
 +static void ui_ly_draw(VideoState *is, int tc, int w, int top, int bottom, double pos, int px)
  {
--    Frame *vp;
--    Frame *sp = NULL;
--    SDL_Rect rect;
+-#if SDL_VERSION_ATLEAST(2,0,8)
+-    SDL_YUV_CONVERSION_MODE mode = SDL_YUV_CONVERSION_AUTOMATIC;
+-    if (frame && (frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUYV422 || frame->format == AV_PIX_FMT_UYVY422)) {
+-        if (frame->color_range == AVCOL_RANGE_JPEG)
+-            mode = SDL_YUV_CONVERSION_JPEG;
+-        else if (frame->colorspace == AVCOL_SPC_BT709)
+-            mode = SDL_YUV_CONVERSION_BT709;
+-        else if (frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M)
+-            mode = SDL_YUV_CONVERSION_BT601;
 +    int lh, h = bottom - top, i, cur = -1, first = -1, rows = 0, over = -1;
 +    int64_t now = av_gettime_relative();
 +    double want, max;
@@ -23455,7 +23441,10 @@
 +    if (!cfg_show_lyrics || !ui_ly_n || h < lh * 2) {          /* v100d: Show lyrics off: nothing is drawn */
 +        ui_ly_area.h = 0;
 +        return;
-+    }
+     }
+-    SDL_SetYUVConversionMode(mode); /* FIXME: no support for linear transfer */
+-#endif
+-}
 +    if (ui_ly_w != w || ui_ly_px != px || ui_ly_gen != ui_font_gen)
 +        ui_ly_layout(w, px);
 +    if (ui_ly_timed) {
@@ -23501,10 +23490,11 @@
 +        int a = !ui_ly_timed ? 185 : ui_lyr[i].line == cur ? 255 : ui_lyr[i].line == over ? 190 : 95;
 +        SDL_Rect r;
  
--    vp = frame_queue_peek_last(&is->pictq);
--    if (is->subtitle_st) {
--        if (frame_queue_nb_remaining(&is->subpq) > 0) {
--            sp = frame_queue_peek(&is->subpq);
+-static void video_image_display(VideoState *is)
+-{
+-    Frame *vp;
+-    Frame *sp = NULL;
+-    SDL_Rect rect;
 +        if (!ui_lyr[i].tex || y < top || y + lh > bottom)
 +            continue;
 +        r = (SDL_Rect){ tc - ui_lyr[i].w / 2, (int)y + (lh - ui_lyr[i].h) / 2, ui_lyr[i].w, ui_lyr[i].h };
@@ -23578,17 +23568,10 @@
 +        return;
 +    }
  
--            if (vp->pts >= sp->pts + ((float) sp->sub.start_display_time / 1000)) {
--                if (!sp->uploaded) {
--                    uint8_t* pixels[4];
--                    int pitch[4];
--                    int i;
--                    if (!sp->width || !sp->height) {
--                        sp->width = vp->width;
--                        sp->height = vp->height;
--                    }
--                    if (realloc_texture(&is->sub_texture, SDL_PIXELFORMAT_ARGB8888, sp->width, sp->height, SDL_BLENDMODE_BLEND, 1) < 0)
--                        return;
+-    vp = frame_queue_peek_last(&is->pictq);
+-    if (is->subtitle_st) {
+-        if (frame_queue_nb_remaining(&is->subpq) > 0) {
+-            sp = frame_queue_peek(&is->subpq);
 +    e = av_dict_get(is->ic->metadata, "title", NULL, 0);
 +    if (e) {                                    /* v100h: the same trimming as the small tiles (the .m stands in for an extension) */
 +        char tt[300];
@@ -23619,8 +23602,17 @@
 +               pos - (is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time / (double)AV_TIME_BASE : 0),
 +               av_clip(H / 36, 15, 30));
  
--                    for (i = 0; i < sp->sub.num_rects; i++) {
--                        AVSubtitleRect *sub_rect = sp->sub.rects[i];
+-            if (vp->pts >= sp->pts + ((float) sp->sub.start_display_time / 1000)) {
+-                if (!sp->uploaded) {
+-                    uint8_t* pixels[4];
+-                    int pitch[4];
+-                    int i;
+-                    if (!sp->width || !sp->height) {
+-                        sp->width = vp->width;
+-                        sp->height = vp->height;
+-                    }
+-                    if (realloc_texture(&is->sub_texture, SDL_PIXELFORMAT_ARGB8888, sp->width, sp->height, SDL_BLENDMODE_BLEND, 1) < 0)
+-                        return;
 +    /* v101l: the card, the disc coming out from behind it, the flat seek line and the waveform */
 +    {
 +        static double ang, keep;
@@ -23649,31 +23641,18 @@
 +        for (s = 7; s >= 1; s--) {              /* v101m: a soft shadow, then a light shade of the backdrop itself */
 +            SDL_Rect e = { card.x - s * 2, card.y - s * 2 + 6, card.w + s * 4, card.h + s * 4 };
  
--                        sub_rect->x = av_clip(sub_rect->x, 0, sp->width );
--                        sub_rect->y = av_clip(sub_rect->y, 0, sp->height);
--                        sub_rect->w = av_clip(sub_rect->w, 0, sp->width  - sub_rect->x);
--                        sub_rect->h = av_clip(sub_rect->h, 0, sp->height - sub_rect->y);
+-                    for (i = 0; i < sp->sub.num_rects; i++) {
+-                        AVSubtitleRect *sub_rect = sp->sub.rects[i];
 +            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 5);
 +            ui_rr_fill(&e, pad + 4 + s * 2);
 +        }
 +        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 22);
 +        ui_rr_fill(&card, pad + 4);
  
--                        is->sub_convert_ctx = sws_getCachedContext(is->sub_convert_ctx,
--                            sub_rect->w, sub_rect->h, AV_PIX_FMT_PAL8,
--                            sub_rect->w, sub_rect->h, AV_PIX_FMT_BGRA,
--                            0, NULL, NULL, NULL);
--                        if (!is->sub_convert_ctx) {
--                            av_log(NULL, AV_LOG_FATAL, "Cannot initialize the conversion context\n");
--                            return;
--                        }
--                        if (!SDL_LockTexture(is->sub_texture, (SDL_Rect *)sub_rect, (void **)pixels, pitch)) {
--                            sws_scale(is->sub_convert_ctx, (const uint8_t * const *)sub_rect->data, sub_rect->linesize,
--                                      0, sub_rect->h, pixels, pitch);
--                            SDL_UnlockTexture(is->sub_texture);
--                        }
--                    }
--                    sp->uploaded = 1;
+-                        sub_rect->x = av_clip(sub_rect->x, 0, sp->width );
+-                        sub_rect->y = av_clip(sub_rect->y, 0, sp->height);
+-                        sub_rect->w = av_clip(sub_rect->w, 0, sp->width  - sub_rect->x);
+-                        sub_rect->h = av_clip(sub_rect->h, 0, sp->height - sub_rect->y);
 +        /* where the song is: never back to the start while the clock is still finding a seek */
 +        if (kpath != path) {
 +            kpath = path;
@@ -23717,9 +23696,7 @@
 +                if (pass) {
 +                    lx0 = card.x + 6;
 +                    lx1 = card.x + card.w - 6;
-                 }
--            } else
--                sp = NULL;
++                }
 +                mid_x = lx0 + (lx1 - lx0) / 2;
 +                half = (lx1 - lx0) / 2;
 +                c7 = (half - (int)(22 * k) - isz / 2 - air) / 2;
@@ -23757,11 +23734,23 @@
 +        if (few == 2) {
 +            ui_ms_bt[3].w = ui_ms_bt[4].w = 0;
 +            ui_ms_u = 0.0;
-         }
--    }
++        }
  
--    calculate_display_rect(&rect, is->xleft, is->ytop, is->width, is->height, vp->width, vp->height, vp->sar);
--    set_sdl_yuv_conversion_mode(vp->frame);
+-                        is->sub_convert_ctx = sws_getCachedContext(is->sub_convert_ctx,
+-                            sub_rect->w, sub_rect->h, AV_PIX_FMT_PAL8,
+-                            sub_rect->w, sub_rect->h, AV_PIX_FMT_BGRA,
+-                            0, NULL, NULL, NULL);
+-                        if (!is->sub_convert_ctx) {
+-                            av_log(NULL, AV_LOG_FATAL, "Cannot initialize the conversion context\n");
+-                            return;
+-                        }
+-                        if (!SDL_LockTexture(is->sub_texture, (SDL_Rect *)sub_rect, (void **)pixels, pitch)) {
+-                            sws_scale(is->sub_convert_ctx, (const uint8_t * const *)sub_rect->data, sub_rect->linesize,
+-                                      0, sub_rect->h, pixels, pitch);
+-                            SDL_UnlockTexture(is->sub_texture);
+-                        }
+-                    }
+-                    sp->uploaded = 1;
 +        hov = ui_hov_x >= 0 && (ui_ms_in(&ui_ms_bt[3], ui_hov_x, ui_hov_y) ||
 +                                (ui_ms_u > 0.5 && ui_ms_in(&ui_ms_vl, ui_hov_x, ui_hov_y)));
 +        if (!ui_ms_tile && last_vol >= 0 && vol != last_vol)
@@ -23793,11 +23782,7 @@
 +            else
 +                ui_shuffle_icon_sz(shuf_x, by, isz, 235, 235, 235, sa * (hot ? 220 : 150) / 255);
 +        }
- 
--    if (!vp->uploaded) {
--        if (upload_texture(&is->vid_texture, vp->frame) < 0) {
--            set_sdl_yuv_conversion_mode(NULL);
--            return;
++
 +        {                                               /* repeat: off, all (lit), one (lit, with the small 1) */
 +            int hot = ui_hov_x >= 0 && ui_ms_in(&ui_ms_bt[6], ui_hov_x, ui_hov_y);
 +
@@ -23808,9 +23793,7 @@
 +                                  av_clip(cfg_bar_g + 60, 0, 255), av_clip(cfg_bar_b + 60, 0, 255), 255);
 +            else
 +                ui_repeat_icon_sz(rep_x, by, isz, 0, 235, 235, 235, hot ? 220 : 150);
-         }
--        vp->uploaded = 1;
--        vp->flip_v = vp->frame->linesize[0] < 0;
++        }
 +
 +        /* v101x: previous, play / pause and next, with the smooth icons (white, as before) */
 +        ui_icon(UI_IC_T_PREV, prev_x - tsz / 2, by, tsz, 255, 255, 255, 255);
@@ -23825,24 +23808,8 @@
 +
 +        if (few < 2)
 +            ui_icon(UI_IC_QUEUE, queue_x - isz / 2, by, isz, 255, 255, 255, 255);     /* v101x: the list icon of the menus */
-     }
- 
--    SDL_RenderCopyEx(renderer, is->vid_texture, NULL, &rect, 0, NULL, vp->flip_v ? SDL_FLIP_VERTICAL : 0);
--    set_sdl_yuv_conversion_mode(NULL);
--    if (sp) {
--#if USE_ONEPASS_SUBTITLE_RENDER
--        SDL_RenderCopy(renderer, is->sub_texture, NULL, &rect);
--#else
--        int i;
--        double xratio = (double)rect.w / (double)sp->width;
--        double yratio = (double)rect.h / (double)sp->height;
--        for (i = 0; i < sp->sub.num_rects; i++) {
--            SDL_Rect *sub_rect = (SDL_Rect*)sp->sub.rects[i];
--            SDL_Rect target = {.x = rect.x + sub_rect->x * xratio,
--                               .y = rect.y + sub_rect->y * yratio,
--                               .w = sub_rect->w * xratio,
--                               .h = sub_rect->h * yratio};
--            SDL_RenderCopy(renderer, is->sub_texture, sub_rect, &target);
++    }
++
 +    {
 +        SDL_Rect r = { cx, cy, side, side };
 +        int rad = pad + 4;                              /* v101t: the same radius as the frame (card) around it */
@@ -23876,21 +23843,22 @@
 +                    c2.x += c2.w * 3 / 8; c2.y += c2.h * 3 / 8; c2.w /= 4; c2.h /= 4;
 +                    SDL_SetRenderDrawColor(renderer, 255, 255, 255, (int)(45 * ge));
 +                    ui_rr_fill(&c2, c2.w / 2);
-+                }
+                 }
+-            } else
+-                sp = NULL;
 +                if (g < 1.0)
 +                    ui_vi_until = now + 120000; /* keep drawing while it grows */
 +            }
          }
--#endif
      }
 +    ui_time_tip(&ui_ms_sk, ui_hov_x, ui_hov_y, dur);
- }
++}
  
--static inline int compute_mod(int a, int b)
+-    calculate_display_rect(&rect, is->xleft, is->ytop, is->width, is->height, vp->width, vp->height, vp->sar);
+-    set_sdl_yuv_conversion_mode(vp->frame);
 +/* v100f: one layer of the music screen as a picture (premultiplied). mx, my = the pointer in its coordinates. */
 +static SDL_Texture *ui_ms_snap(VideoState *is, int layer, int mx, int my)
- {
--    return a < 0 ? a%b + b : a%b;
++{
 +    static SDL_Texture *tex[2];
 +    static int tw[2], th[2];
 +    SDL_Texture *prev = SDL_GetRenderTarget(renderer);
@@ -23958,7 +23926,11 @@
 +    double edge = tall ? c->y + c->h : c->x + c->w;
 +    double cb0 = (tall ? c->x + c->w * 0.08 : c->y + c->h * 0.08), cbr = (tall ? c->w : c->h) * 0.84;
 +    double hinge = a0 + (edge - 2 - a0) * m;
-+
+ 
+-    if (!vp->uploaded) {
+-        if (upload_texture(&is->vid_texture, vp->frame) < 0) {
+-            set_sdl_yuv_conversion_mode(NULL);
+-            return;
 +    if (al <= 0.0 || src->w <= 0 || src->h <= 0)
 +        return;
 +    b0 += (cb0 - b0) * m;
@@ -23978,11 +23950,29 @@
 +            p->tex_coord.y = (float)((src->y + src->h * (tall ? t : j)) / H);
 +            p->color.r = p->color.g = p->color.b = (Uint8)(255 * shade);
 +            p->color.a = (Uint8)(255 * al);
-+        }
-+    }
+         }
+-        vp->uploaded = 1;
+-        vp->flip_v = vp->frame->linesize[0] < 0;
+     }
 +    for (i = 0; i < N; i++) {
 +        int *q = &idx[6 * i], b = 2 * i;
-+
+ 
+-    SDL_RenderCopyEx(renderer, is->vid_texture, NULL, &rect, 0, NULL, vp->flip_v ? SDL_FLIP_VERTICAL : 0);
+-    set_sdl_yuv_conversion_mode(NULL);
+-    if (sp) {
+-#if USE_ONEPASS_SUBTITLE_RENDER
+-        SDL_RenderCopy(renderer, is->sub_texture, NULL, &rect);
+-#else
+-        int i;
+-        double xratio = (double)rect.w / (double)sp->width;
+-        double yratio = (double)rect.h / (double)sp->height;
+-        for (i = 0; i < sp->sub.num_rects; i++) {
+-            SDL_Rect *sub_rect = (SDL_Rect*)sp->sub.rects[i];
+-            SDL_Rect target = {.x = rect.x + sub_rect->x * xratio,
+-                               .y = rect.y + sub_rect->y * yratio,
+-                               .w = sub_rect->w * xratio,
+-                               .h = sub_rect->h * yratio};
+-            SDL_RenderCopy(renderer, is->sub_texture, sub_rect, &target);
 +        q[0] = b; q[1] = b + 1; q[2] = b + 2; q[3] = b + 1; q[4] = b + 3; q[5] = b + 2;
 +    }
 +    SDL_SetTextureAlphaMod(tex, 255);
@@ -24092,20 +24082,18 @@
 +                SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45 * aa / 255);
 +                ui_rr_fill(&dot, dot.w / 2);
 +            }
-+        }
-+    }
+         }
+-#endif
+     }
 +    al = (int)(255 * ui_sf_smooth((k - 0.55) / 0.45));  /* it turns into its small tile as it lands */
 +    if (have && al > 0)
 +        ui_tv_tile(path, &box, al, 255);
  }
  
--static void video_audio_display(VideoState *s)
+-static inline int compute_mod(int a, int b)
 +static void ui_ms_set(VideoState *is, int x)
  {
--    int i, i_start, x, y1, y, ys, delay, n, nb_display_channels;
--    int ch, channels, h, h2;
--    int64_t time_diff;
--    int rdft_bits, nb_freq;
+-    return a < 0 ? a%b + b : a%b;
 +    if ((ui_ms_drag == 1 || ui_ms_drag == 3) && is->ic->duration > 0) {
 +        const SDL_Rect *s = ui_ms_drag == 3 ? &ui_ms_wv : &ui_ms_sk;     /* v101l */
 +        double f = av_clipd((x - s->x) / (double)FFMAX(s->w, 1), 0, 0.995);
@@ -24117,15 +24105,21 @@
 +        is->audio_volume = ui_vol_at(av_clipd((x - ui_ms_vl.x - 8) / (double)FFMAX(ui_ms_vw, 1), 0.0, 1.0));
 +        is->muted = 0;
 +    }
-+}
+ }
+ 
+-static void video_audio_display(VideoState *s)
++static int ui_ms_mouse1(VideoState *is, SDL_Event *ev)
+ {
+-    int i, i_start, x, y1, y, ys, delay, n, nb_display_channels;
+-    int ch, channels, h, h2;
+-    int64_t time_diff;
+-    int rdft_bits, nb_freq;
++    int x, y, i;
  
 -    for (rdft_bits = 1; (1 << rdft_bits) < 2 * s->height; rdft_bits++)
 -        ;
 -    nb_freq = 1 << (rdft_bits - 1);
-+static int ui_ms_mouse1(VideoState *is, SDL_Event *ev)
-+{
-+    int x, y, i;
- 
+-
 -    /* compute display index : center on currently output samples */
 -    channels = s->audio_tgt.ch_layout.nb_channels;
 -    nb_display_channels = channels;
@@ -25207,7 +25201,9 @@
 +static int ui_ctrl_click(VideoState *is, int x)
  {
 -    int w,h;
--
++    UiBarPl pl[UI_BAR_MAXEL];
++    int n, i, x0 = ui_sf_lift_px ? ui_sf_box.x : 0, x1 = ui_sf_lift_px ? ui_sf_box.x + ui_sf_box.w : is->width;
+ 
 -    w = screen_width ? screen_width : default_width;
 -    h = screen_height ? screen_height : default_height;
 -
@@ -25220,9 +25216,7 @@
 -    if (is_full_screen)
 -        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 -    SDL_ShowWindow(window);
-+    UiBarPl pl[UI_BAR_MAXEL];
-+    int n, i, x0 = ui_sf_lift_px ? ui_sf_box.x : 0, x1 = ui_sf_lift_px ? ui_sf_box.x + ui_sf_box.w : is->width;
- 
+-
 -    is->width  = w;
 -    is->height = h;
 +    n = ui_bar_place(is, x0, x1, pl);
@@ -34960,7 +34954,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +37025,6652 @@
+@@ -3266,6 +37025,6785 @@
  }
  
  /* handle an event sent by the GUI */
@@ -38832,9 +38826,10 @@
 +}
 +
 +/* the first n tabs on one screen; returns 1 if every tile is big enough */
-+static int ui_tg_one_screen(const UiTgTrees *t, int n, double W, double H, UiTgRect *out, double *fill_out, UiTgSplit *s)
++static int ui_tg_one_screen(const UiTgTrees *t, int from, int n, double W, double H, UiTgRect *out, double *fill_out,
++                            UiTgSplit *s)          /* v110j: n tiles starting at 'from' */
 +{
-+    const UiTgCell *c = &t->c[0][n];
++    const UiTgCell *c = &t->c[from][from + n];
 +    UiTgLine first[UI_TG_MAX];
 +    double best = -1, bw = 0, bh = 0;
 +    int i, at = 0, ncut = 0;
@@ -38847,7 +38842,7 @@
 +    }
 +    for (i = 0; i < c->n; i++) {
 +        int count = 0;
-+        UiTgLine l = ui_tg_solve(t, 0, n, i, first, &count);
++        UiTgLine l = ui_tg_solve(t, from, from + n, i, first, &count);
 +        double h = FFMIN(H, (W - l.b) / l.a), w = l.a * h + l.b;
 +        double score = w * h / (W * H) * sqrt(FFMIN(1.0, c->v[i].ms * n / 0.5));    /* mark down tiny tiles */
 +
@@ -38858,8 +38853,13 @@
 +        *fill_out = 0;
 +        return 0;
 +    }
-+    ui_tg_solve(t, 0, n, at, first, &ncut);     /* again, for the chosen tree's cuts */
-+    ui_tg_cuts(t, 0, n, at, s);
++    ui_tg_solve(t, from, from + n, at, first, &ncut);   /* again, for the chosen tree's cuts */
++    ui_tg_cuts(t, from, from + n, at, s);
++    for (i = 0; i < s->ncut; i++) {             /* v110j: count from this run's first tile */
++        s->c[i].i -= from;
++        s->c[i].j -= from;
++        s->c[i].k -= from;
++    }
 +    s->r = (bw + UI_TG_GAP) / (bh + UI_TG_GAP);
 +    ncut = 0;
 +    ui_tg_shares(s, first, &ncut, 0, n, bw, bh);
@@ -38958,49 +38958,15 @@
 +
 +/* tabs: the video's ratio, or 0 for a flexible tile. dir: 0 = auto, 1 = down, 2 = right.
 +   Returns 0 if all fit one screen, else the direction used. first = how many are on the first screen. */
-+static int ui_tg_layout(const double *ratio, int n, double W, double H, int dir, UiTgRect *out, int *first,
-+                        UiTgSplit *sp, const UiTgSplit *lock)      /* lock = the cuts to keep, or NULL */
++/* v110j: put the tiles after the first 'page' (already in out) past the window; returns 1 = down, 2 = right */
++static int ui_tg_overflow(const double *ratio, int n, int page, double W, double H, int dir, UiTgRect *out)
 +{
-+    UiTgTrees *t = NULL;
-+    UiTgRect tmp[UI_TG_MAX], down[UI_TG_MAX], across[UI_TG_MAX];
-+    double rest[UI_TG_MAX], turned[UI_TG_MAX], med[UI_TG_MAX], fill, area_d = 0, area_a = 0, end_d = 0, end_a = 0;
-+    int i, j, k, m, page = 1, used;
-+    double best_fill = 0;                       /* v110b4 */
++    UiTgRect down[UI_TG_MAX], across[UI_TG_MAX];
++    double rest[UI_TG_MAX], turned[UI_TG_MAX], med[UI_TG_MAX], area_d = 0, area_a = 0, end_d = 0, end_a = 0;
++    int i, m = n - page, used = dir;
 +
-+    *first = 0;
-+    ui_tg_rat = ratio;
-+    if (n < 1 || W < 1 || H < 1)
++    if (m <= 0)
 +        return 0;
-+    if (lock && lock->page <= n) {
-+        *sp = *lock;
-+        page = sp->page;
-+        ui_tg_apply(sp, W, H, out, &fill);
-+    } else {
-+    if (!(t = av_mallocz(sizeof(*t))))
-+        return 0;
-+    for (k = 1; k <= n; k++) {
-+        for (i = k - 1; i >= 0; i--)
-+            ui_tg_build(t, ratio, i, k);
-+        if (!ui_tg_one_screen(t, k, W, H, tmp, &fill, sp))
-+            break;                              /* a tile got too small: keep the last good count */
-+        if (k <= UI_TG_PAGE_MIN || fill > best_fill + UI_TG_BETTER || fill >= UI_TG_FULL) {
-+            page = k;
-+            best_fill = fill;
-+        }
-+        if (fill >= UI_TG_FULL && k >= UI_TG_PAGE_MIN)
-+            break;
-+    }
-+    ui_tg_one_screen(t, page, W, H, out, &fill, sp);
-+    for (i = 0; i < UI_TG_MAX; i++)
-+        for (j = 0; j <= UI_TG_MAX; j++)
-+            av_free(t->c[i][j].v);
-+    av_free(t);
-+    }
-+    *first = page;
-+    if (page == n)
-+        return 0;
-+
-+    m = n - page;
 +    for (i = 0; i < m; i++) {
 +        rest[i] = ratio[page + i] > 0 ? ratio[page + i] : UI_TG_FLEX_ROW;
 +        turned[i] = 1 / rest[i];
@@ -39021,12 +38987,53 @@
 +        end_d = FFMAX(end_d, down[i].y + down[i].h);
 +        end_a = FFMAX(end_a, across[i].x + across[i].w);
 +    }
-+    used = dir;
 +    if (!used)
 +        used = area_d / (W * (end_d - H)) >= area_a / (H * (end_a - W)) - 0.01 ? 1 : 2;
 +    for (i = 0; i < m; i++)
 +        out[page + i] = used == 1 ? down[i] : across[i];
 +    return used;
++}
++
++static int ui_tg_layout(const double *ratio, int n, double W, double H, int dir, UiTgRect *out, int *first,
++                        UiTgSplit *sp, const UiTgSplit *lock)      /* lock = the cuts to keep, or NULL */
++{
++    UiTgTrees *t = NULL;
++    UiTgRect tmp[UI_TG_MAX];
++    double fill;
++    int i, j, k, page = 1;
++    double best_fill = 0;                       /* v110b4 */
++
++    *first = 0;
++    ui_tg_rat = ratio;
++    if (n < 1 || W < 1 || H < 1)
++        return 0;
++    if (lock && lock->page <= n) {
++        *sp = *lock;
++        page = sp->page;
++        ui_tg_apply(sp, W, H, out, &fill);
++    } else {
++    if (!(t = av_mallocz(sizeof(*t))))
++        return 0;
++    for (k = 1; k <= n; k++) {
++        for (i = k - 1; i >= 0; i--)
++            ui_tg_build(t, ratio, i, k);
++        if (!ui_tg_one_screen(t, 0, k, W, H, tmp, &fill, sp))
++            break;                              /* a tile got too small: keep the last good count */
++        if (k <= UI_TG_PAGE_MIN || fill > best_fill + UI_TG_BETTER || fill >= UI_TG_FULL) {
++            page = k;
++            best_fill = fill;
++        }
++        if (fill >= UI_TG_FULL && k >= UI_TG_PAGE_MIN)
++            break;
++    }
++    ui_tg_one_screen(t, 0, page, W, H, out, &fill, sp);
++    for (i = 0; i < UI_TG_MAX; i++)
++        for (j = 0; j <= UI_TG_MAX; j++)
++            av_free(t->c[i][j].v);
++    av_free(t);
++    }
++    *first = page;
++    return ui_tg_overflow(ratio, n, page, W, H, dir, out);
 +}
 +
 +/* ----- v109: the tab grid view: every open tab at once (Ctrl+G, or the button left of Theme) ----- */
@@ -39168,6 +39175,120 @@
 +    ui_tg_rat = ratio;
 +    for (i = 0; i < n; i++)
 +        used |= out[i].y + out[i].h > H + .5;
++    return used;
++}
++
++#define UI_TG_COST      0.25            /* v110j: fill given up per 100% the resized tile is changed */
++
++/* v110j: exactly tiles from..from+k-1 in a box; returns 0 if one would be too small */
++static int ui_tg_fit(const UiTgTrees *t, const double *ratio, int from, int k,
++                     double x, double y, double w, double h, UiTgRect *out)
++{
++    UiTgSplit sp;
++    double fill;
++    int i;
++
++    if (!k)
++        return 1;
++    if (w < 1 || h < 1)
++        return 0;
++    ui_tg_rat = ratio + from;
++    if (!ui_tg_one_screen(t, from, k, w, h, out, &fill, &sp))
++        return 0;
++    for (i = 0; i < k; i++) {
++        out[i].x += x;
++        out[i].y += y;
++    }
++    return 1;
++}
++
++/* v110j: tile p was resized and let go. Tile the others around all of its free sides, let it give way a
++   little to close holes, and send what does not fit comfortably past the window.
++   Same as settle() in tile_layout.py. Returns 0 none, 1 scrolls down, 2 scrolls right. */
++static int ui_tg_settle(const double *ratio, int n, int p, double W, double H, int dir, UiTgRect *out)
++{
++    static const double scales[] = { 1.0, 0.96, 1.04, 0.92, 1.08, 1.12 };
++    double rest[UI_TG_MAX], shape[UI_TG_MAX], score[UI_TG_MAX], best = 0;
++    UiTgRect pin[UI_TG_MAX], keep[UI_TG_MAX][UI_TG_MAX], tmp[UI_TG_MAX], shown[UI_TG_MAX];
++    UiTgTrees *t;
++    int at[UI_TG_MAX], i, j, m = 0, s, cut, q, k, pick = 0, used;
++
++    for (i = 0; i < n; i++)
++        if (i != p) {
++            at[m] = i;
++            rest[m++] = ratio[i];
++        }
++    if (!m || !(t = av_mallocz(sizeof(*t))))
++        return ui_tg_pinned(ratio, n, p, W, H, out);
++    for (j = 1; j <= m; j++)                    /* every run of the other tiles, built once */
++        for (i = j - 1; i >= 0; i--)
++            ui_tg_build(t, rest, i, j);
++    for (q = 0; q <= m; q++)
++        score[q] = -1e9;
++    ui_tg_slack = 0.95;
++    for (s = 0; s < (int)FF_ARRAY_ELEMS(scales); s++) {
++        double w = ui_tg_pin.w * scales[s], h = ui_tg_pin.h * scales[s], x, y, sw, bh, bx, by;
++
++        if (ratio[p] > 0) {                     /* a video keeps its shape */
++            w = FFMIN3(w, W, (H - UI_TG_LABEL) * ratio[p]);
++            h = w / ratio[p] + UI_TG_LABEL;
++        } else {
++            w = FFMIN(w, W);
++            h = FFMIN(h, H);
++        }
++        x = ui_tg_pin.ax ? W - w : 0;
++        y = ui_tg_pin.ay ? H - h : 0;
++        sw = W - w - UI_TG_GAP;                 /* what is left beside and above / below */
++        bh = H - h - UI_TG_GAP;
++        bx = ui_tg_pin.ax ? 0 : w + UI_TG_GAP;
++        by = ui_tg_pin.ay ? 0 : h + UI_TG_GAP;
++        for (cut = 0; cut < 2; cut++)
++            for (q = 0; q <= m; q++)
++                for (k = q; k >= 0; k--) {      /* k tiles in one free box, q - k in the other */
++                    double area = w * h, sc;
++                    int ok;
++
++                    if (!cut)                   /* a full-height side strip + the space under it */
++                        ok = ui_tg_fit(t, rest, 0, k, bx, 0, sw, H, tmp) &&
++                             ui_tg_fit(t, rest, k, q - k, x, by, w, bh, tmp + k);
++                    else                        /* a full-width strip + the space beside it */
++                        ok = ui_tg_fit(t, rest, 0, k, 0, by, W, bh, tmp) &&
++                             ui_tg_fit(t, rest, k, q - k, bx, y, sw, h, tmp + k);
++                    if (!ok)
++                        continue;
++                    for (i = 0; i < q; i++)
++                        area += tmp[i].w * tmp[i].h;
++                    sc = area / (W * H) - UI_TG_COST * fabs(scales[s] - 1);
++                    if (sc > score[q] + 1e-9) {
++                        score[q] = sc;
++                        pin[q] = (UiTgRect){ x, y, w, h };
++                        for (i = 0; i < q; i++)
++                            keep[q][i] = tmp[i];
++                    }
++                }
++    }
++    ui_tg_slack = 1.0;
++    for (i = 0; i < UI_TG_MAX; i++)
++        for (j = 0; j <= UI_TG_MAX; j++)
++            av_free(t->c[i][j].v);
++    av_free(t);
++
++    for (q = 0; q <= m; q++)                    /* more tiles on screen only if they fill as well */
++        if (score[q] > -1e8 && (q + 1 <= UI_TG_PAGE_MIN || score[q] > best + UI_TG_BETTER || score[q] >= UI_TG_FULL)) {
++            pick = q;
++            best = score[q];
++        }
++    shown[0] = pin[pick];                       /* the resized tile first, then the rest in tab order */
++    shape[0] = ratio[p];
++    for (i = 0; i < pick; i++)
++        shown[i + 1] = keep[pick][i];
++    for (i = 0; i < m; i++)
++        shape[i + 1] = rest[i];
++    used = ui_tg_overflow(shape, n, pick + 1, W, H, dir, shown);
++    out[p] = shown[0];
++    for (i = 0; i < m; i++)
++        out[at[i]] = shown[i + 1];
++    ui_tg_rat = ratio;
 +    return used;
 +}
 +
@@ -39893,7 +40014,9 @@
 +        for (i = 0; i < n && !(ui_tg_pin.on && slot[i] == ui_tg_pin.slot); i++)
 +            ;
 +        if (i < n) {
-+            ui_tg_last.used = ui_tg_pinned(ratio, n, i, area.w, area.h, ui_tg_last.out);
++            ui_tg_last.used = ui_tg_drag.kind == 2 && ui_tg_drag.moved      /* v110j */
++                ? ui_tg_pinned(ratio, n, i, area.w, area.h, ui_tg_last.out)
++                : ui_tg_settle(ratio, n, i, area.w, area.h, dir, ui_tg_last.out);
 +            ui_tg_last.first = n;
 +        } else
 +            ui_tg_last.used = ui_tg_layout(ratio, n, area.w, area.h, dir, ui_tg_last.out, &ui_tg_last.first,
@@ -40260,6 +40383,10 @@
 +            } else if (up) {
 +                int slot = ui_tg_drag.slot, click = ui_tg_drag.kind == 1 && !ui_tg_drag.moved;
 +
++                if (ui_tg_drag.kind == 2 && ui_tg_drag.moved) {     /* v110j: let go of an edge: tile again */
++                    ui_tg_dirty = 1;
++                    ui_tg_scroll = 0;       /* the resized tile is on the first screen */
++                }
 +                ui_tg_drag_end();
 +                for (i = 0; click && i < ui_tg_nhit; i++)
 +                    if (ui_tg_hit[i].slot == slot && SDL_PointInRect(&p, &ui_tg_hit[i].tile)) {
@@ -41613,7 +41740,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +43679,132 @@
+@@ -3274,86 +43812,132 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -41796,7 +41923,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +43821,86 @@
+@@ -3370,40 +43954,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -41895,7 +42022,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +43937,23 @@
+@@ -3440,9 +44070,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -41919,7 +42046,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +43963,32 @@
+@@ -3452,9 +44096,32 @@
              }
              break;
          case SDL_QUIT:
@@ -41953,7 +42080,7 @@
          default:
              break;
          }
-@@ -3524,17 +44058,70 @@
+@@ -3524,17 +44191,70 @@
      return 0;
  }
  
@@ -42031,7 +42158,7 @@
  
      return 0;
  }
-@@ -3678,13 +44265,7 @@
+@@ -3678,13 +44398,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -42046,7 +42173,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +44281,35 @@
+@@ -3700,13 +44414,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -42083,7 +42210,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +44320,158 @@
+@@ -3717,40 +44453,158 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
