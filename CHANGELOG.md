@@ -1,5 +1,9 @@
 # Changelog
 
+## v110g
+
+- Tab grid: the music screen in a tile is usable: controls, seeking, volume bar, lyric scrolling and tapping.
+
 ## v110f
 
 - Tab grid: tiles make better use of the room beside or above a resized tile.

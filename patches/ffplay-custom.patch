@@ -476,7 +476,7 @@
  
  static const struct TextureFormatEntry {
      enum AVPixelFormat format;
-@@ -847,513 +1228,24652 @@
+@@ -847,513 +1228,24653 @@
              memset(pixels, 0, pitch * new_height);
              SDL_UnlockTexture(*texture);
          }
@@ -586,6 +586,7 @@
 +static void ui_flow_draw(VideoState *is);
 +static int ui_ms_on, ui_ms_anim, ui_ms_drag;    /* v99: the music screen */
 +static void ui_ms_draw(VideoState *is);
++static int ui_tg_over;                          /* v110g: the tile being drawn has the mouse */
 +/* v100d: timed text. The subtitle engine is written just before the Playback panel; the lyrics are written much later. */
 +static int ui_ly_n, ui_ly_timed;
 +static double ui_ly_delay;                      /* seconds: + shows the lines later */
@@ -23271,13 +23272,10 @@
 +        }
 +        is->force_refresh = 1;
 +        return 1;
-     }
-     return 0;
- }
- 
--static void calculate_display_rect(SDL_Rect *rect,
--                                   int scr_xleft, int scr_ytop, int scr_width, int scr_height,
--                                   int pic_width, int pic_height, AVRational pic_sar)
++    }
++    return 0;
++}
++
 +/* v100: lyrics */
 +#define UI_LY_LINES 600
 +#define UI_LY_ROWS 1200
@@ -23291,56 +23289,25 @@
 +static double ui_ly_lo, ui_ly_hi;               /* v103i: how far a hand scroll may go before it pulls back */
 +
 +static void ui_ly_unlayout(void)
- {
--    AVRational aspect_ratio = pic_sar;
--    int64_t width, height, x, y;
++{
 +    int i;
- 
--    if (av_cmp_q(aspect_ratio, av_make_q(0, 1)) <= 0)
--        aspect_ratio = av_make_q(1, 1);
++
 +    for (i = 0; i < ui_ly_nr; i++)
 +        if (ui_lyr[i].tex)
 +            SDL_DestroyTexture(ui_lyr[i].tex);
 +    ui_ly_nr = ui_ly_w = 0;
 +}
- 
--    aspect_ratio = av_mul_q(aspect_ratio, av_make_q(pic_width, pic_height));
++
 +static int ui_ly_cmp(const void *a, const void *b)
 +{
 +    double d = *(const double *)a - *(const double *)b;
- 
--    /* XXX: we suppose the screen has a 1.0 pixel ratio */
--    height = scr_height;
--    width = av_rescale(height, aspect_ratio.num, aspect_ratio.den) & ~1;
--    if (width > scr_width) {
--        width = scr_width;
--        height = av_rescale(width, aspect_ratio.den, aspect_ratio.num) & ~1;
--    }
--    x = (scr_width - width) / 2;
--    y = (scr_height - height) / 2;
--    rect->x = scr_xleft + x;
--    rect->y = scr_ytop  + y;
--    rect->w = FFMAX((int)width,  1);
--    rect->h = FFMAX((int)height, 1);
++
 +    return d < 0 ? -1 : d > 0;
- }
- 
--static void get_sdl_pix_fmt_and_blendmode(int format, Uint32 *sdl_pix_fmt, SDL_BlendMode *sdl_blendmode)
++}
++
 +/* LRC or plain text. With any time stamp in it, only the stamped lines count. */
 +static void ui_ly_parse(char *text)
- {
--    int i;
--    *sdl_blendmode = SDL_BLENDMODE_NONE;
--    *sdl_pix_fmt = SDL_PIXELFORMAT_UNKNOWN;
--    if (format == AV_PIX_FMT_RGB32   ||
--        format == AV_PIX_FMT_RGB32_1 ||
--        format == AV_PIX_FMT_BGR32   ||
--        format == AV_PIX_FMT_BGR32_1)
--        *sdl_blendmode = SDL_BLENDMODE_BLEND;
--    for (i = 0; i < FF_ARRAY_ELEMS(sdl_texture_format_map) - 1; i++) {
--        if (format == sdl_texture_format_map[i].format) {
--            *sdl_pix_fmt = sdl_texture_format_map[i].texture_fmt;
--            return;
++{
 +    char *p, *next;
 +    double off = 0, t[16], sec;
 +    int pass, m, nt, i, timed = 0;
@@ -23388,7 +23355,8 @@
 +            ui_ly[ui_ly_n].t = timed ? FFMAX(t[i] - off, 0) : 0;
 +            ui_ly[ui_ly_n++].s = av_strdup(p);
 +        }
-+    }
+     }
+-    return 0;
 +    if (timed)
 +        qsort(ui_ly, ui_ly_n, sizeof(ui_ly[0]), ui_ly_cmp);
 +    while (!timed && ui_ly_n && ui_ly[ui_ly_n - 1].s && !*ui_ly[ui_ly_n - 1].s)
@@ -23444,15 +23412,134 @@
 +            n = fread(buf, 1, sizeof(buf) - 1, f);
 +            fclose(f);
 +            buf[n] = 0;
-         }
-     }
++        }
++    }
 +    ui_text_fix(buf, sizeof(buf));              /* v100d: Windows-1252 text becomes UTF-8 */
 +    ui_ly_parse(buf);
  }
  
--static int upload_texture(SDL_Texture **tex, AVFrame *frame)
+-static void calculate_display_rect(SDL_Rect *rect,
+-                                   int scr_xleft, int scr_ytop, int scr_width, int scr_height,
+-                                   int pic_width, int pic_height, AVRational pic_sar)
 +/* Break the lines to the width, and draw each row once. Japanese, Chinese and Korean get a font that has them. */
 +static TTF_Font *ui_ly_font(int px)              /* v103j: one font, opened again when the size changes */
+ {
+-    AVRational aspect_ratio = pic_sar;
+-    int64_t width, height, x, y;
++    static TTF_Font *f = NULL;
++    static int at = 0, gen = 0;
++    TTF_Font *nf;
++
++    if (f && at == px && gen == ui_font_gen)
++        return f;
++    if (ui_ttf_state == 0)
++        ui_ttf_init();
++    if (ui_ttf_state < 0 || !(nf = TTF_OpenFont(ui_font_path, px)))
++        return f;
++    TTF_SetFontHinting(nf, TTF_HINTING_LIGHT);
++    TTF_SetFontKerning(nf, 1);
++    if (f)
++        TTF_CloseFont(f);
++    f = nf;
++    at = px;
++    gen = ui_font_gen;                          /* v107 */
++    return f;
++}
+ 
+-    if (av_cmp_q(aspect_ratio, av_make_q(0, 1)) <= 0)
+-        aspect_ratio = av_make_q(1, 1);
++static void ui_ly_layout(int w, int px)
++{
++    TTF_Font *font = ui_ly_font(px);
++    int i;
+ 
+-    aspect_ratio = av_mul_q(aspect_ratio, av_make_q(pic_width, pic_height));
++    ui_ly_unlayout();
++    ui_ly_w = w;
++    ui_ly_px = px;
++    ui_ly_gen = ui_font_gen;
++    if (!font)
++        return;
++    for (i = 0; i < ui_ly_n && ui_ly_nr < UI_LY_ROWS; i++) {
++        const char *p = ui_ly[i].s ? ui_ly[i].s : "";
+ 
+-    /* XXX: we suppose the screen has a 1.0 pixel ratio */
+-    height = scr_height;
+-    width = av_rescale(height, aspect_ratio.num, aspect_ratio.den) & ~1;
+-    if (width > scr_width) {
+-        width = scr_width;
+-        height = av_rescale(width, aspect_ratio.den, aspect_ratio.num) & ~1;
++        do {
++            char row[512];
++            int n = 0, space = 0, step;
++            SDL_Surface *sf;
++
++            while (p[n]) {
++                for (step = 1; (p[n + step] & 0xc0) == 0x80; step++)
++                    ;
++                if (n + step >= (int)sizeof(row))
++                    break;
++                memcpy(row + n, p + n, step);
++                row[n + step] = 0;
++                if (n && ui_fb_width(font, px, row) > w)
++                    break;
++                if (p[n] == ' ')
++                    space = n;
++                n += step;
++            }
++            if (p[n] && space)
++                n = space;
++            memcpy(row, p, n);
++            row[n] = 0;
++            sf = n ? ui_fb_render(font, px, row) : NULL;
++            ui_lyr[ui_ly_nr].tex = sf ? SDL_CreateTextureFromSurface(renderer, sf) : NULL;
++            ui_lyr[ui_ly_nr].w = sf ? sf->w : 0;
++            ui_lyr[ui_ly_nr].h = sf ? sf->h : 0;
++            ui_lyr[ui_ly_nr++].line = i;
++            SDL_FreeSurface(sf);
++            for (p += n; *p == ' '; p++)
++                ;
++        } while (*p && ui_ly_nr < UI_LY_ROWS);
+     }
+-    x = (scr_width - width) / 2;
+-    y = (scr_height - height) / 2;
+-    rect->x = scr_xleft + x;
+-    rect->y = scr_ytop  + y;
+-    rect->w = FFMAX((int)width,  1);
+-    rect->h = FFMAX((int)height, 1);
+ }
+ 
+-static void get_sdl_pix_fmt_and_blendmode(int format, Uint32 *sdl_pix_fmt, SDL_BlendMode *sdl_blendmode)
++static int ui_ly_line_at(int x, int y)          /* v103j: the timed line drawn at x, y (-1 = none) */
+ {
+-    int i;
+-    *sdl_blendmode = SDL_BLENDMODE_NONE;
+-    *sdl_pix_fmt = SDL_PIXELFORMAT_UNKNOWN;
+-    if (format == AV_PIX_FMT_RGB32   ||
+-        format == AV_PIX_FMT_RGB32_1 ||
+-        format == AV_PIX_FMT_BGR32   ||
+-        format == AV_PIX_FMT_BGR32_1)
+-        *sdl_blendmode = SDL_BLENDMODE_BLEND;
+-    for (i = 0; i < FF_ARRAY_ELEMS(sdl_texture_format_map) - 1; i++) {
+-        if (format == sdl_texture_format_map[i].format) {
+-            *sdl_pix_fmt = sdl_texture_format_map[i].texture_fmt;
+-            return;
+-        }
+-    }
++    int lh = ui_ly_px * 17 / 10, i, ly;
++
++    if (!ui_ly_timed || !ui_ly_area.h || lh <= 0 || x < ui_ly_area.x || x >= ui_ly_area.x + ui_ly_area.w ||
++        y < ui_ly_area.y || y >= ui_ly_area.y + ui_ly_area.h)
++        return -1;
++    i = (int)floor((y - ui_ly_area.y + ui_ly_at) / lh);
++    if (i < 0 || i >= ui_ly_nr || !ui_lyr[i].tex || abs(x - (ui_ly_area.x + ui_ly_area.w / 2)) > ui_lyr[i].w / 2 + 16)
++        return -1;
++    ly = (int)(ui_ly_area.y + i * lh - ui_ly_at);
++    return ly < ui_ly_area.y || ly + lh > ui_ly_area.y + ui_ly_area.h ? -1 : ui_lyr[i].line;
+ }
+ 
+-static int upload_texture(SDL_Texture **tex, AVFrame *frame)
++static void ui_ly_draw(VideoState *is, int tc, int w, int top, int bottom, double pos, int px)
  {
 -    int ret = 0;
 -    Uint32 sdl_pix_fmt;
@@ -23480,109 +23567,6 @@
 -                ret = SDL_UpdateTexture(*tex, NULL, frame->data[0] + frame->linesize[0] * (frame->height - 1), -frame->linesize[0]);
 -            } else {
 -                ret = SDL_UpdateTexture(*tex, NULL, frame->data[0], frame->linesize[0]);
-+    static TTF_Font *f = NULL;
-+    static int at = 0, gen = 0;
-+    TTF_Font *nf;
-+
-+    if (f && at == px && gen == ui_font_gen)
-+        return f;
-+    if (ui_ttf_state == 0)
-+        ui_ttf_init();
-+    if (ui_ttf_state < 0 || !(nf = TTF_OpenFont(ui_font_path, px)))
-+        return f;
-+    TTF_SetFontHinting(nf, TTF_HINTING_LIGHT);
-+    TTF_SetFontKerning(nf, 1);
-+    if (f)
-+        TTF_CloseFont(f);
-+    f = nf;
-+    at = px;
-+    gen = ui_font_gen;                          /* v107 */
-+    return f;
-+}
-+
-+static void ui_ly_layout(int w, int px)
-+{
-+    TTF_Font *font = ui_ly_font(px);
-+    int i;
-+
-+    ui_ly_unlayout();
-+    ui_ly_w = w;
-+    ui_ly_px = px;
-+    ui_ly_gen = ui_font_gen;
-+    if (!font)
-+        return;
-+    for (i = 0; i < ui_ly_n && ui_ly_nr < UI_LY_ROWS; i++) {
-+        const char *p = ui_ly[i].s ? ui_ly[i].s : "";
-+
-+        do {
-+            char row[512];
-+            int n = 0, space = 0, step;
-+            SDL_Surface *sf;
-+
-+            while (p[n]) {
-+                for (step = 1; (p[n + step] & 0xc0) == 0x80; step++)
-+                    ;
-+                if (n + step >= (int)sizeof(row))
-+                    break;
-+                memcpy(row + n, p + n, step);
-+                row[n + step] = 0;
-+                if (n && ui_fb_width(font, px, row) > w)
-+                    break;
-+                if (p[n] == ' ')
-+                    space = n;
-+                n += step;
-             }
--            break;
-+            if (p[n] && space)
-+                n = space;
-+            memcpy(row, p, n);
-+            row[n] = 0;
-+            sf = n ? ui_fb_render(font, px, row) : NULL;
-+            ui_lyr[ui_ly_nr].tex = sf ? SDL_CreateTextureFromSurface(renderer, sf) : NULL;
-+            ui_lyr[ui_ly_nr].w = sf ? sf->w : 0;
-+            ui_lyr[ui_ly_nr].h = sf ? sf->h : 0;
-+            ui_lyr[ui_ly_nr++].line = i;
-+            SDL_FreeSurface(sf);
-+            for (p += n; *p == ' '; p++)
-+                ;
-+        } while (*p && ui_ly_nr < UI_LY_ROWS);
-     }
--    return ret;
- }
- 
--static void set_sdl_yuv_conversion_mode(AVFrame *frame)
-+static int ui_ly_line_at(int x, int y)          /* v103j: the timed line drawn at x, y (-1 = none) */
- {
--#if SDL_VERSION_ATLEAST(2,0,8)
--    SDL_YUV_CONVERSION_MODE mode = SDL_YUV_CONVERSION_AUTOMATIC;
--    if (frame && (frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUYV422 || frame->format == AV_PIX_FMT_UYVY422)) {
--        if (frame->color_range == AVCOL_RANGE_JPEG)
--            mode = SDL_YUV_CONVERSION_JPEG;
--        else if (frame->colorspace == AVCOL_SPC_BT709)
--            mode = SDL_YUV_CONVERSION_BT709;
--        else if (frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M)
--            mode = SDL_YUV_CONVERSION_BT601;
--    }
--    SDL_SetYUVConversionMode(mode); /* FIXME: no support for linear transfer */
--#endif
-+    int lh = ui_ly_px * 17 / 10, i, ly;
-+
-+    if (!ui_ly_timed || !ui_ly_area.h || lh <= 0 || x < ui_ly_area.x || x >= ui_ly_area.x + ui_ly_area.w ||
-+        y < ui_ly_area.y || y >= ui_ly_area.y + ui_ly_area.h)
-+        return -1;
-+    i = (int)floor((y - ui_ly_area.y + ui_ly_at) / lh);
-+    if (i < 0 || i >= ui_ly_nr || !ui_lyr[i].tex || abs(x - (ui_ly_area.x + ui_ly_area.w / 2)) > ui_lyr[i].w / 2 + 16)
-+        return -1;
-+    ly = (int)(ui_ly_area.y + i * lh - ui_ly_at);
-+    return ly < ui_ly_area.y || ly + lh > ui_ly_area.y + ui_ly_area.h ? -1 : ui_lyr[i].line;
- }
- 
--static void video_image_display(VideoState *is)
-+static void ui_ly_draw(VideoState *is, int tc, int w, int top, int bottom, double pos, int px)
- {
--    Frame *vp;
--    Frame *sp = NULL;
--    SDL_Rect rect;
 +    int lh, h = bottom - top, i, cur = -1, first = -1, rows = 0, over = -1;
 +    int64_t now = av_gettime_relative();
 +    double want, max;
@@ -23607,7 +23591,8 @@
 +                if (first < 0)
 +                    first = i;
 +                rows++;
-+            }
+             }
+-            break;
 +        if (now - ui_ly_man_t > 3000000)
 +            ui_ly_man = 0;                      /* back to the line being sung */
 +        want = (first + rows / 2.0) * lh - h * 0.4;
@@ -23640,11 +23625,7 @@
 +        double y = top + i * lh - ui_ly_at, edge = FFMIN(y - top, bottom - y - lh) / lh + 0.7;
 +        int a = !ui_ly_timed ? 185 : ui_lyr[i].line == cur ? 255 : ui_lyr[i].line == over ? 190 : 95;
 +        SDL_Rect r;
- 
--    vp = frame_queue_peek_last(&is->pictq);
--    if (is->subtitle_st) {
--        if (frame_queue_nb_remaining(&is->subpq) > 0) {
--            sp = frame_queue_peek(&is->subpq);
++
 +        if (!ui_lyr[i].tex || y < top || y + lh > bottom)
 +            continue;
 +        r = (SDL_Rect){ tc - ui_lyr[i].w / 2, (int)y + (lh - ui_lyr[i].h) / 2, ui_lyr[i].w, ui_lyr[i].h };
@@ -23716,19 +23697,21 @@
 +                   pos - (is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time / (double)AV_TIME_BASE : 0),
 +                   av_clip(H / 36, 15, 30));
 +        return;
-+    }
+     }
+-    return ret;
+-}
  
--            if (vp->pts >= sp->pts + ((float) sp->sub.start_display_time / 1000)) {
--                if (!sp->uploaded) {
--                    uint8_t* pixels[4];
--                    int pitch[4];
--                    int i;
--                    if (!sp->width || !sp->height) {
--                        sp->width = vp->width;
--                        sp->height = vp->height;
--                    }
--                    if (realloc_texture(&is->sub_texture, SDL_PIXELFORMAT_ARGB8888, sp->width, sp->height, SDL_BLENDMODE_BLEND, 1) < 0)
--                        return;
+-static void set_sdl_yuv_conversion_mode(AVFrame *frame)
+-{
+-#if SDL_VERSION_ATLEAST(2,0,8)
+-    SDL_YUV_CONVERSION_MODE mode = SDL_YUV_CONVERSION_AUTOMATIC;
+-    if (frame && (frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUYV422 || frame->format == AV_PIX_FMT_UYVY422)) {
+-        if (frame->color_range == AVCOL_RANGE_JPEG)
+-            mode = SDL_YUV_CONVERSION_JPEG;
+-        else if (frame->colorspace == AVCOL_SPC_BT709)
+-            mode = SDL_YUV_CONVERSION_BT709;
+-        else if (frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M)
+-            mode = SDL_YUV_CONVERSION_BT601;
 +    e = av_dict_get(is->ic->metadata, "title", NULL, 0);
 +    if (e) {                                    /* v100h: the same trimming as the small tiles (the .m stands in for an extension) */
 +        char tt[300];
@@ -23740,7 +23723,10 @@
 +        ui_tv_name(tt, name, sizeof(name));
 +    } else {
 +        ui_tv_name(path, name, sizeof(name));
-+    }
+     }
+-    SDL_SetYUVConversionMode(mode); /* FIXME: no support for linear transfer */
+-#endif
+-}
 +    ui_fit_text(name, px, tw);
 +    ui_label_c(tc, ty, name, px, 255, 255, 255, 255);
 +    e = av_dict_get(is->ic->metadata, "artist", NULL, 0);
@@ -23759,8 +23745,11 @@
 +               pos - (is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time / (double)AV_TIME_BASE : 0),
 +               av_clip(H / 36, 15, 30));
  
--                    for (i = 0; i < sp->sub.num_rects; i++) {
--                        AVSubtitleRect *sub_rect = sp->sub.rects[i];
+-static void video_image_display(VideoState *is)
+-{
+-    Frame *vp;
+-    Frame *sp = NULL;
+-    SDL_Rect rect;
 +    /* v101l: the card, the disc coming out from behind it, the flat seek line and the waveform */
 +    {
 +        static double ang, keep;
@@ -23789,31 +23778,27 @@
 +        for (s = 7; s >= 1; s--) {              /* v101m: a soft shadow, then a light shade of the backdrop itself */
 +            SDL_Rect e = { card.x - s * 2, card.y - s * 2 + 6, card.w + s * 4, card.h + s * 4 };
  
--                        sub_rect->x = av_clip(sub_rect->x, 0, sp->width );
--                        sub_rect->y = av_clip(sub_rect->y, 0, sp->height);
--                        sub_rect->w = av_clip(sub_rect->w, 0, sp->width  - sub_rect->x);
--                        sub_rect->h = av_clip(sub_rect->h, 0, sp->height - sub_rect->y);
+-    vp = frame_queue_peek_last(&is->pictq);
+-    if (is->subtitle_st) {
+-        if (frame_queue_nb_remaining(&is->subpq) > 0) {
+-            sp = frame_queue_peek(&is->subpq);
 +            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 5);
 +            ui_rr_fill(&e, pad + 4 + s * 2);
 +        }
 +        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 22);
 +        ui_rr_fill(&card, pad + 4);
  
--                        is->sub_convert_ctx = sws_getCachedContext(is->sub_convert_ctx,
--                            sub_rect->w, sub_rect->h, AV_PIX_FMT_PAL8,
--                            sub_rect->w, sub_rect->h, AV_PIX_FMT_BGRA,
--                            0, NULL, NULL, NULL);
--                        if (!is->sub_convert_ctx) {
--                            av_log(NULL, AV_LOG_FATAL, "Cannot initialize the conversion context\n");
--                            return;
--                        }
--                        if (!SDL_LockTexture(is->sub_texture, (SDL_Rect *)sub_rect, (void **)pixels, pitch)) {
--                            sws_scale(is->sub_convert_ctx, (const uint8_t * const *)sub_rect->data, sub_rect->linesize,
--                                      0, sub_rect->h, pixels, pitch);
--                            SDL_UnlockTexture(is->sub_texture);
--                        }
+-            if (vp->pts >= sp->pts + ((float) sp->sub.start_display_time / 1000)) {
+-                if (!sp->uploaded) {
+-                    uint8_t* pixels[4];
+-                    int pitch[4];
+-                    int i;
+-                    if (!sp->width || !sp->height) {
+-                        sp->width = vp->width;
+-                        sp->height = vp->height;
 -                    }
--                    sp->uploaded = 1;
+-                    if (realloc_texture(&is->sub_texture, SDL_PIXELFORMAT_ARGB8888, sp->width, sp->height, SDL_BLENDMODE_BLEND, 1) < 0)
+-                        return;
 +        /* where the song is: never back to the start while the clock is still finding a seek */
 +        if (kpath != path) {
 +            kpath = path;
@@ -23857,9 +23842,7 @@
 +                if (pass) {
 +                    lx0 = card.x + 6;
 +                    lx1 = card.x + card.w - 6;
-                 }
--            } else
--                sp = NULL;
++                }
 +                mid_x = lx0 + (lx1 - lx0) / 2;
 +                half = (lx1 - lx0) / 2;
 +                c7 = (half - (int)(22 * k) - isz / 2 - air) / 2;
@@ -23897,21 +23880,20 @@
 +        if (few == 2) {
 +            ui_ms_bt[3].w = ui_ms_bt[4].w = 0;
 +            ui_ms_u = 0.0;
-         }
--    }
++        }
  
--    calculate_display_rect(&rect, is->xleft, is->ytop, is->width, is->height, vp->width, vp->height, vp->sar);
--    set_sdl_yuv_conversion_mode(vp->frame);
+-                    for (i = 0; i < sp->sub.num_rects; i++) {
+-                        AVSubtitleRect *sub_rect = sp->sub.rects[i];
 +        hov = ui_hov_x >= 0 && (ui_ms_in(&ui_ms_bt[3], ui_hov_x, ui_hov_y) ||
 +                                (ui_ms_u > 0.5 && ui_ms_in(&ui_ms_vl, ui_hov_x, ui_hov_y)));
 +        if (!ui_ms_tile && last_vol >= 0 && vol != last_vol)
 +            vol_until = now + 1200000;                  /* the volume changed (keys, wheel): show the bar for a moment */
 +        if (!ui_ms_tile)
 +            last_vol = vol;
-+        if (hov || ui_ms_drag == 2)
++        if (!ui_ms_tile && (hov || ui_ms_drag == 2))
 +            vol_until = now + 900000;
-+        want = !ui_ms_tile && room >= 24 && few < 2 && now < vol_until;
-+        ui_ms_u += (want - ui_ms_u) * (1.0 - exp(-av_clipd((now - t_prev) / 1e6, 0, 0.1) * 16.0));
++        want = room >= 24 && few < 2 && (ui_ms_tile ? ui_tg_over && (hov || ui_ms_drag == 2) : now < vol_until);
++        ui_ms_u += (want - ui_ms_u) * (ui_ms_tile ? 0.25 : 1.0 - exp(-av_clipd((now - t_prev) / 1e6, 0, 0.1) * 16.0));
 +        if (fabs(want - ui_ms_u) < 0.01)
 +            ui_ms_u = want;
 +        t_prev = now;
@@ -23934,13 +23916,28 @@
 +                ui_shuffle_icon_sz(shuf_x, by, isz, 235, 235, 235, sa * (hot ? 220 : 150) / 255);
 +        }
  
--    if (!vp->uploaded) {
--        if (upload_texture(&is->vid_texture, vp->frame) < 0) {
--            set_sdl_yuv_conversion_mode(NULL);
--            return;
+-                        sub_rect->x = av_clip(sub_rect->x, 0, sp->width );
+-                        sub_rect->y = av_clip(sub_rect->y, 0, sp->height);
+-                        sub_rect->w = av_clip(sub_rect->w, 0, sp->width  - sub_rect->x);
+-                        sub_rect->h = av_clip(sub_rect->h, 0, sp->height - sub_rect->y);
 +        {                                               /* repeat: off, all (lit), one (lit, with the small 1) */
 +            int hot = ui_hov_x >= 0 && ui_ms_in(&ui_ms_bt[6], ui_hov_x, ui_hov_y);
-+
+ 
+-                        is->sub_convert_ctx = sws_getCachedContext(is->sub_convert_ctx,
+-                            sub_rect->w, sub_rect->h, AV_PIX_FMT_PAL8,
+-                            sub_rect->w, sub_rect->h, AV_PIX_FMT_BGRA,
+-                            0, NULL, NULL, NULL);
+-                        if (!is->sub_convert_ctx) {
+-                            av_log(NULL, AV_LOG_FATAL, "Cannot initialize the conversion context\n");
+-                            return;
+-                        }
+-                        if (!SDL_LockTexture(is->sub_texture, (SDL_Rect *)sub_rect, (void **)pixels, pitch)) {
+-                            sws_scale(is->sub_convert_ctx, (const uint8_t * const *)sub_rect->data, sub_rect->linesize,
+-                                      0, sub_rect->h, pixels, pitch);
+-                            SDL_UnlockTexture(is->sub_texture);
+-                        }
+-                    }
+-                    sp->uploaded = 1;
 +            if (few)
 +                ;
 +            else if (q_repeat)
@@ -23948,9 +23945,7 @@
 +                                  av_clip(cfg_bar_g + 60, 0, 255), av_clip(cfg_bar_b + 60, 0, 255), 255);
 +            else
 +                ui_repeat_icon_sz(rep_x, by, isz, 0, 235, 235, 235, hot ? 220 : 150);
-         }
--        vp->uploaded = 1;
--        vp->flip_v = vp->frame->linesize[0] < 0;
++        }
 +
 +        /* v101x: previous, play / pause and next, with the smooth icons (white, as before) */
 +        ui_icon(UI_IC_T_PREV, prev_x - tsz / 2, by, tsz, 255, 255, 255, 255);
@@ -23965,24 +23960,8 @@
 +
 +        if (few < 2)
 +            ui_icon(UI_IC_QUEUE, queue_x - isz / 2, by, isz, 255, 255, 255, 255);     /* v101x: the list icon of the menus */
-     }
- 
--    SDL_RenderCopyEx(renderer, is->vid_texture, NULL, &rect, 0, NULL, vp->flip_v ? SDL_FLIP_VERTICAL : 0);
--    set_sdl_yuv_conversion_mode(NULL);
--    if (sp) {
--#if USE_ONEPASS_SUBTITLE_RENDER
--        SDL_RenderCopy(renderer, is->sub_texture, NULL, &rect);
--#else
--        int i;
--        double xratio = (double)rect.w / (double)sp->width;
--        double yratio = (double)rect.h / (double)sp->height;
--        for (i = 0; i < sp->sub.num_rects; i++) {
--            SDL_Rect *sub_rect = (SDL_Rect*)sp->sub.rects[i];
--            SDL_Rect target = {.x = rect.x + sub_rect->x * xratio,
--                               .y = rect.y + sub_rect->y * yratio,
--                               .w = sub_rect->w * xratio,
--                               .h = sub_rect->h * yratio};
--            SDL_RenderCopy(renderer, is->sub_texture, sub_rect, &target);
++    }
++
 +    {
 +        SDL_Rect r = { cx, cy, side, side };
 +        int rad = pad + 4;                              /* v101t: the same radius as the frame (card) around it */
@@ -24016,21 +23995,22 @@
 +                    c2.x += c2.w * 3 / 8; c2.y += c2.h * 3 / 8; c2.w /= 4; c2.h /= 4;
 +                    SDL_SetRenderDrawColor(renderer, 255, 255, 255, (int)(45 * ge));
 +                    ui_rr_fill(&c2, c2.w / 2);
-+                }
+                 }
+-            } else
+-                sp = NULL;
 +                if (g < 1.0)
 +                    ui_vi_until = now + 120000; /* keep drawing while it grows */
 +            }
          }
--#endif
      }
 +    ui_time_tip(&ui_ms_sk, ui_hov_x, ui_hov_y, dur);
- }
++}
  
--static inline int compute_mod(int a, int b)
+-    calculate_display_rect(&rect, is->xleft, is->ytop, is->width, is->height, vp->width, vp->height, vp->sar);
+-    set_sdl_yuv_conversion_mode(vp->frame);
 +/* v100f: one layer of the music screen as a picture (premultiplied). mx, my = the pointer in its coordinates. */
 +static SDL_Texture *ui_ms_snap(VideoState *is, int layer, int mx, int my)
- {
--    return a < 0 ? a%b + b : a%b;
++{
 +    static SDL_Texture *tex[2];
 +    static int tw[2], th[2];
 +    SDL_Texture *prev = SDL_GetRenderTarget(renderer);
@@ -24098,7 +24078,11 @@
 +    double edge = tall ? c->y + c->h : c->x + c->w;
 +    double cb0 = (tall ? c->x + c->w * 0.08 : c->y + c->h * 0.08), cbr = (tall ? c->w : c->h) * 0.84;
 +    double hinge = a0 + (edge - 2 - a0) * m;
-+
+ 
+-    if (!vp->uploaded) {
+-        if (upload_texture(&is->vid_texture, vp->frame) < 0) {
+-            set_sdl_yuv_conversion_mode(NULL);
+-            return;
 +    if (al <= 0.0 || src->w <= 0 || src->h <= 0)
 +        return;
 +    b0 += (cb0 - b0) * m;
@@ -24118,11 +24102,29 @@
 +            p->tex_coord.y = (float)((src->y + src->h * (tall ? t : j)) / H);
 +            p->color.r = p->color.g = p->color.b = (Uint8)(255 * shade);
 +            p->color.a = (Uint8)(255 * al);
-+        }
-+    }
+         }
+-        vp->uploaded = 1;
+-        vp->flip_v = vp->frame->linesize[0] < 0;
+     }
 +    for (i = 0; i < N; i++) {
 +        int *q = &idx[6 * i], b = 2 * i;
-+
+ 
+-    SDL_RenderCopyEx(renderer, is->vid_texture, NULL, &rect, 0, NULL, vp->flip_v ? SDL_FLIP_VERTICAL : 0);
+-    set_sdl_yuv_conversion_mode(NULL);
+-    if (sp) {
+-#if USE_ONEPASS_SUBTITLE_RENDER
+-        SDL_RenderCopy(renderer, is->sub_texture, NULL, &rect);
+-#else
+-        int i;
+-        double xratio = (double)rect.w / (double)sp->width;
+-        double yratio = (double)rect.h / (double)sp->height;
+-        for (i = 0; i < sp->sub.num_rects; i++) {
+-            SDL_Rect *sub_rect = (SDL_Rect*)sp->sub.rects[i];
+-            SDL_Rect target = {.x = rect.x + sub_rect->x * xratio,
+-                               .y = rect.y + sub_rect->y * yratio,
+-                               .w = sub_rect->w * xratio,
+-                               .h = sub_rect->h * yratio};
+-            SDL_RenderCopy(renderer, is->sub_texture, sub_rect, &target);
 +        q[0] = b; q[1] = b + 1; q[2] = b + 2; q[3] = b + 1; q[4] = b + 3; q[5] = b + 2;
 +    }
 +    SDL_SetTextureAlphaMod(tex, 255);
@@ -24232,20 +24234,18 @@
 +                SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45 * aa / 255);
 +                ui_rr_fill(&dot, dot.w / 2);
 +            }
-+        }
-+    }
+         }
+-#endif
+     }
 +    al = (int)(255 * ui_sf_smooth((k - 0.55) / 0.45));  /* it turns into its small tile as it lands */
 +    if (have && al > 0)
 +        ui_tv_tile(path, &box, al, 255);
  }
  
--static void video_audio_display(VideoState *s)
+-static inline int compute_mod(int a, int b)
 +static void ui_ms_set(VideoState *is, int x)
  {
--    int i, i_start, x, y1, y, ys, delay, n, nb_display_channels;
--    int ch, channels, h, h2;
--    int64_t time_diff;
--    int rdft_bits, nb_freq;
+-    return a < 0 ? a%b + b : a%b;
 +    if ((ui_ms_drag == 1 || ui_ms_drag == 3) && is->ic->duration > 0) {
 +        const SDL_Rect *s = ui_ms_drag == 3 ? &ui_ms_wv : &ui_ms_sk;     /* v101l */
 +        double f = av_clipd((x - s->x) / (double)FFMAX(s->w, 1), 0, 0.995);
@@ -24257,13 +24257,19 @@
 +        is->audio_volume = ui_vol_at(av_clipd((x - ui_ms_vl.x - 8) / (double)FFMAX(ui_ms_vw, 1), 0.0, 1.0));
 +        is->muted = 0;
 +    }
-+}
+ }
  
+-static void video_audio_display(VideoState *s)
++static int ui_ms_mouse1(VideoState *is, SDL_Event *ev)
+ {
+-    int i, i_start, x, y1, y, ys, delay, n, nb_display_channels;
+-    int ch, channels, h, h2;
+-    int64_t time_diff;
+-    int rdft_bits, nb_freq;
+-
 -    for (rdft_bits = 1; (1 << rdft_bits) < 2 * s->height; rdft_bits++)
 -        ;
 -    nb_freq = 1 << (rdft_bits - 1);
-+static int ui_ms_mouse1(VideoState *is, SDL_Event *ev)
-+{
 +    int x, y, i;
  
 -    /* compute display index : center on currently output samples */
@@ -25107,7 +25113,7 @@
 +        ui_flow_touch = ui_flow_free_t;
 +        is->force_refresh = 1;
 +        return 1;
-+    }
+     }
 +    if (ui_flow_dragging) {
 +        ui_flow_dragging = 0;
 +        SDL_CaptureMouse(SDL_FALSE);
@@ -25126,7 +25132,7 @@
 +    } else if (idx < q_count) {
 +        q_forced = idx;
 +        ui_end_current(is);
-     }
++    }
 +    is->force_refresh = 1;
 +    return 1;
  }
@@ -25350,7 +25356,9 @@
 -
 -    w = screen_width ? screen_width : default_width;
 -    h = screen_height ? screen_height : default_height;
--
++    UiBarPl pl[UI_BAR_MAXEL];
++    int n, i, x0 = ui_sf_lift_px ? ui_sf_box.x : 0, x1 = ui_sf_lift_px ? ui_sf_box.x + ui_sf_box.w : is->width;
+ 
 -    if (!window_title)
 -        window_title = input_filename;
 -    SDL_SetWindowTitle(window, window_title);
@@ -25360,9 +25368,7 @@
 -    if (is_full_screen)
 -        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 -    SDL_ShowWindow(window);
-+    UiBarPl pl[UI_BAR_MAXEL];
-+    int n, i, x0 = ui_sf_lift_px ? ui_sf_box.x : 0, x1 = ui_sf_lift_px ? ui_sf_box.x + ui_sf_box.w : is->width;
- 
+-
 -    is->width  = w;
 -    is->height = h;
 +    n = ui_bar_place(is, x0, x1, pl);
@@ -25533,7 +25539,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +25976,14 @@
+@@ -1456,9 +25977,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -25548,7 +25554,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +25992,20 @@
+@@ -1467,6 +25993,20 @@
      }
  }
  
@@ -25569,7 +25575,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +26033,10 @@
+@@ -1494,9 +26034,10 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -25583,7 +25589,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +26121,7 @@
+@@ -1581,7 +26122,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -25592,7 +25598,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +26139,12 @@
+@@ -1599,9 +26140,12 @@
              if (is->paused)
                  goto display;
  
@@ -25606,7 +25612,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +26163,7 @@
+@@ -1620,7 +26164,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -25615,7 +25621,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1638,10 +26181,10 @@
+@@ -1638,10 +26182,10 @@
                          sp2 = NULL;
  
                      if (sp->serial != is->subtitleq.serial
@@ -25629,7 +25635,7 @@
                              int i;
                              for (i = 0; i < sp->sub.num_rects; i++) {
                                  AVSubtitleRect *sub_rect = sp->sub.rects[i];
-@@ -1757,6 +26300,30 @@
+@@ -1757,6 +26301,30 @@
      return 0;
  }
  
@@ -25660,7 +25666,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +26339,11 @@
+@@ -1772,6 +26340,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -25672,7 +25678,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2031,6 +26603,7 @@
+@@ -2031,6 +26604,7 @@
      int last_serial = -1;
      int reconfigure;
      int got_frame = 0;
@@ -25680,7 +25686,7 @@
      AVRational tb;
      int ret = 0;
  
-@@ -2041,15 +26614,27 @@
+@@ -2041,15 +26615,27 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -25711,7 +25717,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,11 +26652,50 @@
+@@ -2067,11 +26653,50 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -25765,7 +25771,7 @@
                  goto the_end;
  
              while ((ret = av_buffersink_get_frame_flags(is->out_audio_filter, frame, 0)) >= 0) {
-@@ -2081,6 +26705,12 @@
+@@ -2081,6 +26706,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -25778,7 +25784,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2231,7 +26861,7 @@
+@@ -2231,7 +26862,7 @@
  
          pts = 0;
  
@@ -25787,7 +25793,7 @@
              if (sp->sub.pts != AV_NOPTS_VALUE)
                  pts = sp->sub.pts / (double)AV_TIME_BASE;
              sp->pts = pts;
-@@ -2410,9 +27040,10 @@
+@@ -2410,9 +27041,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -25799,7 +25805,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +27061,7 @@
+@@ -2430,7 +27062,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -25808,7 +25814,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2442,8 +27073,7 @@
+@@ -2442,8 +27074,7 @@
                 is->audio_buf = NULL;
                 is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
             } else {
@@ -25818,7 +25824,7 @@
                 is->audio_buf_size = audio_size;
             }
             is->audio_buf_index = 0;
-@@ -2451,12 +27081,24 @@
+@@ -2451,12 +27082,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -25845,7 +25851,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +27107,8 @@
+@@ -2465,7 +27108,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -25855,7 +25861,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +27312,8 @@
+@@ -2669,7 +27313,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -25865,7 +25871,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +27378,48 @@
+@@ -2734,6 +27379,48 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -25914,7 +25920,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +27535,7 @@
+@@ -2849,6 +27536,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -25922,7 +25928,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +27633,10 @@
+@@ -2946,6 +27634,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -25933,7 +25939,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +27656,19 @@
+@@ -2965,6 +27657,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -25953,7 +25959,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +27704,14 @@
+@@ -3000,8 +27705,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -25970,7 +25976,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +27767,11 @@
+@@ -3057,6 +27768,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -25982,7 +25988,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3065,6 +27780,170 @@
+@@ -3065,6 +27781,170 @@
      return 0;
  }
  
@@ -26153,7 +26159,7 @@
  static VideoState *stream_open(const char *filename,
                                 const AVInputFormat *iformat)
  {
-@@ -3110,9 +27989,18 @@
+@@ -3110,9 +27990,18 @@
      if (startup_volume > 100)
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
@@ -26174,7 +26180,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3121,10 +28009,11 @@
+@@ -3121,10 +28010,11 @@
          stream_close(is);
          return NULL;
      }
@@ -26187,7 +26193,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +28092,83 @@
+@@ -3203,13 +28093,83 @@
  }
  
  
@@ -26244,8 +26250,9 @@
 +        ui_pip_left_fs();
 +    if (!is_full_screen && ui_maxed)
 +        ui_max_set(1);
-+}
-+
+ }
+ 
+-static void toggle_audio_display(VideoState *is)
 +/* A double tap in the picture: window or filled window -> complete full screen (no bars at all) -> the filled window,
 +   with the title bar and the panel of the window manager, where the corners can be dragged -> complete full screen... */
 +static void ui_fs_cycle(VideoState *is)
@@ -26266,14 +26273,13 @@
 +        is_full_screen = 1;
 +        SDL_SetWindowFullscreen(cur_tab->window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 +    }
- }
- 
--static void toggle_audio_display(VideoState *is)
++}
++
 +static av_unused void toggle_audio_display(VideoState *is)
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +28180,8726 @@
+@@ -3221,24 +28181,8726 @@
      }
  }
  
@@ -35003,7 +35009,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +36927,6395 @@
+@@ -3266,6 +36928,6556 @@
  }
  
  /* handle an event sent by the GUI */
@@ -39533,10 +39539,19 @@
 +
 +/* The tab's own music screen, drawn at no less than about 640 x 360 in the tile's shape and scaled into the tile.
 +   Returns 0 when it cannot be drawn (the cover is shown instead). */
++/* v110g: where each song tile's controls were drawn, in the music screen's own size */
++static struct { int live, vw, vh, vwid; SDL_Rect pic, bt[7], sk, wv, vl, cov; double u; } ui_tg_mv[UI_TAB_MAX];
++static UiTgLy ui_tg_lys[UI_TAB_MAX];
++
++static int ui_tg_ms_over(int slot, SDL_Point p)
++{
++    return slot >= 0 && ui_tg_mv[slot].live && ui_tabs[slot].is && p.y >= UI_TG_TOP &&
++           SDL_PointInRect(&p, &ui_tg_mv[slot].pic) && (ui_tg_focus < 0 || ui_tg_focus == slot);
++}
++
 +static int ui_tg_music(int slot, const SDL_Rect *pic)
 +{
 +    static struct { SDL_Texture *tex; int w, h; } tt[UI_TAB_MAX];
-+    static UiTgLy ly[UI_TAB_MAX];
 +    Tab *t = &ui_tabs[slot], *keep = cur_tab;
 +    VideoState *is = t->is;
 +    SDL_Renderer *ren = renderer, *old_ren;
@@ -39545,7 +39560,7 @@
 +    SDL_Color dc;
 +    float sx, sy;
 +    double sc, u;
-+    int w, h, vw, vh, iw, ih, clipped, anim, hx = ui_hov_x, ink = ui_ink_dark, cw = 0, ch = 0;
++    int w, h, vw, vh, iw, ih, clipped, anim, hx = ui_hov_x, hy = ui_hov_y, vwid = ui_ms_vw, ink = ui_ink_dark, cw = 0, ch = 0;
 +    int64_t seek_t = ui_ms_seek_t;
 +
 +    if (!is || !is->ic || !is->audio_st || pic->w < 40 || pic->h < 30)
@@ -39581,7 +39596,7 @@
 +    cur_tab = t;                                    /* its queue, its stream */
 +    old_ren = ui_ren_swap(ren);
 +    if (t != keep)
-+        ui_tg_ly_swap(&ly[slot]);
++        ui_tg_ly_swap(&ui_tg_lys[slot]);
 +    iw = is->width;
 +    ih = is->height;
 +    is->width = vw;
@@ -39590,8 +39605,19 @@
 +    memcpy(bt, ui_ms_bt, sizeof(bt));
 +    u = ui_ms_u;
 +    anim = ui_ms_anim;
-+    ui_ms_u = 0.0;
-+    ui_hov_x = -1;                                  /* the buttons in a tile are picture only */
++    ui_ms_u = ui_tg_mv[slot].u;
++    ui_hov_x = ui_hov_y = -1;
++    {
++        SDL_Point p;
++
++        SDL_GetMouseState(&p.x, &p.y);
++        ui_tg_over = SDL_GetMouseFocus() == keep->window && p.y >= UI_TG_TOP && SDL_PointInRect(&p, pic) &&
++                     (ui_tg_focus < 0 || ui_tg_focus == slot);
++        if (ui_tg_over) {
++            ui_hov_x = (p.x - pic->x) * vw / pic->w;
++            ui_hov_y = (p.y - pic->y) * vh / pic->h;
++        }
++    }
 +    ui_ink_dark = 0;
 +    ui_ms_seek_t = 0;
 +    ui_ms_tile = 1;
@@ -39604,6 +39630,20 @@
 +        ui_ms_draw(is);
 +    }
 +
++    ui_tg_mv[slot].live = 1;
++    ui_tg_mv[slot].pic = *pic;
++    ui_tg_mv[slot].vw = vw;
++    ui_tg_mv[slot].vh = vh;
++    ui_tg_mv[slot].vwid = ui_ms_vw;
++    ui_tg_mv[slot].u = ui_ms_u;
++    ui_tg_mv[slot].sk = ui_ms_sk;
++    ui_tg_mv[slot].wv = ui_ms_wv;
++    ui_tg_mv[slot].vl = ui_ms_vl;
++    ui_tg_mv[slot].cov = ui_ms_cov;
++    memcpy(ui_tg_mv[slot].bt, ui_ms_bt, sizeof(ui_ms_bt));
++    ui_tg_over = 0;
++    ui_hov_y = hy;
++    ui_ms_vw = vwid;
 +    ui_ms_tile = 0;
 +    ui_ms_seek_t = seek_t;
 +    ui_ink_dark = ink;
@@ -39615,7 +39655,7 @@
 +    is->width = iw;
 +    is->height = ih;
 +    if (t != keep)
-+        ui_tg_ly_swap(&ly[slot]);
++        ui_tg_ly_swap(&ui_tg_lys[slot]);
 +    ui_ren_swap(old_ren);
 +    cur_tab = keep;
 +
@@ -39809,6 +39849,8 @@
 +
 +    prev = now;
 +    ui_tg_nhit = 0;
++    for (int k = 0; k < UI_TAB_MAX; k++)
++        ui_tg_mv[k].live = 0;
 +    if (area.w < 40 || area.h < 40)
 +        return;
 +    for (i = 0; i < n; i++) {
@@ -39952,6 +39994,107 @@
 +}
 +
 +/* 1 = the grid took the event */
++/* v110g: hand a mouse press, move, release (ev) or a wheel step (dy) to a song tile, as its own tab */
++static int ui_tg_ms_send(int slot, const SDL_Event *ev, double dy)
++{
++    Tab *t = &ui_tabs[slot], *keep = cur_tab;
++    VideoState *is = t->is;
++    SDL_Rect sk = ui_ms_sk, wv = ui_ms_wv, vl = ui_ms_vl, cov = ui_ms_cov, bt[7];
++    double u = ui_ms_u, f = ui_ms_f, seek_f = ui_ms_seek_f;
++    int64_t seek_t = ui_ms_seek_t;
++    int iw, ih, vwid = ui_ms_vw, on = ui_ms_on, ox = ui_ms_ox, oy = ui_ms_oy, done = 0;
++
++    if (!is || !ui_tg_mv[slot].live)
++        return 0;
++    memcpy(bt, ui_ms_bt, sizeof(bt));
++    cur_tab = t;
++    if (t != keep)
++        ui_tg_ly_swap(&ui_tg_lys[slot]);
++    iw = is->width;
++    ih = is->height;
++    is->width = ui_tg_mv[slot].vw;
++    is->height = ui_tg_mv[slot].vh;
++    ui_ms_sk = ui_tg_mv[slot].sk;
++    ui_ms_wv = ui_tg_mv[slot].wv;
++    ui_ms_vl = ui_tg_mv[slot].vl;
++    ui_ms_cov = ui_tg_mv[slot].cov;
++    memcpy(ui_ms_bt, ui_tg_mv[slot].bt, sizeof(bt));
++    ui_ms_u = ui_tg_mv[slot].u;
++    ui_ms_vw = ui_tg_mv[slot].vwid;
++    ui_ms_on = 1;
++    ui_ms_f = (double)ui_tg_mv[slot].pic.w / ui_tg_mv[slot].vw;
++    ui_ms_ox = ui_tg_mv[slot].pic.x;
++    ui_ms_oy = ui_tg_mv[slot].pic.y;
++    if (ev) {
++        SDL_Event m = *ev;
++        int *x = m.type == SDL_MOUSEMOTION ? &m.motion.x : &m.button.x;
++        int *y = m.type == SDL_MOUSEMOTION ? &m.motion.y : &m.button.y;
++
++        *x = (int)((*x - ui_ms_ox) / ui_ms_f);
++        *y = (int)((*y - ui_ms_oy) / ui_ms_f);
++        done = ui_ms_mouse1(is, &m);
++    } else {
++        done = ui_ms_wheel(is, dy);
++    }
++    is->width = iw;
++    is->height = ih;
++    if (t != keep)
++        ui_tg_ly_swap(&ui_tg_lys[slot]);
++    cur_tab = keep;
++    ui_ms_sk = sk; ui_ms_wv = wv; ui_ms_vl = vl; ui_ms_cov = cov;
++    memcpy(ui_ms_bt, bt, sizeof(bt));
++    ui_ms_u = u;
++    ui_ms_vw = vwid;
++    ui_ms_on = on;
++    ui_ms_f = f;
++    ui_ms_ox = ox;
++    ui_ms_oy = oy;
++    ui_ms_seek_t = seek_t;
++    ui_ms_seek_f = seek_f;
++    return done;
++}
++
++/* a left press on a song tile: previous, next and queue first, then the music screen's own controls */
++static int ui_tg_ms_press(int slot, SDL_Point p, const SDL_Event *e)
++{
++    Tab *t = &ui_tabs[slot], *keep = cur_tab;
++    double f;
++    SDL_Point v;
++
++    if (!ui_tg_ms_over(slot, p))
++        return 0;
++    f = (double)ui_tg_mv[slot].pic.w / ui_tg_mv[slot].vw;
++    v.x = (int)((p.x - ui_tg_mv[slot].pic.x) / f);
++    v.y = (int)((p.y - ui_tg_mv[slot].pic.y) / f);
++    if (SDL_PointInRect(&v, &ui_tg_mv[slot].bt[0]) || SDL_PointInRect(&v, &ui_tg_mv[slot].bt[2])) {
++        int dir = SDL_PointInRect(&v, &ui_tg_mv[slot].bt[2]) ? 1 : -1;
++
++        cur_tab = t;
++        if (ui_step_ok(dir)) {
++            ui_user_skip = 1;
++            q_step = dir;
++            if (t == keep)
++                ui_end_current(t->is);
++            else
++                ui_bg_next(t);                  /* a background tab opens its next item itself */
++        }
++        cur_tab = keep;
++        return 1;
++    }
++    if (SDL_PointInRect(&v, &ui_tg_mv[slot].bt[4])) {   /* the queue lives on the tab's own screen */
++        ui_tg_close();
++        ui_tab_request(slot);
++        return 1;
++    }
++    if (!ui_tg_ms_send(slot, e, 0))
++        return 0;
++    if (ui_ms_drag) {                           /* seek line, waveform or volume bar held */
++        ui_tg_drag.kind = 6;
++        ui_tg_drag.slot = slot;
++    }
++    return 1;
++}
++
 +static int ui_tg_event(VideoState *is, SDL_Event *e)
 +{
 +    int i, mouse = e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP || e->type == SDL_MOUSEMOTION;
@@ -39985,6 +40128,19 @@
 +        SDL_GetMouseState(&mx, &my);
 +        {
 +            SDL_Point p = { mx, my };
++            double ay = e->wheel.y;
++
++#if SDL_VERSION_ATLEAST(2, 0, 18)
++            ay = e->wheel.preciseY;
++#endif
++            if (e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED)
++                ay = -ay;
++            for (i = 0; i < ui_tg_nhit; i++)        /* v110g: lyrics and volume in a song tile */
++                if (ui_tg_ms_over(ui_tg_hit[i].slot, p) && ui_tg_ms_send(ui_tg_hit[i].slot, NULL, ay)) {
++                    if (is)
++                        is->force_refresh = 1;
++                    return 1;
++                }
 +
 +            for (i = 0; i < ui_tg_nhit && !on_vol && !on_seek; i++) {
 +                on_vol = ui_tg_ctl[i].vol.w > 0 &&          /* the slider is open: it or its speaker */
@@ -40028,7 +40184,16 @@
 +            int up = (e->type == SDL_MOUSEBUTTONUP && e->button.button == SDL_BUTTON_LEFT) ||
 +                     (e->type == SDL_MOUSEMOTION && !(e->motion.state & SDL_BUTTON_LMASK));
 +
-+            if (ui_tg_drag.kind >= 4) {             /* v110b5: a held seek bar or volume slider */
++            if (ui_tg_drag.kind == 6) {             /* v110g: held inside a song tile */
++                SDL_Event m = *e;
++
++                if (up) {
++                    ui_ms_drag = 0;
++                    ui_tg_drag_end();
++                } else if (e->type == SDL_MOUSEMOTION) {
++                    ui_tg_ms_send(ui_tg_drag.slot, &m, 0);
++                }
++            } else if (ui_tg_drag.kind >= 4) {      /* v110b5: a held seek bar or volume slider */
 +                int slot = ui_tg_drag.slot;
 +
 +                for (i = 0; !up && e->type == SDL_MOUSEMOTION && i < ui_tg_nhit; i++)
@@ -40138,6 +40303,8 @@
 +                    ui_tg_nhit = 0;                 /* the old places are gone until the next draw */
 +                } else if (slot >= 0 && SDL_PointInRect(&p, &ui_tg_hit[i].spk) && ui_tabs[slot].is) {
 +                    ui_tabs[slot].is->muted = !ui_tabs[slot].is->muted;
++                } else if (slot >= 0 && ui_tg_ms_press(slot, p, e)) {      /* v110g */
++                    ;
 +                } else {                            /* it opens on release, unless it is dragged */
 +                    ui_tg_drag.kind = 1;
 +                    ui_tg_drag.slot = slot;
@@ -41399,7 +41566,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +43324,132 @@
+@@ -3274,86 +43486,132 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -41582,7 +41749,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +43466,86 @@
+@@ -3370,40 +43628,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -41681,7 +41848,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +43582,23 @@
+@@ -3440,9 +43744,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -41705,7 +41872,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +43608,32 @@
+@@ -3452,9 +43770,32 @@
              }
              break;
          case SDL_QUIT:
@@ -41739,7 +41906,7 @@
          default:
              break;
          }
-@@ -3524,17 +43703,70 @@
+@@ -3524,17 +43865,70 @@
      return 0;
  }
  
@@ -41817,7 +41984,7 @@
  
      return 0;
  }
-@@ -3678,13 +43910,7 @@
+@@ -3678,13 +44072,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -41832,7 +41999,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +43926,35 @@
+@@ -3700,13 +44088,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -41869,7 +42036,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +43965,158 @@
+@@ -3717,40 +44127,158 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
