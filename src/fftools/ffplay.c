@@ -1365,7 +1365,7 @@ static int64_t ui_vi_until;                     /* v99b: a speaker is still movi
 
 /* v105l: rubber band for the vertical scrolls. A wheel step past an end stretches the content, less and less the
    further it goes, and it springs back once the hand stops. The scroll positions themselves stay inside their ends. */
-enum { UI_RB_PAGE, UI_RB_PICK, UI_RB_TREE, UI_RB_MENU, UI_RB_PB, UI_RB_Q, UI_RB_TV, UI_RB_RC, UI_RB_N };
+enum { UI_RB_PAGE, UI_RB_PICK, UI_RB_TREE, UI_RB_MENU, UI_RB_PB, UI_RB_Q, UI_RB_TV, UI_RB_RC, UI_RB_AL0, UI_RB_AL1, UI_RB_N };
 #define UI_RB_ROOM   200.0      /* the stretch never gets past this (px) */
 #define UI_RB_GIVE   0.45       /* how much of a step shows at first, as on the sideways slides */
 #define UI_RB_SPRING 22.0       /* how briskly it comes back (bigger = quicker) */
@@ -36528,6 +36528,7 @@ static int ui_al_m[2][UI_AL_SHOW], ui_al_nm[2], ui_al_side[2], ui_al_smax[2];   
 static SDL_Rect ui_al_row[2];
 static SDL_Rect ui_al_bar[2], ui_al_thumb[2];   /* v110s: the scroll bar under each grid */
 static int ui_al_drag = -1, ui_al_grab;         /* the bar being dragged, and where its thumb is held */
+static double ui_al_pos[2];                     /* v110t: where each grid is drawn; it glides to ui_al_side */
 static char ui_al_for[258];
 
 /* lower case, and every run of punctuation is one space; a space at both ends */
@@ -36724,7 +36725,7 @@ static void ui_al_match(const char *artist)
     if (gen == ui_al_gen && !strcmp(key, ui_al_for))
         return;
     if (strcmp(key, ui_al_for))
-        ui_al_side[0] = ui_al_side[1] = 0;
+        ui_al_side[0] = ui_al_side[1] = 0, ui_al_pos[0] = ui_al_pos[1] = 0.0;
     gen = ui_al_gen;
     av_strlcpy(ui_al_for, key, sizeof(ui_al_for));
     ui_al_nm[0] = ui_al_nm[1] = 0;
@@ -36749,7 +36750,8 @@ static void ui_al_scrollbar(int c, int x, int y, int w)
 
     tw = FFMIN(FFMAX((int)((double)w * w / (w + ui_al_smax[c])), UI_RS(36)), w);
     ui_al_bar[c] = (SDL_Rect){ x, y - UI_RS(5), w, h + UI_RS(10) };     /* easier to hit than it looks */
-    ui_al_thumb[c] = (SDL_Rect){ x + (int)((double)(w - tw) * ui_al_side[c] / ui_al_smax[c]), y, tw, h };
+    ui_al_thumb[c] = (SDL_Rect){ x + (int)((double)(w - tw) * av_clipd(ui_al_pos[c], 0.0, ui_al_smax[c]) / ui_al_smax[c]),
+                                   y, tw, h };
     SDL_GetMouseState(&m.x, &m.y);
     hot = ui_al_drag == c || (ui_al_drag < 0 && SDL_PointInRect(&m, &ui_al_bar[c]));
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -36766,6 +36768,7 @@ static void ui_al_bar_to(int c, int mx)         /* put the thumb where the mouse
     if (room > 0)
         ui_al_side[c] = av_clip((int)lround((double)(mx - ui_al_grab - ui_al_bar[c].x) * ui_al_smax[c] / room),
                                 0, ui_al_smax[c]);
+    ui_al_pos[c] = ui_al_side[c];               /* v110t: under the hand: no glide */
 }
 
 /* press, drag and let go of a bar; 1 = the event was for a bar */
@@ -36803,7 +36806,7 @@ static int ui_al_bar_event(const SDL_Event *e)
 static int ui_al_strip(int c, int x, int y, int w, int bottom)
 {
     int i, hot, nud, size = UI_RC_TILE, step = size + UI_RC_GAP;
-    int rowh = size + UI_RC_TILETXT + UI_RC_GAP, barh = UI_RS(16), rows, vis, cols, byrow;
+    int rowh = size + UI_RC_TILETXT + UI_RC_GAP, barh = UI_RS(16), rows, vis, cols, byrow, off;
     SDL_Rect clip = { x, ui_rc_body.y, w, ui_rc_body.h };
     char t[64];
 
@@ -36821,6 +36824,10 @@ static int ui_al_strip(int c, int x, int y, int w, int bottom)
     ui_al_row[c] = (SDL_Rect){ x, y, w, rows * rowh - UI_RC_GAP };
     ui_al_smax[c] = byrow ? 0 : FFMAX(cols * step - UI_RC_GAP - w, 0);
     ui_al_side[c] = av_clip(ui_al_side[c], 0, ui_al_smax[c]);
+    ui_al_pos[c] += (ui_al_side[c] - ui_al_pos[c]) * (1.0 - exp(-18.0 * ui_rc_dt));     /* v110t */
+    if (fabs(ui_al_side[c] - ui_al_pos[c]) < 0.5)
+        ui_al_pos[c] = ui_al_side[c];
+    off = (int)lround(ui_al_pos[c] + ui_rb_get(UI_RB_AL0 + c));
     if (!ui_al_nm[c]) {
         ui_label(x, y + UI_RS(14), ui_al_state ? "Looking through your folders..." : "None found", UI_RC_PX_SUB,
                  245, 245, 245, 140);
@@ -36830,7 +36837,7 @@ static int ui_al_strip(int c, int x, int y, int w, int bottom)
     for (i = 0; i < ui_al_nm[c]; i++) {
         const UiAl *f = &ui_al.p[ui_al_m[c][i]];
         int col = byrow ? i % cols : i / rows, row = byrow ? i / cols : i % rows;
-        int tx = x + col * step - ui_al_side[c], ty = y + row * rowh;
+        int tx = x + col * step - off, ty = y + row * rowh;
         static UiRcTop s;
         SDL_Rect seen;
 
@@ -38273,9 +38280,17 @@ static int ui_rc_event(VideoState *is, const SDL_Event *e)      /* 1 = ReCap too
         if ((SDL_GetModState() & KMOD_SHIFT) && (SDL_PointInRect(&pt, &ui_rc_rrow) ||
             SDL_PointInRect(&pt, &ui_al_row[0]) || SDL_PointInRect(&pt, &ui_al_row[1])))
             side = down, down = 0;
-        for (i = 0; side && i < 2; i++)                 /* v110o */
-            if (SDL_PointInRect(&pt, &ui_al_row[i]))
-                ui_al_side[i] = av_clip(ui_al_side[i] + side * 48, 0, ui_al_smax[i]);
+        for (i = 0; i < 2; i++)                         /* v110t: fine steps, with a bounce at the ends */
+            if (SDL_PointInRect(&pt, &ui_al_row[i])) {
+                double fx = e->wheel.preciseX, fy = e->wheel.preciseY;
+
+                if (SDL_GetModState() & KMOD_SHIFT)
+                    fx = -fy, fy = 0.0;
+                if (fabs(fx) > fabs(fy)) {
+                    ui_al_side[i] = (int)lround(ui_rb_scroll(UI_RB_AL0 + i, ui_al_side[i], fx * 60.0, ui_al_smax[i]));
+                    down = 0;
+                }
+            }
         if (side && SDL_PointInRect(&pt, &ui_rc_rrow))
             ui_rc_side = av_clip(ui_rc_side + side * 48, 0, ui_rc_side_max);
         else if (down)

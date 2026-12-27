@@ -1,5 +1,10 @@
 # Changelog
 
+## v110t
+
+- ReCap artist page: the library glides when scrolled sideways.
+- ReCap artist page: a rubber band bounce at either end of the library.
+
 ## v110s
 
 - ReCap artist page: songs 1 to 5 sit on the left and 6 to 10 on the right.
