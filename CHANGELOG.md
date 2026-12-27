@@ -1,5 +1,11 @@
 # Changelog
 
+## v110o
+
+- ReCap: artist pages show the top 10 songs, then sideways-scrolling rows of the artist's music videos and songs found in your home folder (Music and Videos checked first, hidden and program folders skipped, right-click a tile for the song menu).
+- ReCap: right-click any thumbnail on an artist's card for that song's own menu.
+- ReCap: Save as playlist next to Play ReCap saves the period's top songs into a playlist.
+
 ## v110m
 
 - ReCap: Play ReCap puts up to 25 top songs of the period at the front of the queue, or adds them to the end; the rest of the queue stays.
