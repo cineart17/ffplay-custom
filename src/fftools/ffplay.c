@@ -24473,38 +24473,51 @@ static void ui_ms_draw(VideoState *is)
         int mid_x = lx0 + ui_ms_sk.w / 2;
         int cgap, bw_hit, prev_x, next_x, shuf_x, rep_x, queue_x, isz, tsz, psz;   /* v101s: sharp shuffle, repeat; v101x: transport */
         int vh = (int)(20 * k + 0.5);
-        int vl_x, cur_len, strip_end, sa, few;
+        int vl_x, cur_len, strip_end, sa, few, room;
 
-        spk = lx0 + (int)(12 * k);                      /* the speaker's centre (its left edge sits on the line's start) */
-        cgap = av_clip(ui_ms_sk.w / 8, 24, 56);
-        cgap = FFMAX(FFMIN(FFMIN(cgap, (mid_x - spk - (int)(30 * k)) / 2),
-                           (lx1 - (int)(10 * k) - mid_x - (int)(30 * k)) / 2), 18);   /* shuffle and repeat keep clear of the speaker and queue */
-        bw_hit = FFMIN(cgap, 40);
+        isz = av_clip((int)(22 * k + 0.5), 14, 64);     /* the icons scale with the window like the other glyphs */
+        tsz = av_clip((int)(30 * k + 0.5), 14, 64);     /* v101x: previous and next */
+        psz = av_clip((int)(34 * k + 0.5), 14, 64);     /* v101x: play and pause, a little larger */
+        {
+            /* v110f: a button is shown only if every shown icon keeps UI_MS_AIR clear pixels around it.
+               Seven, then five (no shuffle and repeat), then three. The row may use the whole card. */
+            int air = 6, half, c7, c5, pass, need3 = psz / 2 + tsz / 2 + air;
+            int need7 = FFMAX3(need3, tsz / 2 + isz / 2 + air, isz + air);
+
+            for (pass = 0; pass < 2; pass++) {
+                if (pass) {
+                    lx0 = card.x + 6;
+                    lx1 = card.x + card.w - 6;
+                }
+                mid_x = lx0 + (lx1 - lx0) / 2;
+                half = (lx1 - lx0) / 2;
+                c7 = (half - (int)(22 * k) - isz / 2 - air) / 2;
+                c7 = FFMIN(c7, (half - (int)(10 * k) - isz - air) / 2);
+                c5 = half - FFMAX((int)(22 * k) + tsz / 2 + air, (int)(10 * k) + isz / 2 + tsz / 2 + air);
+                if (c7 >= need7)
+                    break;
+            }
+            few = c7 >= need7 ? 0 : c5 >= need3 ? 1 : 2;
+            cgap = av_clip((lx1 - lx0) / (few ? 5 : 8), 24, 56);
+            cgap = FFMAX(FFMIN(cgap, few == 0 ? c7 : few == 1 ? c5 : cgap), few ? need3 : need7);
+        }
+        spk = lx0 + (int)(12 * k);                      /* the speaker's centre */
+        bw_hit = FFMIN3(cgap, 40, tsz + 8);
         prev_x = mid_x - cgap;
         next_x = mid_x + cgap;
         shuf_x = mid_x - 2 * cgap;
         rep_x = mid_x + 2 * cgap;                       /* the mirror of shuffle, just before the queue button */
-        isz = av_clip((int)(22 * k + 0.5), 14, 64);     /* the icons scale with the window like the other glyphs */
-        tsz = av_clip((int)(30 * k + 0.5), 14, 64);     /* v101x: previous and next */
-        psz = av_clip((int)(34 * k + 0.5), 14, 64);     /* v101x: play and pause, a little larger */
-        queue_x = lx1 - (int)(10 * k);                  /* its right edge sits on the line's end */
+        queue_x = lx1 - (int)(10 * k);                  /* its right edge sits on the row's end */
         vl_x = spk + (int)(14 * k);                     /* the bar's left edge (with its 8 px margin): it never moves */
-        ui_ms_vw = FFMAX(FFMIN(prev_x - bw_hit / 2 - 4 - vl_x - 16, (int)(50 * k)), 24);   /* short */
-
-        /* v110d: too narrow for seven buttons: shuffle and repeat go first, then volume and queue */
-        few = ui_ms_sk.w < (int)(230 * k) ? (ui_ms_sk.w < (int)(170 * k) ? 2 : 1) : 0;
-        if (few) {
-            cgap = FFMAX(FFMIN(ui_ms_sk.w / (few == 2 ? 3 : 5), 56), (int)(36 * k));
-            bw_hit = FFMIN(cgap, 40);
-            prev_x = mid_x - cgap;
-            next_x = mid_x + cgap;
-            ui_ms_vw = FFMAX(FFMIN(prev_x - bw_hit / 2 - 4 - vl_x - 16, (int)(50 * k)), 24);
-        }
+        room = prev_x - tsz / 2 - 4 - vl_x - 16;        /* v110f: no room, no volume bar */
+        ui_ms_vw = FFMAX(FFMIN(room, (int)(50 * k)), 24);
+        if (room < 24 || few == 2)
+            ui_ms_u = 0.0;
         ui_ms_bt[0] = (SDL_Rect){ prev_x - bw_hit / 2, by - 22, bw_hit, 44 };
         ui_ms_bt[1] = (SDL_Rect){ mid_x - bw_hit / 2, by - 22, bw_hit, 44 };
         ui_ms_bt[2] = (SDL_Rect){ next_x - bw_hit / 2, by - 22, bw_hit, 44 };
         ui_ms_bt[3] = (SDL_Rect){ spk - (int)(12 * k), by - 22, (int)(26 * k), 44 };
-        ui_ms_bt[4] = (SDL_Rect){ queue_x - bw_hit / 2, by - 22, bw_hit, 44 };
+        ui_ms_bt[4] = (SDL_Rect){ queue_x - isz / 2 - 4, by - 22, isz + 8, 44 };
         ui_ms_bt[5] = (SDL_Rect){ shuf_x - bw_hit / 2, by - 22, bw_hit, 44 };
         ui_ms_bt[6] = (SDL_Rect){ rep_x - bw_hit / 2, by - 22, bw_hit, 44 };
 
@@ -24523,7 +24536,7 @@ static void ui_ms_draw(VideoState *is)
             last_vol = vol;
         if (hov || ui_ms_drag == 2)
             vol_until = now + 900000;
-        want = !ui_ms_tile && now < vol_until;
+        want = !ui_ms_tile && room >= 24 && few < 2 && now < vol_until;
         ui_ms_u += (want - ui_ms_u) * (1.0 - exp(-av_clipd((now - t_prev) / 1e6, 0, 0.1) * 16.0));
         if (fabs(want - ui_ms_u) < 0.01)
             ui_ms_u = want;
@@ -40679,8 +40692,10 @@ static void ui_tg_place(UiTgSplit *s, int *at, int i, int j, double x, double y,
 #define UI_TG_MUSIC_H   260.0
 static int ui_tg_layout(const double *ratio, int n, double W, double H, int dir, UiTgRect *out, int *first,
                         UiTgSplit *sp, const UiTgSplit *lock);
+static int ui_tg_usable(double r, double w, double h);
 static double ui_tg_aw = 1e9, ui_tg_ah = 1e9;   /* the grid's visible area */
 static const double *ui_tg_rat;                 /* the shapes being laid out */
+static double ui_tg_slack = 1.0;                /* v110f: below 1 beside a resized tile, so a near miss still fits */
 
 static void ui_tg_min(double r, double *w, double *h)
 {
@@ -40704,7 +40719,7 @@ static int ui_tg_usable(double r, double w, double h)
     double mw, mh;
 
     ui_tg_min(r, &mw, &mh);
-    return w >= mw - .5 && h >= mh * 0.8 - .5;      /* very wide pictures are flatter than 16:9 */
+    return w >= mw * ui_tg_slack - .5 && h >= mh * 0.8 - .5;      /* very wide pictures are flatter than 16:9 */
 }
 
 /* put the first screen's tiles in W x H; returns 1 if every tile is big enough */
@@ -41073,20 +41088,36 @@ static int ui_tg_pinned(const double *ratio, int n, int p, double W, double H, U
     ph = FFMIN(ui_tg_pin.h, H);
     out[p] = (UiTgRect){ ui_tg_pin.ax ? W - pw : 0, ui_tg_pin.ay ? H - ph : 0, pw, ph };
     if (m) {
-        double sw = W - pw - UI_TG_GAP, bh = H - ph - UI_TG_GAP, rx = 0, ry = 0, rw = 0, rh = 0;
+        double sw = W - pw - UI_TG_GAP, bh = H - ph - UI_TG_GAP, best = -1;
+        int side;
 
-        if (sw >= need_w)
-            rx = ui_tg_pin.ax ? 0 : pw + UI_TG_GAP, rw = sw, rh = H;
-        else if (bh >= need_h)
-            ry = ui_tg_pin.ay ? 0 : ph + UI_TG_GAP, rw = W, rh = bh;
-        if (rw > 0) {
-            ui_tg_layout(rest, m, rw, rh, 1, tmp, &done, &sp, NULL);
-            for (i = 0; i < done; i++) {
-                out[at[i]] = tmp[i];
-                out[at[i]].x += rx;
-                out[at[i]].y += ry;
+        /* v110f: try beside and above / below; take the one that shows more tiles, then the larger ones */
+        ui_tg_slack = 0.95;
+        for (side = 0; side < 2; side++) {
+            double rx = 0, ry = 0, rw = W, rh = H, area = 0, score;
+            int count = 0, fit = 0;
+
+            if (side == 0)
+                rx = ui_tg_pin.ax ? 0 : pw + UI_TG_GAP, rw = sw;
+            else
+                ry = ui_tg_pin.ay ? 0 : ph + UI_TG_GAP, rh = bh;
+            if (rw < need_w * ui_tg_slack - .5 || rh < need_h * 0.8 - .5)
+                continue;
+            ui_tg_layout(rest, m, rw, rh, 1, tmp, &count, &sp, NULL);
+            for (i = 0; i < count && ui_tg_usable(rest[i], tmp[i].w, tmp[i].h); i++, fit++)
+                area += tmp[i].w * tmp[i].h;
+            score = fit * 1e9 + area;
+            if (fit && score > best) {
+                best = score;
+                done = fit;
+                for (i = 0; i < fit; i++) {
+                    out[at[i]] = tmp[i];
+                    out[at[i]].x += rx;
+                    out[at[i]].y += ry;
+                }
             }
         }
+        ui_tg_slack = 1.0;
         if (done < m) {
             double turn[UI_TG_MAX];
 

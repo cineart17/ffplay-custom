@@ -1,5 +1,10 @@
 # Changelog
 
+## v110f
+
+- Tab grid: tiles make better use of the room beside or above a resized tile.
+- Music controls appear only when they fit without touching; medium tiles keep the speaker and queue buttons.
+
 ## v110e
 
 - Tab grid: a resized tile keeps its size; the others rearrange while it is dragged and scroll past the window.
