@@ -1,5 +1,11 @@
 # Changelog
 
+## v110b4
+
+- Tab grid: the gap between tiles is 4 px (was 8).
+- Tab grid: the layout counts the title under each picture, so videos fit their tiles without side bars.
+- Tab grid: the first screen fills further (98%, was 90%) before new tabs scroll.
+
 ## v110b3
 
 - Tab grid: each title sits just under its picture.

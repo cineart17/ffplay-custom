@@ -40318,10 +40318,12 @@ static void ui_tip_draw(void)
 /* ----- v109: tab grid layout. A C port of tile_layout.py (grid_algorithm.md): if one changes, change the other.
    Our own code; the binary split tree idea is inspired by Hyprland's Dwindle layout, no Hyprland code is used. ----- */
 #define UI_TG_MAX       16              /* tiles, the + tile included */
-#define UI_TG_GAP       8.0
+#define UI_TG_GAP       4.0             /* v110b4: was 8 */
+#define UI_TG_LABEL     20              /* the title under a tile; v110b4: the layout counts it */
 #define UI_TG_MIN_LONG  240.0           /* smallest tile: long side and short side, either way up */
 #define UI_TG_MIN_SHORT 135.0
-#define UI_TG_FULL      0.90
+#define UI_TG_FULL      0.98            /* v110b4: stop adding to the first screen from here */
+#define UI_TG_BETTER    0.01            /* v110b4: past PAGE_MIN, a bigger screen must fill this much more */
 #define UI_TG_PAGE_MIN  4
 #define UI_TG_STEP      40.0            /* ratio buckets per unit of log(ratio) */
 #define UI_TG_FLEX_ROW  1.6
@@ -40441,7 +40443,9 @@ static int ui_tg_usable(double w, double h)
 /* put the first screen's tiles in W x H; returns 1 if every tile is big enough */
 static int ui_tg_apply(UiTgSplit *s, double W, double H, UiTgRect *out, double *fill_out)
 {
-    double r = s->r, w = r > W / H ? W : H * r, h = r > W / H ? W / r : H;
+    /* v110b4: each tile sits in a cell one gap bigger; the outer half gaps hang outside the area */
+    double aw = W + UI_TG_GAP, ah = H + UI_TG_GAP;
+    double r = s->r, w = r > aw / ah ? aw : ah * r, h = r > aw / ah ? aw / r : ah;
     int i, at = 0, ok = 1;
 
     ui_tg_place(s, &at, 0, s->page, (W - w) / 2, (H - h) / 2, w, h, out);
@@ -40452,7 +40456,7 @@ static int ui_tg_apply(UiTgSplit *s, double W, double H, UiTgRect *out, double *
         out[i].h -= UI_TG_GAP;
         ok &= ui_tg_usable(out[i].w, out[i].h);
     }
-    *fill_out = w * h / (W * H);
+    *fill_out = (w - UI_TG_GAP) * (h - UI_TG_GAP) / (W * H);
     return ok;
 }
 
@@ -40479,12 +40483,65 @@ static void ui_tg_cut_to(UiTgSplit *s, int n, double f, double W, double H)
     s->c[n].f = good;
 }
 
+/* v110b4: a tile is its picture plus the title, and gaps are fixed pixels, so a tree's shape is not one ratio.
+   Every group of tiles obeys width = a * height + b, which can be solved exactly. */
+typedef struct { double a, b; } UiTgLine;
+
+/* the line for tabs i..j-1 (tree number 'at'); keeps each cut's first part in first[], parents first */
+static UiTgLine ui_tg_solve(const UiTgTrees *t, int i, int j, int at, UiTgLine *first, int *ncut)
+{
+    const UiTgNode *nd = &t->c[i][j].v[at];
+    UiTgLine p, q, out;
+    int me;
+
+    if (j - i == 1)                             /* one tile: width = ratio * (height - title) */
+        return (UiTgLine){ nd->r, -nd->r * UI_TG_LABEL };
+    me = (*ncut)++;
+    p = ui_tg_solve(t, i, nd->k, nd->ia, first, ncut);
+    q = ui_tg_solve(t, nd->k, j, nd->ib, first, ncut);
+    first[me] = p;
+    if (nd->side) {                             /* side by side: the widths and one gap add up */
+        out.a = p.a + q.a;
+        out.b = p.b + q.b + UI_TG_GAP;
+    } else {                                    /* stacked: the heights and one gap add up */
+        out.a = 1 / (1 / p.a + 1 / q.a);
+        out.b = out.a * (p.b / p.a + q.b / q.a - UI_TG_GAP);
+    }
+    return out;
+}
+
+/* turn the solved sizes into each cut's share, in the same order ui_tg_place() reads them */
+static void ui_tg_shares(UiTgSplit *s, const UiTgLine *first, int *at, int i, int j, double w, double h)
+{
+    UiTgCut *c;
+    UiTgLine p;
+
+    if (j - i == 1)
+        return;
+    p = first[*at];
+    c = &s->c[(*at)++];
+    if (c->side) {
+        double wa = p.a * h + p.b;
+
+        c->f = (wa + UI_TG_GAP) / (w + UI_TG_GAP);
+        ui_tg_shares(s, first, at, i, c->k, wa, h);
+        ui_tg_shares(s, first, at, c->k, j, w - wa - UI_TG_GAP, h);
+    } else {
+        double ha = (w - p.b) / p.a;
+
+        c->f = (ha + UI_TG_GAP) / (h + UI_TG_GAP);
+        ui_tg_shares(s, first, at, i, c->k, w, ha);
+        ui_tg_shares(s, first, at, c->k, j, w, h - ha - UI_TG_GAP);
+    }
+}
+
 /* the first n tabs on one screen; returns 1 if every tile is big enough */
 static int ui_tg_one_screen(const UiTgTrees *t, int n, double W, double H, UiTgRect *out, double *fill_out, UiTgSplit *s)
 {
     const UiTgCell *c = &t->c[0][n];
-    double best = -1;
-    int i, at = 0;
+    UiTgLine first[UI_TG_MAX];
+    double best = -1, bw = 0, bh = 0;
+    int i, at = 0, ncut = 0;
 
     s->page = n;
     s->ncut = 0;
@@ -40493,14 +40550,23 @@ static int ui_tg_one_screen(const UiTgTrees *t, int n, double W, double H, UiTgR
         return 0;
     }
     for (i = 0; i < c->n; i++) {
-        double fill = FFMIN(c->v[i].r / (W / H), (W / H) / c->v[i].r);
-        double score = fill * sqrt(FFMIN(1.0, c->v[i].ms * n / 0.5));       /* mark down tiny tiles */
+        int count = 0;
+        UiTgLine l = ui_tg_solve(t, 0, n, i, first, &count);
+        double h = FFMIN(H, (W - l.b) / l.a), w = l.a * h + l.b;
+        double score = w * h / (W * H) * sqrt(FFMIN(1.0, c->v[i].ms * n / 0.5));    /* mark down tiny tiles */
 
-        if (score > best)
-            best = score, at = i;
+        if (w > 0 && h > 0 && score > best)
+            best = score, at = i, bw = w, bh = h;
     }
-    s->r = c->v[at].r;
+    if (best < 0) {
+        *fill_out = 0;
+        return 0;
+    }
+    ui_tg_solve(t, 0, n, at, first, &ncut);     /* again, for the chosen tree's cuts */
     ui_tg_cuts(t, 0, n, at, s);
+    s->r = (bw + UI_TG_GAP) / (bh + UI_TG_GAP);
+    ncut = 0;
+    ui_tg_shares(s, first, &ncut, 0, n, bw, bh);
     return ui_tg_apply(s, W, H, out, fill_out);
 }
 
@@ -40509,58 +40575,68 @@ static double ui_tg_need(double r)
     return FFMAX(UI_TG_MIN_SHORT / FFMIN(1.0, r), UI_TG_MIN_LONG / FFMAX(1.0, r));
 }
 
-static double ui_tg_row_h(const double *ratio, int from, int to, double W)      /* tiles from..to-1 */
+/* v110b4: along = ratio * across + extra. Rows: extra = -ratio * title. Columns (turned): extra = +title. */
+static double ui_tg_extra(double ratio, int turned)
 {
-    double sum = 0;
-    int i;
-
-    for (i = from; i < to; i++)
-        sum += ratio[i];
-    return (W - UI_TG_GAP * (to - from - 1)) / sum;
+    return turned ? UI_TG_LABEL : -ratio * UI_TG_LABEL;
 }
 
-static void ui_tg_put_row(const double *ratio, int from, int to, double h, double *y, UiTgRect *out)
+static double ui_tg_row_h(const double *ratio, int from, int to, double W, int turned)     /* tiles from..to-1 */
+{
+    double sum = 0, extra = 0;
+    int i;
+
+    for (i = from; i < to; i++) {
+        sum += ratio[i];
+        extra += ui_tg_extra(ratio[i], turned);
+    }
+    return (W - UI_TG_GAP * (to - from - 1) - extra) / sum;
+}
+
+static void ui_tg_put_row(const double *ratio, int from, int to, double h, double *y, UiTgRect *out, int turned)
 {
     double x = 0;
     int i;
 
     for (i = from; i < to; i++) {
-        out[i] = (UiTgRect){ x, *y, h * ratio[i], h };
-        x += h * ratio[i] + UI_TG_GAP;
+        double w = h * ratio[i] + ui_tg_extra(ratio[i], turned);
+
+        out[i] = (UiTgRect){ x, *y, w, h };
+        x += w + UI_TG_GAP;
     }
     *y += h + UI_TG_GAP;
 }
 
 /* justified rows below y: a full row spans W, every tile keeps its ratio */
-static void ui_tg_rows(const double *ratio, int n, double W, double target, double y, UiTgRect *out)
+static void ui_tg_rows(const double *ratio, int n, double W, double target, double y, UiTgRect *out, int turned)
 {
     int from = 0, i, j;                             /* the open row is from..i-1 */
 
     for (i = 0; i < n; i++) {
-        double floor_h = 0, with = ui_tg_row_h(ratio, from, i + 1, W);
+        double floor_h = 0, with = ui_tg_row_h(ratio, from, i + 1, W, turned);
 
         for (j = from; j <= i; j++)
             floor_h = FFMAX(floor_h, ui_tg_need(ratio[j]));
         if (with > target && with >= floor_h)       /* still room */
             continue;
-        if (i > from && (with < floor_h || ui_tg_row_h(ratio, from, i, W) - target < target - with)) {
-            ui_tg_put_row(ratio, from, i, ui_tg_row_h(ratio, from, i, W), &y, out);     /* closer without it */
+        if (i > from && (with < floor_h || ui_tg_row_h(ratio, from, i, W, turned) - target < target - with)) {
+            ui_tg_put_row(ratio, from, i, ui_tg_row_h(ratio, from, i, W, turned), &y, out, turned);     /* closer without it */
             from = i;
-            if (ui_tg_row_h(ratio, i, i + 1, W) <= target) {
-                ui_tg_put_row(ratio, i, i + 1, ui_tg_row_h(ratio, i, i + 1, W), &y, out);
+            if (ui_tg_row_h(ratio, i, i + 1, W, turned) <= target) {
+                ui_tg_put_row(ratio, i, i + 1, ui_tg_row_h(ratio, i, i + 1, W, turned), &y, out, turned);
                 from = i + 1;
             }
         } else {
-            ui_tg_put_row(ratio, from, i + 1, with, &y, out);
+            ui_tg_put_row(ratio, from, i + 1, with, &y, out, turned);
             from = i + 1;
         }
     }
     if (from < n) {                                 /* the last row is filled only if it nearly fits */
-        double floor_h = 0, h = ui_tg_row_h(ratio, from, n, W);
+        double floor_h = 0, h = ui_tg_row_h(ratio, from, n, W, turned);
 
         for (j = from; j < n; j++)
             floor_h = FFMAX(floor_h, ui_tg_need(ratio[j]));
-        ui_tg_put_row(ratio, from, n, h <= target * 1.1 ? h : FFMIN(h, FFMAX(target, floor_h)), &y, out);
+        ui_tg_put_row(ratio, from, n, h <= target * 1.1 ? h : FFMIN(h, FFMAX(target, floor_h)), &y, out, turned);
     }
 }
 
@@ -40579,7 +40655,8 @@ static int ui_tg_layout(const double *ratio, int n, double W, double H, int dir,
     UiTgTrees *t = NULL;
     UiTgRect tmp[UI_TG_MAX], down[UI_TG_MAX], across[UI_TG_MAX];
     double rest[UI_TG_MAX], turned[UI_TG_MAX], med[UI_TG_MAX], fill, area_d = 0, area_a = 0, end_d = 0, end_a = 0;
-    int i, j, k, m, page = n, used;
+    int i, j, k, m, page = 1, used;
+    double best_fill = 0;                       /* v110b4 */
 
     *first = 0;
     if (n < 1 || W < 1 || H < 1)
@@ -40594,14 +40671,14 @@ static int ui_tg_layout(const double *ratio, int n, double W, double H, int dir,
     for (k = 1; k <= n; k++) {
         for (i = k - 1; i >= 0; i--)
             ui_tg_build(t, ratio, i, k);
-        if (!ui_tg_one_screen(t, k, W, H, tmp, &fill, sp)) {
-            page = FFMAX(1, k - 1);
-            break;
-        }
-        if (fill >= UI_TG_FULL && k >= UI_TG_PAGE_MIN) {
+        if (!ui_tg_one_screen(t, k, W, H, tmp, &fill, sp))
+            break;                              /* a tile got too small: keep the last good count */
+        if (k <= UI_TG_PAGE_MIN || fill > best_fill + UI_TG_BETTER || fill >= UI_TG_FULL) {
             page = k;
-            break;
+            best_fill = fill;
         }
+        if (fill >= UI_TG_FULL && k >= UI_TG_PAGE_MIN)
+            break;
     }
     ui_tg_one_screen(t, page, W, H, out, &fill, sp);
     for (i = 0; i < UI_TG_MAX; i++)
@@ -40621,12 +40698,12 @@ static int ui_tg_layout(const double *ratio, int n, double W, double H, int dir,
     for (i = 0; i < page; i++)
         med[i] = out[i].h;
     qsort(med, page, sizeof(*med), ui_tg_dblcmp);
-    ui_tg_rows(rest, m, W, FFMAX(UI_TG_MIN_SHORT, med[page / 2]), H, down);
+    ui_tg_rows(rest, m, W, FFMAX(UI_TG_MIN_SHORT, med[page / 2]), H + UI_TG_GAP, down, 0);
     for (i = 0; i < page; i++)
         med[i] = out[i].w;
     qsort(med, page, sizeof(*med), ui_tg_dblcmp);
     /* columns are rows with x and y swapped and every ratio turned over */
-    ui_tg_rows(turned, m, H, FFMAX(UI_TG_MIN_SHORT, med[page / 2]), W, across);
+    ui_tg_rows(turned, m, H, FFMAX(UI_TG_MIN_SHORT, med[page / 2]), W + UI_TG_GAP, across, 1);
     for (i = 0; i < m; i++) {
         across[i] = (UiTgRect){ across[i].y, across[i].x, across[i].h, across[i].w };
         area_d += down[i].w * down[i].h;
@@ -40644,8 +40721,7 @@ static int ui_tg_layout(const double *ratio, int n, double W, double H, int dir,
 
 /* ----- v109: the tab grid view: every open tab at once (Ctrl+G, or the button left of Theme) ----- */
 #define UI_TG_TOP     54                /* the tab strip and the row with the scroll direction */
-#define UI_TG_EDGE    6
-#define UI_TG_LABEL   20                /* the title under a tile */
+#define UI_TG_EDGE    6                 /* v110b4: UI_TG_LABEL moved up, beside the gap */
 #define UI_TG_EASE    250000.0          /* micro-seconds */
 #define UI_TG_WHEEL   60.0              /* pixels a wheel notch scrolls */
 #define UI_TG_BTN     13                /* half of the close and speaker buttons */
