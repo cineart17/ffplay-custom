@@ -1,0 +1,29 @@
+name: Fedora package
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:44
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the rpm
+        shell: bash
+        run: bash scripts/make-rpm.sh --inside "$(grep -m1 -oE '^## v[0-9]+[a-z0-9]*' CHANGELOG.md | sed 's/^## //')"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffplay-custom-rpm
+          path: dist/*.rpm
+          if-no-files-found: error
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        fedora: [44, 45]
+    container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffplay-custom-rpm
+      - name: Install it and start it
+        run: dnf -y install ./ffplay-custom-*.rpm && ffplay-custom -version
