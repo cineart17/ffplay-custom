@@ -476,27 +476,15 @@
  
  static const struct TextureFormatEntry {
      enum AVPixelFormat format;
-@@ -931,429 +1312,24569 @@
-     return ret;
+@@ -947,413 +1328,24553 @@
+ #endif
  }
  
--static void set_sdl_yuv_conversion_mode(AVFrame *frame)
-+static void set_sdl_yuv_conversion_mode(AVFrame *frame)
-+{
-+#if SDL_VERSION_ATLEAST(2,0,8)
-+    SDL_YUV_CONVERSION_MODE mode = SDL_YUV_CONVERSION_AUTOMATIC;
-+    if (frame && (frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUYV422 || frame->format == AV_PIX_FMT_UYVY422)) {
-+        if (frame->color_range == AVCOL_RANGE_JPEG)
-+            mode = SDL_YUV_CONVERSION_JPEG;
-+        else if (frame->colorspace == AVCOL_SPC_BT709)
-+            mode = SDL_YUV_CONVERSION_BT709;
-+        else if (frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M)
-+            mode = SDL_YUV_CONVERSION_BT601;
-+    }
-+    SDL_SetYUVConversionMode(mode); /* FIXME: no support for linear transfer */
-+#endif
-+}
-+
+-static void video_image_display(VideoState *is)
+-{
+-    Frame *vp;
+-    Frame *sp = NULL;
+-    SDL_Rect rect;
 +static void ui_cover_backdrop(VideoState *is, int flip);
 +static int ui_has_cover(VideoState *is);
 +static void ui_flow_draw(VideoState *is);
@@ -23419,16 +23407,7 @@
 +}
 +
 +static void ui_ly_draw(VideoState *is, int tc, int w, int top, int bottom, double pos, int px)
- {
--#if SDL_VERSION_ATLEAST(2,0,8)
--    SDL_YUV_CONVERSION_MODE mode = SDL_YUV_CONVERSION_AUTOMATIC;
--    if (frame && (frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUYV422 || frame->format == AV_PIX_FMT_UYVY422)) {
--        if (frame->color_range == AVCOL_RANGE_JPEG)
--            mode = SDL_YUV_CONVERSION_JPEG;
--        else if (frame->colorspace == AVCOL_SPC_BT709)
--            mode = SDL_YUV_CONVERSION_BT709;
--        else if (frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M)
--            mode = SDL_YUV_CONVERSION_BT601;
++{
 +    int lh, h = bottom - top, i, cur = -1, first = -1, rows = 0, over = -1;
 +    int64_t now = av_gettime_relative();
 +    double want, max;
@@ -23441,10 +23420,7 @@
 +    if (!cfg_show_lyrics || !ui_ly_n || h < lh * 2) {          /* v100d: Show lyrics off: nothing is drawn */
 +        ui_ly_area.h = 0;
 +        return;
-     }
--    SDL_SetYUVConversionMode(mode); /* FIXME: no support for linear transfer */
--#endif
--}
++    }
 +    if (ui_ly_w != w || ui_ly_px != px || ui_ly_gen != ui_font_gen)
 +        ui_ly_layout(w, px);
 +    if (ui_ly_timed) {
@@ -23489,12 +23465,7 @@
 +        double y = top + i * lh - ui_ly_at, edge = FFMIN(y - top, bottom - y - lh) / lh + 0.7;
 +        int a = !ui_ly_timed ? 185 : ui_lyr[i].line == cur ? 255 : ui_lyr[i].line == over ? 190 : 95;
 +        SDL_Rect r;
- 
--static void video_image_display(VideoState *is)
--{
--    Frame *vp;
--    Frame *sp = NULL;
--    SDL_Rect rect;
++
 +        if (!ui_lyr[i].tex || y < top || y + lh > bottom)
 +            continue;
 +        r = (SDL_Rect){ tc - ui_lyr[i].w / 2, (int)y + (lh - ui_lyr[i].h) / 2, ui_lyr[i].w, ui_lyr[i].h };
@@ -23567,11 +23538,7 @@
 +                   av_clip(H / 36, 15, 30));
 +        return;
 +    }
- 
--    vp = frame_queue_peek_last(&is->pictq);
--    if (is->subtitle_st) {
--        if (frame_queue_nb_remaining(&is->subpq) > 0) {
--            sp = frame_queue_peek(&is->subpq);
++
 +    e = av_dict_get(is->ic->metadata, "title", NULL, 0);
 +    if (e) {                                    /* v100h: the same trimming as the small tiles (the .m stands in for an extension) */
 +        char tt[300];
@@ -23601,18 +23568,7 @@
 +               now - ui_ms_seek_t < 700000 && dur > 0 ? ui_ms_seek_f * dur :
 +               pos - (is->ic->start_time != AV_NOPTS_VALUE ? is->ic->start_time / (double)AV_TIME_BASE : 0),
 +               av_clip(H / 36, 15, 30));
- 
--            if (vp->pts >= sp->pts + ((float) sp->sub.start_display_time / 1000)) {
--                if (!sp->uploaded) {
--                    uint8_t* pixels[4];
--                    int pitch[4];
--                    int i;
--                    if (!sp->width || !sp->height) {
--                        sp->width = vp->width;
--                        sp->height = vp->height;
--                    }
--                    if (realloc_texture(&is->sub_texture, SDL_PIXELFORMAT_ARGB8888, sp->width, sp->height, SDL_BLENDMODE_BLEND, 1) < 0)
--                        return;
++
 +    /* v101l: the card, the disc coming out from behind it, the flat seek line and the waveform */
 +    {
 +        static double ang, keep;
@@ -23640,19 +23596,13 @@
 +        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 +        for (s = 7; s >= 1; s--) {              /* v101m: a soft shadow, then a light shade of the backdrop itself */
 +            SDL_Rect e = { card.x - s * 2, card.y - s * 2 + 6, card.w + s * 4, card.h + s * 4 };
- 
--                    for (i = 0; i < sp->sub.num_rects; i++) {
--                        AVSubtitleRect *sub_rect = sp->sub.rects[i];
++
 +            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 5);
 +            ui_rr_fill(&e, pad + 4 + s * 2);
 +        }
 +        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 22);
 +        ui_rr_fill(&card, pad + 4);
- 
--                        sub_rect->x = av_clip(sub_rect->x, 0, sp->width );
--                        sub_rect->y = av_clip(sub_rect->y, 0, sp->height);
--                        sub_rect->w = av_clip(sub_rect->w, 0, sp->width  - sub_rect->x);
--                        sub_rect->h = av_clip(sub_rect->h, 0, sp->height - sub_rect->y);
++
 +        /* where the song is: never back to the start while the clock is still finding a seek */
 +        if (kpath != path) {
 +            kpath = path;
@@ -23735,22 +23685,7 @@
 +            ui_ms_bt[3].w = ui_ms_bt[4].w = 0;
 +            ui_ms_u = 0.0;
 +        }
- 
--                        is->sub_convert_ctx = sws_getCachedContext(is->sub_convert_ctx,
--                            sub_rect->w, sub_rect->h, AV_PIX_FMT_PAL8,
--                            sub_rect->w, sub_rect->h, AV_PIX_FMT_BGRA,
--                            0, NULL, NULL, NULL);
--                        if (!is->sub_convert_ctx) {
--                            av_log(NULL, AV_LOG_FATAL, "Cannot initialize the conversion context\n");
--                            return;
--                        }
--                        if (!SDL_LockTexture(is->sub_texture, (SDL_Rect *)sub_rect, (void **)pixels, pitch)) {
--                            sws_scale(is->sub_convert_ctx, (const uint8_t * const *)sub_rect->data, sub_rect->linesize,
--                                      0, sub_rect->h, pixels, pitch);
--                            SDL_UnlockTexture(is->sub_texture);
--                        }
--                    }
--                    sp->uploaded = 1;
++
 +        hov = ui_hov_x >= 0 && (ui_ms_in(&ui_ms_bt[3], ui_hov_x, ui_hov_y) ||
 +                                (ui_ms_u > 0.5 && ui_ms_in(&ui_ms_vl, ui_hov_x, ui_hov_y)));
 +        if (!ui_ms_tile && last_vol >= 0 && vol != last_vol)
@@ -23782,10 +23717,25 @@
 +            else
 +                ui_shuffle_icon_sz(shuf_x, by, isz, 235, 235, 235, sa * (hot ? 220 : 150) / 255);
 +        }
-+
+ 
+-    vp = frame_queue_peek_last(&is->pictq);
+-    if (is->subtitle_st) {
+-        if (frame_queue_nb_remaining(&is->subpq) > 0) {
+-            sp = frame_queue_peek(&is->subpq);
 +        {                                               /* repeat: off, all (lit), one (lit, with the small 1) */
 +            int hot = ui_hov_x >= 0 && ui_ms_in(&ui_ms_bt[6], ui_hov_x, ui_hov_y);
-+
+ 
+-            if (vp->pts >= sp->pts + ((float) sp->sub.start_display_time / 1000)) {
+-                if (!sp->uploaded) {
+-                    uint8_t* pixels[4];
+-                    int pitch[4];
+-                    int i;
+-                    if (!sp->width || !sp->height) {
+-                        sp->width = vp->width;
+-                        sp->height = vp->height;
+-                    }
+-                    if (realloc_texture(&is->sub_texture, SDL_PIXELFORMAT_ARGB8888, sp->width, sp->height, SDL_BLENDMODE_BLEND, 1) < 0)
+-                        return;
 +            if (few)
 +                ;
 +            else if (q_repeat)
@@ -23794,15 +23744,36 @@
 +            else
 +                ui_repeat_icon_sz(rep_x, by, isz, 0, 235, 235, 235, hot ? 220 : 150);
 +        }
-+
+ 
+-                    for (i = 0; i < sp->sub.num_rects; i++) {
+-                        AVSubtitleRect *sub_rect = sp->sub.rects[i];
 +        /* v101x: previous, play / pause and next, with the smooth icons (white, as before) */
 +        ui_icon(UI_IC_T_PREV, prev_x - tsz / 2, by, tsz, 255, 255, 255, 255);
 +        ui_icon(is->paused ? UI_IC_T_PLAY : UI_IC_T_PAUSE, mid_x - psz / 2, by, psz, 255, 255, 255, 255);
 +        ui_icon(UI_IC_T_NEXT, next_x - tsz / 2, by, tsz, 255, 255, 255, 255);
-+
+ 
+-                        sub_rect->x = av_clip(sub_rect->x, 0, sp->width );
+-                        sub_rect->y = av_clip(sub_rect->y, 0, sp->height);
+-                        sub_rect->w = av_clip(sub_rect->w, 0, sp->width  - sub_rect->x);
+-                        sub_rect->h = av_clip(sub_rect->h, 0, sp->height - sub_rect->y);
 +        if (few < 2)
 +            ui_vol_anim(spk, by, 1.1 * k, ui_vol_frac(vol), 255);
-+
+ 
+-                        is->sub_convert_ctx = sws_getCachedContext(is->sub_convert_ctx,
+-                            sub_rect->w, sub_rect->h, AV_PIX_FMT_PAL8,
+-                            sub_rect->w, sub_rect->h, AV_PIX_FMT_BGRA,
+-                            0, NULL, NULL, NULL);
+-                        if (!is->sub_convert_ctx) {
+-                            av_log(NULL, AV_LOG_FATAL, "Cannot initialize the conversion context\n");
+-                            return;
+-                        }
+-                        if (!SDL_LockTexture(is->sub_texture, (SDL_Rect *)sub_rect, (void **)pixels, pitch)) {
+-                            sws_scale(is->sub_convert_ctx, (const uint8_t * const *)sub_rect->data, sub_rect->linesize,
+-                                      0, sub_rect->h, pixels, pitch);
+-                            SDL_UnlockTexture(is->sub_texture);
+-                        }
+-                    }
+-                    sp->uploaded = 1;
 +        if (few < 2 && ui_ms_vl.w > 16)
 +            ui_ms_volbar(ui_ms_vl.x + 8, by, ui_ms_vl.w - 16, ui_ms_vw, vh, ui_vol_frac(vol));
 +
@@ -24114,12 +24085,12 @@
 -    int ch, channels, h, h2;
 -    int64_t time_diff;
 -    int rdft_bits, nb_freq;
-+    int x, y, i;
- 
+-
 -    for (rdft_bits = 1; (1 << rdft_bits) < 2 * s->height; rdft_bits++)
 -        ;
 -    nb_freq = 1 << (rdft_bits - 1);
--
++    int x, y, i;
+ 
 -    /* compute display index : center on currently output samples */
 -    channels = s->audio_tgt.ch_layout.nb_channels;
 -    nb_display_channels = channels;
@@ -25201,9 +25172,7 @@
 +static int ui_ctrl_click(VideoState *is, int x)
  {
 -    int w,h;
-+    UiBarPl pl[UI_BAR_MAXEL];
-+    int n, i, x0 = ui_sf_lift_px ? ui_sf_box.x : 0, x1 = ui_sf_lift_px ? ui_sf_box.x + ui_sf_box.w : is->width;
- 
+-
 -    w = screen_width ? screen_width : default_width;
 -    h = screen_height ? screen_height : default_height;
 -
@@ -25216,7 +25185,9 @@
 -    if (is_full_screen)
 -        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 -    SDL_ShowWindow(window);
--
++    UiBarPl pl[UI_BAR_MAXEL];
++    int n, i, x0 = ui_sf_lift_px ? ui_sf_box.x : 0, x1 = ui_sf_lift_px ? ui_sf_box.x + ui_sf_box.w : is->width;
+ 
 -    is->width  = w;
 -    is->height = h;
 +    n = ui_bar_place(is, x0, x1, pl);
@@ -34954,7 +34925,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +37025,6785 @@
+@@ -3266,6 +37025,6929 @@
  }
  
  /* handle an event sent by the GUI */
@@ -39079,8 +39050,6 @@
 +#define UI_TG_GRIP    6                 /* half the width that takes hold of a divider */
 +static struct { int on, slot, ax, ay; double w, h; } ui_tg_pin;     /* v110e: the tile that was resized; ax, ay = right, bottom */
 +static struct { int n, slot[2], edges[2]; double w, h; } ui_tg_rz;  /* the tiles whose edge is held */
-+#define UI_TG_EDGE_IN   8
-+#define UI_TG_EDGE_OUT  6
 +static struct { int kind, moved, slot, cut, x0, y0, dx, dy; int64_t swapped;
 +                int c[2], cur; double line[2]; } ui_tg_drag;    /* kind 1 = tile, 2 = divider, 3 = corner */
 +static SDL_Rect ui_tg_pics[UI_TG_MAX];          /* v110b2: where each tile's picture is, by place */
@@ -39292,103 +39261,251 @@
 +    return used;
 +}
 +
-+/* the tile edges under the mouse (1 left, 2 right, 4 top, 8 bottom); fills up to two tiles. Returns the cursor, 0 = none */
++/* v110k: the resize grips are inside each tile, on what is seen: four edges and four corners.
++   Edges: 1 left, 2 right, 4 top, 8 bottom. Returns the cursor, 0 = none */
++#define UI_TG_EDGE_IN   8               /* how deep an edge's grip goes into the tile */
++#define UI_TG_CORNER    16              /* and a corner's */
 +static int ui_tg_edge_at(int x, int y, int slot[2], int edges[2], int *count)
 +{
-+    double px = x - UI_TG_EDGE + (ui_tg_used == 2 ? ui_tg_shown : 0), py = y - UI_TG_TOP + (ui_tg_used == 1 ? ui_tg_shown : 0);
-+    int i, n = 0, e0 = 0;
++    int i, e;
 +
++    if (count)
++        *count = 0;
 +    if (y < UI_TG_TOP || ui_tg_focus_on())
 +        return 0;
-+    for (i = 0; i < ui_tg_last.n && n < 2; i++) {
-+        const UiTgRect *o = &ui_tg_last.out[i];
-+        double l = px - o->x, r = o->x + o->w - px, t = py - o->y, b = o->y + o->h - py;
-+        int e = 0;
++    for (i = 0; i < ui_tg_last.n; i++) {
++        const SDL_Rect *p = &ui_tg_pics[i];
++        int l = x - p->x, r = p->x + p->w - x, t = y - p->y, b = p->y + p->h + UI_TG_LABEL - y;
 +
-+        if (ui_tg_last.slot[i] < 0 || l < -UI_TG_EDGE_OUT || r < -UI_TG_EDGE_OUT || t < -UI_TG_EDGE_OUT || b < -UI_TG_EDGE_OUT)
-+            continue;
-+        if (l <= UI_TG_EDGE_IN)
-+            e |= 1;
-+        else if (r <= UI_TG_EDGE_IN)
-+            e |= 2;
-+        if (t <= UI_TG_EDGE_IN)
-+            e |= 4;
-+        else if (b <= UI_TG_EDGE_IN)
-+            e |= 8;
++        if (ui_tg_last.slot[i] < 0 || p->w <= 0 || l < 0 || r < 0 || t < 0 || b < 0)
++            continue;                               /* not on this tile: the gaps do nothing */
++        e = 0;
++        if (FFMIN(l, r) <= UI_TG_CORNER && FFMIN(t, b) <= UI_TG_CORNER)
++            e = (l < r ? 1 : 2) | (t < b ? 4 : 8);
++        else if (FFMIN(l, r) <= UI_TG_EDGE_IN)
++            e = l < r ? 1 : 2;
++        else if (FFMIN(t, b) <= UI_TG_EDGE_IN)
++            e = t < b ? 4 : 8;
 +        if (!e)
-+            continue;
-+        if (!n)
-+            e0 = e;
++            return 0;
 +        if (slot) {
-+            slot[n] = ui_tg_last.slot[i];
-+            edges[n] = e;
++            slot[0] = ui_tg_last.slot[i];
++            edges[0] = e;
 +        }
-+        n++;
++        if (count)
++            *count = 1;
++        if ((e & 3) && (e & 12))
++            return e == 5 || e == 10 ? 3 : 4;
++        return e & 3 ? 1 : 2;
 +    }
-+    if (count)
-+        *count = n;
-+    if (!n)
-+        return 0;
-+    if ((e0 & 3) && (e0 & 12))
-+        return e0 == 5 || e0 == 10 ? 3 : 4;
-+    return e0 & 3 ? 1 : 2;
++    return 0;
 +}
 +
-+/* the held edge has moved by dx, dy */
++#define UI_TG_RZ_W      240.0           /* a neighbour is not squeezed below this */
++#define UI_TG_RZ_H      135.0
++static UiTgRect ui_tg_rz_start[UI_TG_MAX];      /* the tiles as they were when the edge was taken */
++static double ui_tg_want_w, ui_tg_want_h;       /* the size asked for, even past what fits */
++
++/* do two tiles share some height? */
++static int ui_tg_beside(const UiTgRect *a, const UiTgRect *b)
++{
++    return a->y < b->y + b->h - .5 && b->y < a->y + a->h - .5;
++}
++
++/* move the RIGHT edge of tile i by d. Tiles sharing that line move with it, tiles in the way give up room.
++   Nothing can end up overlapping. Returns 0 if this is the outer edge, with nothing to move against. */
++static int ui_tg_move_right(UiTgRect *t, int n, int i, double d, double max_x, double min_w)
++{
++    int A[UI_TG_MAX] = { 0 }, B[UI_TG_MAX] = { 0 };     /* A ends at the line, B starts after it */
++    int a, b, more = 1, beyond = 0, any_b = 0;
++
++    A[i] = 1;
++    while (more) {
++        more = 0;
++        for (a = 0; a < n; a++)
++            for (b = 0; b < n; b++) {
++                double gap = t[b].x - (t[a].x + t[a].w);
++
++                if (a == b || fabs(gap - UI_TG_GAP) > 2 || !ui_tg_beside(&t[a], &t[b]))
++                    continue;
++                if (A[a] && !B[b])
++                    B[b] = more = 1;
++                if (B[b] && !A[a])
++                    A[a] = more = 1;
++            }
++    }
++    for (b = 0; b < n; b++) {
++        any_b |= B[b];
++        beyond |= b != i && ui_tg_beside(&t[i], &t[b]) && t[b].x >= t[i].x + t[i].w - .5;
++    }
++    if (!any_b && !beyond && t[i].x + t[i].w >= max_x - 2)
++        return 0;
++
++    /* how far may the line go? */
++    for (a = 0; a < n; a++) {
++        double right = t[a].x + t[a].w;
++
++        if (B[a] && d > 0)                      /* B shrinks */
++            d = FFMIN(d, t[a].w - FFMIN(t[a].w, min_w));
++        if (!A[a])
++            continue;
++        if (d < 0)                              /* A shrinks */
++            d = FFMAX(d, FFMIN(t[a].w, min_w) - t[a].w);
++        else
++            d = FFMIN(d, FFMAX(max_x - right, 0));
++        for (b = 0; d > 0 && b < n; b++)        /* a tile further along, in the way */
++            if (!A[b] && !B[b] && ui_tg_beside(&t[a], &t[b]) && t[b].x >= right - .5)
++                d = FFMIN(d, FFMAX(t[b].x + t[b].w - FFMIN(t[b].w, min_w) - UI_TG_GAP - right, 0));
++    }
++    for (b = 0; d < 0 && b < n; b++)            /* B grows back: a tile further back, in the way */
++        for (a = 0; B[b] && a < n; a++)
++            if (!A[a] && !B[a] && ui_tg_beside(&t[a], &t[b]) && t[a].x + t[a].w <= t[b].x + .5)
++                d = FFMAX(d, FFMIN(t[a].x + FFMIN(t[a].w, min_w) + UI_TG_GAP - t[b].x, 0));
++
++    for (a = 0; a < n; a++) {
++        if (A[a])
++            t[a].w += d;
++        if (B[a]) {
++            t[a].x += d;
++            t[a].w -= d;
++        }
++    }
++    for (a = 0; a < n; a++)                     /* push whatever is now in the way */
++        for (b = 0; b < n; b++) {
++            double edge;
++
++            if (A[b] || B[b] || !ui_tg_beside(&t[a], &t[b]))
++                continue;
++            if (A[a] && d > 0 && t[b].x >= t[a].x + t[a].w - d - .5) {
++                edge = t[a].x + t[a].w + UI_TG_GAP;
++                if (t[b].x < edge) {
++                    t[b].w -= edge - t[b].x;
++                    t[b].x = edge;
++                }
++            }
++            if (B[a] && d < 0 && t[b].x + t[b].w <= t[a].x - d + .5)
++                t[b].w = FFMIN(t[b].w, t[a].x - UI_TG_GAP - t[b].x);
++        }
++    return 1;
++}
++
++/* flip the tiles so that any edge can be moved as a right edge: bit 1 = swap x and y, bit 2 = mirror */
++static void ui_tg_flip(UiTgRect *t, int n, int how, int back)
++{
++    int i, k;
++
++    for (i = 0; i < n; i++)
++        for (k = 0; k < 2; k++) {
++            int step = back ? 1 - k : k;
++
++            if (step == 0 && (how & 1))
++                t[i] = (UiTgRect){ t[i].y, t[i].x, t[i].h, t[i].w };
++            if (step == 1 && (how & 2))
++                t[i].x = -(t[i].x + t[i].w);
++        }
++}
++
++/* one edge of tile i moves outwards by d (negative = inwards). bw, bh = the grid's size */
++static void ui_tg_move_edge(UiTgRect *t, int n, int i, int edge, double d, double bw, double bh)
++{
++    int how = (edge & 12 ? 1 : 0) | (edge & 5 ? 2 : 0);     /* top and bottom swap; left and top mirror */
++    double max_x = (how & 2) ? 0 : (how & 1) ? bh : bw;
++    double min_w = (how & 1) ? UI_TG_RZ_H : UI_TG_RZ_W;
++
++    ui_tg_flip(t, n, how, 0);
++    if (ui_tg_move_right(t, n, i, d, max_x, min_w))
++        ui_tg_flip(t, n, how, 1);
++    else {                                      /* the window's edge: resize from the other side instead */
++        ui_tg_flip(t, n, how, 1);
++        how ^= 2;
++        max_x = (how & 2) ? 0 : (how & 1) ? bh : bw;
++        ui_tg_flip(t, n, how, 0);
++        ui_tg_move_right(t, n, i, d, max_x, min_w);
++        ui_tg_flip(t, n, how, 1);
++    }
++}
++
++/* the held edge has moved by dx, dy: always worked out from where the drag began */
 +static void ui_tg_resize(int dx, int dy)
 +{
-+    int k = 0, i, e, horiz;
-+    double w, h, r = 0, mw, mh, W = ui_tg_last.w, H = ui_tg_last.h, gw, gh;
-+    const UiTgRect *o = NULL;
++    int i, n = ui_tg_last.n, e;
++    double bw = ui_tg_last.w, bh = ui_tg_last.h, gw, gh;
 +
 +    if (!ui_tg_rz.n)
 +        return;
-+    if (ui_tg_rz.w <= 0) {                          /* first movement: of two neighbours, take the one being enlarged */
-+        for (i = 0; i < ui_tg_rz.n; i++) {
-+            e = ui_tg_rz.edges[i];
-+            if (((e & 2) && dx > 0) || ((e & 1) && dx < 0) || ((e & 8) && dy > 0) || ((e & 4) && dy < 0)) {
-+                k = i;
-+                break;
-+            }
-+        }
-+        ui_tg_rz.slot[0] = ui_tg_rz.slot[k];
-+        ui_tg_rz.edges[0] = ui_tg_rz.edges[k];
-+    }
-+    for (i = 0; i < ui_tg_last.n; i++)
-+        if (ui_tg_last.slot[i] == ui_tg_rz.slot[0]) {
-+            o = &ui_tg_last.out[i];
-+            r = ui_tg_last.ratio[i];
-+        }
-+    if (!o)
++    for (i = 0; i < n && ui_tg_last.slot[i] != ui_tg_rz.slot[0]; i++)
++        ;
++    if (i == n)
 +        return;
-+    if (ui_tg_rz.w <= 0) {
-+        ui_tg_rz.w = o->w;
-+        ui_tg_rz.h = o->h;
-+        ui_tg_pin.ax = o->x + o->w / 2 > W / 2;
-+        ui_tg_pin.ay = o->y + o->h / 2 > H / 2 && o->y + o->h <= H + 1;
++    for (e = 0; e < n; e++) {                   /* rows or columns past the window make the grid longer */
++        bw = FFMAX(bw, ui_tg_rz_start[e].x + ui_tg_rz_start[e].w);
++        bh = FFMAX(bh, ui_tg_rz_start[e].y + ui_tg_rz_start[e].h);
 +    }
 +    e = ui_tg_rz.edges[0];
 +    gw = (e & 2) ? dx : (e & 1) ? -dx : 0;
 +    gh = (e & 8) ? dy : (e & 4) ? -dy : 0;
-+    w = ui_tg_rz.w + gw;
-+    h = ui_tg_rz.h + gh;
-+    ui_tg_min(r, &mw, &mh);
-+    if (r > 0) {                                    /* a video keeps its shape: no bars */
-+        horiz = (e & 3) && (!(e & 12) || fabs(gw / ui_tg_rz.w) >= fabs(gh / ui_tg_rz.h));
-+        if (!horiz)
-+            w = (h - UI_TG_LABEL) * r;
-+        w = FFMAX3(w, mw, (mh * 0.8 - UI_TG_LABEL) * r);
-+        w = FFMIN3(w, W, (H - UI_TG_LABEL) * r);
-+        h = w / r + UI_TG_LABEL;
-+    } else {
-+        w = av_clipd(w, mw, W);
-+        h = av_clipd(h, mh, H);
++    ui_tg_want_w = ui_tg_rz_start[i].w + gw;
++    ui_tg_want_h = ui_tg_rz_start[i].h + gh;
++    memcpy(ui_tg_last.out, ui_tg_rz_start, n * sizeof(*ui_tg_rz_start));
++    if (e & 3)
++        ui_tg_move_edge(ui_tg_last.out, n, i, e & 3, gw, bw, bh);
++    if (e & 12)
++        ui_tg_move_edge(ui_tg_last.out, n, i, e & 12, gh, bw, bh);
++}
++
++/* how much of the window the pictures really cover, each keeping its shape */
++static double ui_tg_covered(const UiTgRect *t, const double *ratio, int n, double W, double H)
++{
++    double area = 0;
++    int i;
++
++    for (i = 0; i < n; i++) {
++        double w = FFMIN(t[i].x + t[i].w, W) - t[i].x, h = FFMIN(t[i].y + t[i].h, H) - t[i].y;
++
++        if (w <= 0 || h <= UI_TG_LABEL)
++            continue;
++        if (ratio[i] > 0) {
++            double pw = FFMIN(w, (h - UI_TG_LABEL) * ratio[i]);
++
++            area += pw * (pw / ratio[i] + UI_TG_LABEL);
++        } else
++            area += w * h;
 +    }
-+    ui_tg_pin.on = 1;
++    return area / (W * H);
++}
++
++/* the edge was let go. Keep what was made, unless tiling again fills clearly more,
++   or the tile was pulled further than its neighbours could give way (they then scroll). */
++static void ui_tg_release(void)
++{
++    UiTgRect tiled[UI_TG_MAX], *o;
++    double r, W = ui_tg_last.w, H = ui_tg_last.h, w, h;
++    int i, n = ui_tg_last.n, used, blocked;
++
++    for (i = 0; i < n && ui_tg_last.slot[i] != ui_tg_rz.slot[0]; i++)
++        ;
++    if (i == n)
++        return;
++    o = &ui_tg_last.out[i];
++    r = ui_tg_last.ratio[i];
++    blocked = ui_tg_want_w > o->w + 40 || ui_tg_want_h > o->h + 40;
++    w = blocked ? FFMAX(ui_tg_want_w, o->w) : o->w;
++    h = blocked ? FFMAX(ui_tg_want_h, o->h) : o->h;
++    if (r > 0 && fabs(h - ui_tg_rz_start[i].h) > fabs(w - ui_tg_rz_start[i].w))
++        w = FFMAX((h - UI_TG_LABEL) * r, 1);    /* mostly pulled up or down: the height decides */
++    ui_tg_pin.on = 1;                           /* remembered for a window change or a new tab */
 +    ui_tg_pin.slot = ui_tg_rz.slot[0];
 +    ui_tg_pin.w = w;
 +    ui_tg_pin.h = h;
-+    ui_tg_dirty = 1;
++    ui_tg_pin.ax = o->x + o->w / 2 > W / 2;
++    ui_tg_pin.ay = o->y + o->h / 2 > H / 2 && o->y + o->h <= H + 1;
++    used = ui_tg_settle(ui_tg_last.ratio, n, i, W, H, ui_tg_last.dir, tiled);
++    if (blocked || ui_tg_covered(tiled, ui_tg_last.ratio, n, W, H) >
++                   ui_tg_covered(ui_tg_last.out, ui_tg_last.ratio, n, W, H) + 0.08) {
++        memcpy(ui_tg_last.out, tiled, n * sizeof(*tiled));
++        ui_tg_last.used = used;
++        ui_tg_scroll = 0;
++    }
 +}
 +
 +static void ui_tg_reorder(int slot, int onto)  /* slot takes the place of onto, the rest move over */
@@ -40014,9 +40131,8 @@
 +        for (i = 0; i < n && !(ui_tg_pin.on && slot[i] == ui_tg_pin.slot); i++)
 +            ;
 +        if (i < n) {
-+            ui_tg_last.used = ui_tg_drag.kind == 2 && ui_tg_drag.moved      /* v110j */
-+                ? ui_tg_pinned(ratio, n, i, area.w, area.h, ui_tg_last.out)
-+                : ui_tg_settle(ratio, n, i, area.w, area.h, dir, ui_tg_last.out);
++            ui_tg_drag_end();                   /* v110k: the tiles changed under a held edge */
++            ui_tg_last.used = ui_tg_settle(ratio, n, i, area.w, area.h, dir, ui_tg_last.out);
 +            ui_tg_last.first = n;
 +        } else
 +            ui_tg_last.used = ui_tg_layout(ratio, n, area.w, area.h, dir, ui_tg_last.out, &ui_tg_last.first,
@@ -40068,7 +40184,7 @@
 +        UiTgRect q;
 +        SDL_Rect tile;
 +
-+        if (ui_tg_drag.kind == 2 && slot[i] == ui_tg_rz.slot[0]) {     /* the held tile follows at once, the rest ease */
++        if (ui_tg_drag.kind == 2 && ui_tg_drag.moved) {     /* v110k: every tile follows at once, so none overlap */
 +            ui_tg_an[key].from = ui_tg_an[key].to = ui_tg_an[key].now = ui_tg_last.out[i];
 +            ui_tg_an[key].live = 1;
 +        }
@@ -40383,10 +40499,8 @@
 +            } else if (up) {
 +                int slot = ui_tg_drag.slot, click = ui_tg_drag.kind == 1 && !ui_tg_drag.moved;
 +
-+                if (ui_tg_drag.kind == 2 && ui_tg_drag.moved) {     /* v110j: let go of an edge: tile again */
-+                    ui_tg_dirty = 1;
-+                    ui_tg_scroll = 0;       /* the resized tile is on the first screen */
-+                }
++                if (ui_tg_drag.kind == 2 && ui_tg_drag.moved)       /* v110k */
++                    ui_tg_release();
 +                ui_tg_drag_end();
 +                for (i = 0; click && i < ui_tg_nhit; i++)
 +                    if (ui_tg_hit[i].slot == slot && SDL_PointInRect(&p, &ui_tg_hit[i].tile)) {
@@ -40462,6 +40576,7 @@
 +                ui_tg_drag.slot = -1;
 +                ui_tg_drag.x0 = p.x;
 +                ui_tg_drag.y0 = p.y;
++                memcpy(ui_tg_rz_start, ui_tg_last.out, sizeof(ui_tg_rz_start));     /* v110k */
 +            }
 +        } else if (p.y >= UI_TG_TOP) {
 +            for (i = 0; i < ui_tg_nhit; i++) {
@@ -41740,7 +41855,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +43812,132 @@
+@@ -3274,86 +43956,132 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -41923,7 +42038,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +43954,86 @@
+@@ -3370,40 +44098,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -42022,7 +42137,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +44070,23 @@
+@@ -3440,9 +44214,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -42046,7 +42161,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +44096,32 @@
+@@ -3452,9 +44240,32 @@
              }
              break;
          case SDL_QUIT:
@@ -42080,7 +42195,7 @@
          default:
              break;
          }
-@@ -3524,17 +44191,70 @@
+@@ -3524,17 +44335,70 @@
      return 0;
  }
  
@@ -42158,7 +42273,7 @@
  
      return 0;
  }
-@@ -3678,13 +44398,7 @@
+@@ -3678,13 +44542,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -42173,7 +42288,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +44414,35 @@
+@@ -3700,13 +44558,35 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -42210,7 +42325,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +44453,158 @@
+@@ -3717,40 +44597,158 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif

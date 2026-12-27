@@ -1,5 +1,9 @@
 # Changelog
 
+## v110k
+- Tab grid: every tile has its own resize grips, inside its four edges and four corners. The gaps do nothing.
+- Neighbours resize live and never overlap. On release the grid only tiles again if that fills clearly more.
+
 ## v110j
 - Tab grid: letting go of a resized tile tiles the grid again. The other tabs use all the free space around it.
 - The resized tile may give way by up to 12% to close gaps. Tabs that no longer fit comfortably scroll.
