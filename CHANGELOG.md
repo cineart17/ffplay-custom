@@ -1,5 +1,8 @@
 # Changelog
 
+## v110u
+- Trial on the queue: it scrolls smoothly in part-rows, with a gentler bounce at the ends.
+
 ## v110t
 
 - install.sh writes the app-menu launcher once; the tools for drives and Show in Files are now listed as dependencies.

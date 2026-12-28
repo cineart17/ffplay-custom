@@ -1372,10 +1372,16 @@ enum { UI_RB_PAGE, UI_RB_PICK, UI_RB_TREE, UI_RB_MENU, UI_RB_PB, UI_RB_Q, UI_RB_
 static struct { double raw, x, v; int64_t hit, step; } ui_rb[UI_RB_N];
 static double ui_rb_pg, ui_rb_pk, ui_rb_tr;     /* real positions while a page is drawn stretched; the tree's stretch */
 
+#define UI_RB_ROOM_Q 120.0      /* v110u: the queue stretches less than the others (tune here) */
+static double ui_rb_room(int k)
+{
+    return k == UI_RB_Q ? UI_RB_ROOM_Q : UI_RB_ROOM;
+}
+
 static void ui_rb_set(int k, double raw)
 {
     ui_rb[k].raw = av_clipd(raw, -500.0, 500.0);
-    ui_rb[k].x = ui_rb[k].raw * UI_RB_GIVE * UI_RB_ROOM / (UI_RB_ROOM + UI_RB_GIVE * fabs(ui_rb[k].raw));
+    ui_rb[k].x = ui_rb[k].raw * UI_RB_GIVE * ui_rb_room(k) / (ui_rb_room(k) + UI_RB_GIVE * fabs(ui_rb[k].raw));
     ui_rb[k].v = 0.0;
     ui_rb[k].hit = ui_rb[k].step = av_gettime_relative();
 }
@@ -1422,7 +1428,7 @@ static double ui_rb_get(int k)
         e = exp(-UI_RB_SPRING * dt);
         ui_rb[k].x = (ui_rb[k].x + b * dt) * e;
         ui_rb[k].v = (ui_rb[k].v - UI_RB_SPRING * b * dt) * e;
-        ui_rb[k].raw = ui_rb[k].x * UI_RB_ROOM / (UI_RB_GIVE * (UI_RB_ROOM - fabs(ui_rb[k].x)));
+        ui_rb[k].raw = ui_rb[k].x * ui_rb_room(k) / (UI_RB_GIVE * (ui_rb_room(k) - fabs(ui_rb[k].x)));
         if (fabs(ui_rb[k].x) < 0.6 && fabs(ui_rb[k].v) < 30.0)
             ui_rb[k].raw = ui_rb[k].x = ui_rb[k].v = 0.0;
     }
@@ -5047,6 +5053,20 @@ static int ui_q_open = 0;       /* 1 while the queue panel is showing beside the
 static int ui_q_scroll = 0;     /* first queue item shown in the panel */
 static double ui_q_off = 0.0;   /* rows the list is still sliding after a scroll, so it glides instead of jumping */
 static int ui_q_last_scroll = -1;
+static double ui_q_pos = 0.0, ui_q_tgt = 0.0;   /* v110u: in rows, with fractions: where the list is, and where it is going */
+
+/* v110u: if something else moved the list (opening it, dragging an item), start again from there */
+static void ui_q_sync(void)
+{
+    if ((int)floor(ui_q_pos) != ui_q_scroll)
+        ui_q_pos = ui_q_tgt = ui_q_scroll;
+}
+
+/* v110u: the part of a row the list is scrolled past ui_q_scroll (0 to 1) */
+static double ui_q_frac(void)
+{
+    return (int)floor(ui_q_pos) == ui_q_scroll ? ui_q_pos - ui_q_scroll : 0.0;
+}
 static int64_t ui_q_off_t = 0;
 static int ui_q_drag = -1;      /* queue item being dragged (-1 = none) */
 static int ui_q_press = -1;     /* v37: a row the mouse went down on: a click plays it, a drag moves it */
@@ -12785,7 +12805,7 @@ static const int ui_xf_vals[7] = { 0, 1, 2, 3, 5, 8, 10 };
 static int ui_q_drop(int wh, const SDL_Rect *p)
 {
     int top = p->y + UI_Q_PAD + UI_Q_HEAD;
-    int slot = av_clip((ui_q_drag_y - top) / UI_Q_ROW, 0, ui_q_visible(wh) - 1);
+    int slot = av_clip((int)((ui_q_drag_y - top + ui_q_frac() * UI_Q_ROW) / UI_Q_ROW), 0, ui_q_visible(wh) - (ui_q_frac() > 0.0 ? 0 : 1));    /* v110u */
 
     return av_clip(ui_q_scroll + slot, 0, FFMAX(q_count - 1, 0));
 }
@@ -12836,7 +12856,8 @@ static int ui_q_hit(const SDL_Rect *p, int wh, int x, int y, int *item)
         *item = slot;
         return UI_Q_OPT;
     }
-    if (slot >= ui_q_visible(wh) || ui_q_scroll + slot >= q_count)
+    slot = (int)((y - top + ui_q_frac() * UI_Q_ROW) / UI_Q_ROW);      /* v110u: the rows are shifted by the part-row */
+    if (ui_q_scroll + slot >= q_count)
         return UI_Q_NONE;
     if (ui_q_drag >= 0)
         drop = ui_q_drop(wh, p);
@@ -13232,6 +13253,12 @@ static void ui_q_draw(int ww, int wh)
         if (fabs(ui_q_off) < 0.01)
             ui_q_off = 0.0;
         ui_q_off_t = now;
+        ui_q_sync();                    /* v110u: ease towards where the wheel asked for */
+        ui_q_tgt = av_clipd(ui_q_tgt, 0.0, FFMAX(q_count - vis, 0));
+        ui_q_pos += (ui_q_tgt - ui_q_pos) * (1.0 - exp(-ddt / 0.06));
+        if (fabs(ui_q_tgt - ui_q_pos) < 0.01)
+            ui_q_pos = ui_q_tgt;
+        ui_q_scroll = ui_q_last_scroll = (int)floor(ui_q_pos);
     }
     if (ui_q_drag >= 0)
         drop = ui_q_drop(wh, &p);
@@ -13286,7 +13313,7 @@ static void ui_q_draw(int ww, int wh)
         if (ui_q_scroll + i < 0)
             continue;
         item = ui_q_slot_item(ui_q_scroll + i, drop);
-        cy = top + (int)((i + ui_q_off) * UI_Q_ROW - ui_rb_get(UI_RB_Q)) + UI_Q_ROW / 2;    /* v105l */
+        cy = top + (int)((i + ui_q_off - ui_q_frac()) * UI_Q_ROW - ui_rb_get(UI_RB_Q)) + UI_Q_ROW / 2;    /* v110u */
         ui_fade = ui_cascade(FFMAX(i, 0) + 1);
         lit = ui_q_drag < 0 && item == ui_q_hover_idx &&
               (hk == UI_Q_ITEM || hk == UI_Q_DOT || hk == UI_Q_DEL);
@@ -17692,11 +17719,21 @@ static int ui_queue_wheel(SDL_Event *ev)
         ui_menu_scroll = lround(ui_rb_scroll(UI_RB_MENU, ui_menu_scroll, -ev->wheel.y * 32.0, ui_menu_max));     /* v103s: a short window */
         return 1;
     }
-    if (!ui_q_open || (!ui_idle && !ui_menu_open) || ui_prefs_open || !ev->wheel.y)
-        return 0;
-    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
-    ui_q_scroll = lround(ui_rb_scroll(UI_RB_Q, ui_q_scroll * (double)UI_Q_ROW, -ev->wheel.y * (double)UI_Q_ROW,     /* v105l */
-                                      (q_count - ui_q_visible(wh)) * (double)UI_Q_ROW) / UI_Q_ROW);
+    {
+        double dy = ev->wheel.y;                /* v110u: the fine value, where SDL has it */
+
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+        dy = ev->wheel.preciseY;
+#endif
+        if (!ui_q_open || (!ui_idle && !ui_menu_open) || ui_prefs_open || dy == 0.0)
+            return 0;
+        if (SDL_getenv("UI_SCROLL_LOG"))        /* v110u: shows what the touchpad sends */
+            av_log(NULL, AV_LOG_INFO, "queue scroll: %.3f\n", dy);
+        SDL_GetWindowSize(cur_tab->window, &ww, &wh);
+        ui_q_sync();
+        ui_q_tgt = ui_rb_scroll(UI_RB_Q, ui_q_tgt * UI_Q_ROW, -dy * UI_Q_ROW,
+                                (q_count - ui_q_visible(wh)) * (double)UI_Q_ROW) / UI_Q_ROW;
+    }
     return 1;
 }
 
@@ -17723,7 +17760,7 @@ static void ui_menu_tick(VideoState *is)
     }
     if (ui_flow_wants_redraw(is))
         is->force_refresh = 1;                  /* the disc turns, the bars move, the covers glide */
-    if (ui_q_open && ui_q_off != 0.0)
+    if (ui_q_open && (ui_q_off != 0.0 || ui_q_pos != ui_q_tgt))     /* v110u */
         is->force_refresh = 1;                  /* the queue list is still gliding */
     if (ui_nud_anim) {
         ui_nud_anim = 0;
@@ -38391,7 +38428,8 @@ static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
         UI_TIMED(ui_cover_tick(is));
         UI_TIMED(ui_mpris_tick(is));
         UI_TIMED(ui_pk_scan_tick(is));
-        if (ui_q_autoscroll() || ui_pk_busy() || ui_apl_busy() || ui_rb_busy() || av_gettime_relative() - ui_jt_bad < 500000)
+        if ((ui_q_open && ui_q_pos != ui_q_tgt) ||      /* v110u */
+            ui_q_autoscroll() || ui_pk_busy() || ui_apl_busy() || ui_rb_busy() || av_gettime_relative() - ui_jt_bad < 500000)
             is->force_refresh = 1;
         if (is->paused && !is->force_refresh) {     /* paused: the picture is still, but the bars show, move and hide, so keep drawing while they are active */
             static int64_t forced_at = 0;
