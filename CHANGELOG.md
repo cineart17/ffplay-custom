@@ -1,5 +1,12 @@
 # Changelog
 
+## v110x
+
+- The queue follows two fingers on the touchpad, stretches past its ends while they are down, and coasts when they lift.
+- A new touch catches a coasting list.
+- The queue springs back a little more softly and coasts a little longer.
+- A mouse, or a touchpad that cannot be read, scrolls as before. `UI_NO_TOUCH=1` turns finger reading off.
+
 ## v110w
 
 - Queue: momentum trial. A fast swipe coasts and slows down, and carries into the bounce at the ends. A click, a key or two fingers on the touchpad stop it.
