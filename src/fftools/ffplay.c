@@ -17701,6 +17701,27 @@ static int ui_queue_release(SDL_Event *ev)
 }
 
 /* Mouse wheel: scroll the queue panel. Returns 1 if the panel used it. */
+/* v110v: the touchpad only sends whole steps, so speed shows in how close together they come. Returns how many rows
+   one step is worth. Tune the three numbers here. */
+#define UI_ACC_GAP   70.0       /* ms between steps: at this or slower one step is one row (bigger = speeds up sooner) */
+#define UI_ACC_MAX   4.0        /* the most rows one step can move */
+#define UI_ACC_NEW   200.0      /* a pause this long (ms) starts again from slow */
+
+static double ui_accel(double dy, Uint32 t)
+{
+    static Uint32 last = 0;
+    static double gap = UI_ACC_GAP, dir = 0.0;
+    double d = (double)(t - last);
+
+    if (d > UI_ACC_NEW || dy * dir < 0.0)       /* a new swipe, or turned round */
+        gap = UI_ACC_GAP;
+    else
+        gap = 0.6 * gap + 0.4 * d;              /* smoothed, as steps often arrive in little bunches */
+    last = t;
+    dir = dy;
+    return av_clipd(UI_ACC_GAP / FFMAX(gap, 1.0), 1.0, UI_ACC_MAX);
+}
+
 static int ui_queue_wheel(SDL_Event *ev)
 {
     int ww, wh;
@@ -17727,8 +17748,13 @@ static int ui_queue_wheel(SDL_Event *ev)
 #endif
         if (!ui_q_open || (!ui_idle && !ui_menu_open) || ui_prefs_open || dy == 0.0)
             return 0;
-        if (SDL_getenv("UI_SCROLL_LOG"))        /* v110u: shows what the touchpad sends */
-            av_log(NULL, AV_LOG_INFO, "queue scroll: %.3f\n", dy);
+        {
+            double gain = ui_accel(dy, ev->wheel.timestamp);    /* v110v */
+
+            if (SDL_getenv("UI_SCROLL_LOG"))
+                av_log(NULL, AV_LOG_INFO, "queue scroll: %.3f x %.2f\n", dy, gain);
+            dy *= gain;
+        }
         SDL_GetWindowSize(cur_tab->window, &ww, &wh);
         ui_q_sync();
         ui_q_tgt = ui_rb_scroll(UI_RB_Q, ui_q_tgt * UI_Q_ROW, -dy * UI_Q_ROW,

@@ -1,5 +1,8 @@
 # Changelog
 
+## v110v
+- Queue scrolling accelerates: fast swipes move further than slow ones.
+
 ## v110u
 - Trial on the queue: it scrolls smoothly in part-rows, with a gentler bounce at the ends.
 
