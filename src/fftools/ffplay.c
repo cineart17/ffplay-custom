@@ -5055,11 +5055,68 @@ static double ui_q_off = 0.0;   /* rows the list is still sliding after a scroll
 static int ui_q_last_scroll = -1;
 static double ui_q_pos = 0.0, ui_q_tgt = 0.0;   /* v110u: in rows, with fractions: where the list is, and where it is going */
 
+/* v110w: momentum. The touchpad sends whole steps, so the speed is what the last few steps add up to. Once the
+   steps stop and the fingers are off, the list goes on and slows down. Tune here. */
+#define UI_FL_WINDOW 120        /* ms of steps the speed is measured over */
+#define UI_FL_WAIT   60         /* ms without a step before the list coasts */
+#define UI_FL_HOLD   150        /* ms: fingers still resting after this long = no coast */
+#define UI_FL_TAU    0.35       /* seconds; bigger = coasts further */
+#define UI_FL_MIN    6.0        /* rows a second: slower than this does not coast */
+#define UI_FL_MAX    30.0       /* rows a second: the fastest a coast can be */
+#define UI_FL_STOP   0.8        /* rows a second: a coast this slow ends */
+#define UI_FL_N      16
+static struct { Uint32 t; double rows; } ui_fl[UI_FL_N];    /* the latest steps */
+static int ui_fl_n = 0;                                     /* how many of them count */
+static double ui_fl_v = 0.0;                                /* rows a second (0 = nothing to coast) */
+static Uint32 ui_fl_last = 0;                               /* when the latest step came */
+static int ui_fl_going = 0;                                 /* 1 while coasting */
+static int ui_tp_two(void);
+
+static void ui_fl_stop(void)
+{
+    ui_fl_n = ui_fl_going = 0;
+    ui_fl_v = 0.0;
+}
+
+/* a step of this many rows came at time t: work out the speed */
+static void ui_fl_step(double rows, Uint32 t)
+{
+    double sum = 0.0;
+    Uint32 first = t;
+    int i, used = 0;
+
+    if (ui_fl_going || (ui_fl_n && (t - ui_fl_last > UI_FL_WINDOW || rows * ui_fl[0].rows < 0.0)))
+        ui_fl_stop();                                       /* a new swipe, or turned round */
+    memmove(ui_fl + 1, ui_fl, (UI_FL_N - 1) * sizeof(ui_fl[0]));
+    ui_fl[0].t = t;
+    ui_fl[0].rows = rows;
+    ui_fl_n = FFMIN(ui_fl_n + 1, UI_FL_N);
+    ui_fl_last = t;
+    for (i = 0; i < ui_fl_n && t - ui_fl[i].t <= UI_FL_WINDOW; i++) {
+        if (i)                                              /* the rows that came after the step before */
+            sum += ui_fl[i - 1].rows;
+        first = ui_fl[i].t;
+        used++;
+    }
+    ui_fl_v = 0.0;
+    if (used >= 3 && t - first >= 20)                       /* one or two steps never fling */
+        ui_fl_v = av_clipd(sum * 1000.0 / (t - first), -UI_FL_MAX, UI_FL_MAX);
+}
+
+/* a click or a key ends a coast */
+static void ui_fl_event(const SDL_Event *ev)
+{
+    if (ev->type == SDL_MOUSEBUTTONDOWN || ev->type == SDL_KEYDOWN)
+        ui_fl_stop();
+}
+
 /* v110u: if something else moved the list (opening it, dragging an item), start again from there */
 static void ui_q_sync(void)
 {
-    if ((int)floor(ui_q_pos) != ui_q_scroll)
+    if ((int)floor(ui_q_pos) != ui_q_scroll) {
         ui_q_pos = ui_q_tgt = ui_q_scroll;
+        ui_fl_stop();                   /* v110w */
+    }
 }
 
 /* v110u: the part of a row the list is scrolled past ui_q_scroll (0 to 1) */
@@ -13239,6 +13296,7 @@ static void ui_q_draw(int ww, int wh)
         ui_q_scroll = q_pos - 2;
         ui_q_reveal = 0;
         ui_q_last_scroll = -1;          /* just opened: no gliding, show it in place */
+        ui_fl_stop();                   /* v110w */
     }
     ui_q_scroll = av_clip(ui_q_scroll, 0, FFMAX(q_count - vis, 0));
     {                                   /* the rows scrolled since the last drawing slide into place */
@@ -13254,6 +13312,35 @@ static void ui_q_draw(int ww, int wh)
             ui_q_off = 0.0;
         ui_q_off_t = now;
         ui_q_sync();                    /* v110u: ease towards where the wheel asked for */
+        if (ui_fl_v != 0.0) {           /* v110w: coasting */
+            Uint32 quiet = SDL_GetTicks() - ui_fl_last;
+            int down = ui_tp_two() == 1;
+            double max = FFMAX(q_count - vis, 0);
+
+            if (ui_q_drag >= 0 || (down && (ui_fl_going || quiet > UI_FL_HOLD))) {
+                ui_fl_stop();           /* fingers back on the pad, or resting there */
+            } else if (!down && quiet >= UI_FL_WAIT) {
+                if (!ui_fl_going && (quiet > UI_FL_HOLD + 100 || fabs(ui_fl_v) < UI_FL_MIN)) {
+                    ui_fl_stop();
+                } else {
+                    ui_fl_going = 1;
+                    ui_q_tgt += ui_fl_v * ddt;
+                    ui_fl_v *= exp(-ddt / UI_FL_TAU);
+                    if (ui_q_tgt < 0.0 || ui_q_tgt > max) {     /* hit an end: the speed goes into the bounce */
+                        ui_q_tgt = av_clipd(ui_q_tgt, 0.0, max);
+                        if (max > 0.0) {
+                            ui_rb[UI_RB_Q].raw = ui_rb[UI_RB_Q].x = 0.0;
+                            ui_rb[UI_RB_Q].v = ui_fl_v * UI_Q_ROW;
+                            ui_rb[UI_RB_Q].step = now;
+                            ui_rb[UI_RB_Q].hit = now - 90000;   /* the spring starts at once */
+                        }
+                        ui_fl_stop();
+                    } else if (fabs(ui_fl_v) < UI_FL_STOP) {
+                        ui_fl_stop();
+                    }
+                }
+            }
+        }
         ui_q_tgt = av_clipd(ui_q_tgt, 0.0, FFMAX(q_count - vis, 0));
         ui_q_pos += (ui_q_tgt - ui_q_pos) * (1.0 - exp(-ddt / 0.06));
         if (fabs(ui_q_tgt - ui_q_pos) < 0.01)
@@ -17755,6 +17842,7 @@ static int ui_queue_wheel(SDL_Event *ev)
                 av_log(NULL, AV_LOG_INFO, "queue scroll: %.3f x %.2f\n", dy, gain);
             dy *= gain;
         }
+        ui_fl_step(-dy, ev->wheel.timestamp);   /* v110w */
         SDL_GetWindowSize(cur_tab->window, &ww, &wh);
         ui_q_sync();
         ui_q_tgt = ui_rb_scroll(UI_RB_Q, ui_q_tgt * UI_Q_ROW, -dy * UI_Q_ROW,
@@ -17786,7 +17874,7 @@ static void ui_menu_tick(VideoState *is)
     }
     if (ui_flow_wants_redraw(is))
         is->force_refresh = 1;                  /* the disc turns, the bars move, the covers glide */
-    if (ui_q_open && (ui_q_off != 0.0 || ui_q_pos != ui_q_tgt))     /* v110u */
+    if (ui_q_open && (ui_q_off != 0.0 || ui_q_pos != ui_q_tgt || ui_fl_v != 0.0))     /* v110u, v110w */
         is->force_refresh = 1;                  /* the queue list is still gliding */
     if (ui_nud_anim) {
         ui_nud_anim = 0;
@@ -38454,7 +38542,7 @@ static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
         UI_TIMED(ui_cover_tick(is));
         UI_TIMED(ui_mpris_tick(is));
         UI_TIMED(ui_pk_scan_tick(is));
-        if ((ui_q_open && ui_q_pos != ui_q_tgt) ||      /* v110u */
+        if ((ui_q_open && (ui_q_pos != ui_q_tgt || ui_fl_v != 0.0)) ||      /* v110u, v110w */
             ui_q_autoscroll() || ui_pk_busy() || ui_apl_busy() || ui_rb_busy() || av_gettime_relative() - ui_jt_bad < 500000)
             is->force_refresh = 1;
         if (is->paused && !is->force_refresh) {     /* paused: the picture is still, but the bars show, move and hide, so keep drawing while they are active */
@@ -45453,6 +45541,7 @@ static void ui_idle_loop(void)
         ui_q_autoscroll();
         ui_room_tick();             /* v81: room on demand */
         while (SDL_PollEvent(&ev)) {
+            ui_fl_event(&ev);                                   /* v110w */
             if (ui_pip_event(&ev))                              /* v95: an event of a PiP window */
                 continue;
             if (ev.type == SDL_MOUSEWHEEL && ui_sw_busy()) {    /* v105f */
@@ -45714,6 +45803,7 @@ static void event_loop(VideoState *cur_stream)
     for (;;) {
         double x;
         refresh_loop_wait_event(cur_stream, &event);
+        ui_fl_event(&event);                                    /* v110w */
         if (ui_pip_event(&event))               /* v95: an event of a PiP window */
             continue;
         if (event.type == SDL_MOUSEWHEEL && ui_sw_busy()) {     /* v105f */

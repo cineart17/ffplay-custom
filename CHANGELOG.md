@@ -1,5 +1,9 @@
 # Changelog
 
+## v110w
+
+- Queue: momentum trial. A fast swipe coasts and slows down, and carries into the bounce at the ends. A click, a key or two fingers on the touchpad stop it.
+
 ## v110v
 - Queue scrolling accelerates: fast swipes move further than slow ones.
 
