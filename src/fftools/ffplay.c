@@ -9697,6 +9697,8 @@ static void ui_font_sample(int k, int cx, int cy, int alpha)
 {
     static SDL_Texture *tex[4];
     static SDL_Renderer *made_for[4];
+    static int asc[4];                  /* v110zs: where the baseline is in each sample */
+    TTF_Font *lf;
     SDL_Rect d;
     int ink = ui_ink_dark ? 30 : 245;
 
@@ -9723,9 +9725,11 @@ static void ui_font_sample(int k, int cx, int cy, int alpha)
         cfg_sub_font = k;                   /* ask for the file of this kind, then put the setting back */
         file = ui_st_font_file();
         cfg_sub_font = keep;
-        f = TTF_OpenFont(file, 26);
+        f = TTF_OpenFont(file, 20);
         if (!f)
             return;
+        TTF_SetFontHinting(f, TTF_HINTING_LIGHT);
+        asc[k] = TTF_FontAscent(f);
         sf = TTF_RenderUTF8_Blended(f, "Aa", white);
         TTF_CloseFont(f);
         if (!sf)
@@ -9739,6 +9743,9 @@ static void ui_font_sample(int k, int cx, int cy, int alpha)
     SDL_QueryTexture(tex[k], NULL, NULL, &d.w, &d.h);
     d.x = cx - d.w / 2;
     d.y = cy - d.h / 2;
+    lf = ui_font(15);                   /* the size of the name beside it */
+    if (lf)
+        d.y = cy - TTF_FontHeight(lf) / 2 + TTF_FontAscent(lf) - asc[k];
     SDL_SetTextureColorMod(tex[k], ink, ink, ink);
     SDL_SetTextureAlphaMod(tex[k], alpha);
     SDL_RenderCopy(renderer, tex[k], NULL, &d);
@@ -11291,17 +11298,21 @@ static void ui_cc_draw(const SDL_Rect *p, const SDL_Rect *view, const SDL_Rect *
                     } else
                         ui_theme_dot(cx, cy, 9, rgb);
                 } else if (c->row == 30) {      /* each font in itself */
-                    int lw = ui_text_width(name[i], 15), show = lw + 44 <= b.w - 8;
+                    int lw = ui_text_width(name[i], 15), show = lw + 34 <= b.w - 8;
 
                     snprintf(t, sizeof(t), "%s", i == 4 && sel == 4 && cfg_sub_family[0] ? cfg_sub_family : name[i]);
                     if (i < 4 && show) {
-                        ui_font_sample(i, cx - lw / 2 - 6, cy, 245);
-                        ui_label(cx - lw / 2 + 14, cy, t, 15, 245, 245, 245, 255);
+                        ui_font_sample(i, cx - (lw + 34) / 2 + 14, cy, 245);
+                        ui_label(cx - (lw + 34) / 2 + 34, cy, t, 15, 245, 245, 245, 255);
                     } else if (i < 4)
                         ui_font_sample(i, cx, cy, 245);
                     else {
-                        ui_fit_text(t, 15, b.w - 10);
-                        ui_label_c(cx, cy, t, 15, 245, 245, 245, 255);
+                        int w;
+
+                        ui_fit_text(t, 15, b.w - 30);
+                        w = ui_text_width(t, 15);
+                        ui_label(cx - (w + 18) / 2, cy, t, 15, 245, 245, 245, 255);
+                        ui_path_icon("M9 6l6 6-6 6", cx - (w + 18) / 2 + w + 4, cy - 7, 14, 220);
                     }
                 } else {                        /* icon and name; the icon alone when the name has no room */
                     int lw = ui_text_width(name[i], 14);
@@ -12155,7 +12166,7 @@ static void ui_prefs_draw(void)
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 30);
                 ui_pill(&back);
             }
-            ui_ib_add(&back);
+            /* v110zs: a button, so no I-beam here */
             ui_angle(back.x + bs / 2 - 1, back.y + bs / 2, -1, 235);
             tx = back.x + bs + 14;
             room = ui_cat_dock(&p).x - 12 - tx;         /* the title ends where the categories start */

@@ -1,5 +1,9 @@
 # Changelog
 
+## v110zs
+
+- Preferences: aligned font buttons, a chevron on Installed, and no text cursor on the back button.
+
 ## v110zr
 
 - Preferences: larger card text; ReCap folder icons no longer crowd the names.
