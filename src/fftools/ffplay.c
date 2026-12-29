@@ -1943,7 +1943,7 @@ static int     cfg_backdrop = 1;            /* 1 snow, 2 bokeh, 3 stars, 4 rain,
 static char    cfg_bar_layout[256] = UI_BAR_DEF;
 static int ui_bar_none(void) { return !strcmp(cfg_bar_layout, "none"); }   /* v110ze: emptied by hand: no strip */
 enum { SC_GENERAL, SC_PLAYBACK, SC_CONTROLS, SC_SUBS, SC_PRIVACY, SC_APPEARANCE, SC_COLOURS, SC_BAR, SC_N };      /* the categories of the Preferences page (v96b: Playback) */
-static const char *const ui_cat_name[SC_N] = { "General", "Playback", "Controls", "Subtitles", "Privacy", "Appearance", "Colours", "Control bar" };
+static const char *const ui_cat_name[SC_N] = { "Window", "Playback", "Controls", "Subtitles", "Privacy", "Appearance", "Colours", "Control bar" };
 
 /* v82: the red, green and blue of one of those colours (the accent if it has none of its own) */
 static void ui_col_pick(int packed, int *r, int *g, int *b)
@@ -8272,11 +8272,18 @@ static int ui_sl_hit(const SDL_Rect *p, int r, int x)
 }
 
 static void ui_hide_geom(const SDL_Rect *view, int *x0, int *x1);
+static int ui_cc_on(void);
+static void ui_cc_drag(const SDL_Rect *view, int row, int x);
+
 static void ui_sl_drag_to(const SDL_Rect *p, int r, int x)
 {
     int x0, x1, xr;
     double t, lo = ui_sl_lo(r), hi = ui_sl_hi(r);
 
+    if (ui_cc_on()) {                           /* v110zl: the slider of a card */
+        ui_cc_drag(p, r, x);
+        return;
+    }
     ui_sl_geom(p, &x0, &x1, &xr);
     if (r == 1 && !ui_theme_mode) {             /* v103z: the short bar of the auto-hide card */
         ui_hide_geom(p, &x0, &x1);              /* v103z6 */
@@ -9532,7 +9539,7 @@ static int ui_cp_mouse(const SDL_Rect *q, int x, int y)
 
 /* ----- the categories and the page ----- */
 static void ui_fit_text(char *s, int px, int max_w);        /* v90c: the category names are fitted */
-static const int ui_cat_ic[SC_N] = { UI_IC_GEAR, UI_IC_PLAY, UI_IC_MOUSE, UI_IC_SUBS, UI_IC_TRASH, UI_IC_EYE, UI_IC_DROP, UI_IC_SKIP };      /* v90c, v96b: General, Playback, Appearance, Colours, Control bar */
+static const int ui_cat_ic[SC_N] = { UI_IC_EXPAND, UI_IC_PLAY, UI_IC_MOUSE, UI_IC_SUBS, UI_IC_TRASH, UI_IC_EYE, UI_IC_DROP, UI_IC_SKIP };      /* v90c, v96b: General, Playback, Appearance, Colours, Control bar */
 
 #define UI_CAT_PAD 6            /* v103z13: space between the edge of the pill and the categories */
 #define UI_CAT_GAP 4            /* space between two categories */
@@ -9580,6 +9587,10 @@ static SDL_Rect ui_cat_dock(const SDL_Rect *p)
     return d;
 }
 
+/* v110zl: the order of the sections, on the page and in the header */
+#define UI_CC_SECS 5
+static const int ui_cc_order[UI_CC_SECS] = { SC_PLAYBACK, SC_SUBS, SC_CONTROLS, SC_GENERAL, SC_PRIVACY };
+
 static SDL_Rect ui_cat_rect(const SDL_Rect *p, int c)
 {
     SDL_Rect r = { 0, 0, 0, 0 }, d = ui_cat_dock(p);
@@ -9587,9 +9598,8 @@ static SDL_Rect ui_cat_rect(const SDL_Rect *p, int c)
 
     if (!ui_cat_shown(c))
         return r;
-    for (i = 0; i < c; i++)                     /* after the ones before it */
-        if (ui_cat_shown(i))
-            x += ui_cat_w(i, names) + UI_CAT_GAP;
+    for (i = 0; i < UI_CC_SECS && ui_cc_order[i] != c; i++)    /* after the ones before it */
+        x += ui_cat_w(ui_cc_order[i], names) + UI_CAT_GAP;
     r.x = x;
     r.w = ui_cat_w(c, names);
     r.h = FFMIN(40, d.h - 8);
@@ -9610,54 +9620,11 @@ static int ui_cat_at(const SDL_Rect *p, int x, int y)
     return -1;
 }
 
-typedef struct { int row, y, h, col, cols; } UiPgItem;    /* a row of the page: its number, where it starts in the page and how tall it is */
+typedef struct { int row, y, h, col, cols, span, card; } UiPgItem;    /* a row of the page: its number, where it starts in the page and how tall it is */
 
 /* v103u: the switches of the General page are square tiles at its top */
-#define UI_PG_TILE_H 96         /* height of a tile */
 #define UI_SEL_A 120            /* v103z11: the one "selected" fill: the accent colour, this strong */
 #define UI_HIDE_ICON 76         /* v103z11: the icon box of the auto-hide card */
-#define UI_PG_TILE_GAP 10       /* space between tiles */
-#define UI_PG_TILES 3
-static const int ui_tile_row[UI_PG_TILES] = { 2, 14, 15 };     /* start in fullscreen, interface layout, home button */
-
-static int ui_pg_tiles_on(void)
-{
-    return 0;                   /* v110zm: every section uses cards now */
-}
-
-static int ui_is_tile_row(int row)
-{
-    return row == 1 || row == 6;
-}
-
-/* Tile k on the screen (it scrolls with the page) */
-static SDL_Rect ui_pg_tile(const SDL_Rect *view, int k)
-{
-    SDL_Rect r;
-    int left = view->x + ui_pr_mg - UI_CARD_OUT;
-    int wide = view->w - 2 * (ui_pr_mg - UI_CARD_OUT);
-
-    r.w = (wide - (UI_PG_TILES - 1) * UI_PG_TILE_GAP) / UI_PG_TILES;
-    r.h = UI_PG_TILE_H;
-    r.x = left + k * (r.w + UI_PG_TILE_GAP);
-    r.y = view->y + UI_PREF_HEAD - UI_PG_INSET + 4 - (int)(ui_pg_off + 0.5);
-    return r;
-}
-
-/* v103z6: Auto-hide duration (0) and Scroll action (1), side by side under the tiles */
-#define UI_PG_PAIR_H 132
-static SDL_Rect ui_pg_pair(const SDL_Rect *view, int k)
-{
-    SDL_Rect r = ui_pg_tile(view, 0);
-    int wide = view->w - 2 * (ui_pr_mg - UI_CARD_OUT);
-
-    r.y += 40;
-    r.w = (wide - UI_PG_TILE_GAP) / 2;
-    r.h = UI_PG_PAIR_H;
-    r.x += k * (r.w + UI_PG_TILE_GAP);
-    return r;
-}
-
 /* The rows of the category that shows, in the order of the settings table */
 /* v103r: a row with three or more choices shows the one that is on and opens its own page */
 static const char *ui_st_font_file(void);      /* v103z */
@@ -9719,12 +9686,6 @@ static void ui_hide_geom(const SDL_Rect *view, int *x0, int *x1)
 {
     *x0 = view->x + ui_pr_mg;
     *x1 = *x0 + FFMAX(FFMIN(UI_HIDE_W, view->w - 2 * ui_pr_mg - 80), 70);
-    if (ui_pg_tiles_on()) {                     /* v103z6 */
-        SDL_Rect c = ui_pg_pair(view, 0);
-
-        *x0 = c.x + 16;
-        *x1 = FFMAX(c.x + c.w - 14 - UI_HIDE_ICON - 56, *x0 + 60);    /* v103z11 */
-    }
 }
 
 /* "Aa" written in subtitle font k (0 to 3), centred at cx, cy. Each one is drawn into a texture once. */
@@ -9927,25 +9888,6 @@ static void ui_pv_draw(const SDL_Rect *r)
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 }
 
-#define UI_CARD_H 118
-
-static const struct { int row; const char *name, *line, *path; } ui_card_text[] = {
-    { 2,  "Start fullscreen",    "Opens filling the screen.",        "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" },
-    { 4,  "Remember volume",     "Starts at the last used level.",   "M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 010 6" },
-    { 14, "Layout",              "Tabs, or a single window.",        "M3 8V5h7v3h11v11H3z" },
-    { 15, "Home button",         "Returns to the start screen.",     "M4 11l8-7 8 7v9H4z" },
-    { 17, "Resume files",        "Long files continue where left.",  "M4 12a8 8 0 108-8 8 8 0 00-6 3M5 3v4h4M10 9l5 3-5 3z" },
-    { 21, "Pause on tab switch", "Playback resumes on return.",      "M7 5h3v14H7zM14 5h3v14h-3z" },
-    { 22, "PiP on tab switch",   "Plays on in a small window.",      "M4 4h12v12H4zM8 8h12v12H8z" },
-    { 23, "PiP on tab close",    "Small window stays open.",         "M4 4h16v16H4zM12 20v-8h8" },
-    { 28, "Load nearby files",   "Subtitles beside the video.",      "M6 3h8l4 4v14H6zM9 13h6M9 17h4" },
-    { 31, "Bold",                "Thicker, heavier letters.",        "M7 5h6a3.5 3.5 0 010 7H7zM7 12h7a3.5 3.5 0 010 7H7z" },
-    { 32, "Outline",             "A dark edge around letters.",      "M5 19L12 5l7 14M8 14h8" },
-    { 33, "Recent files",        "Keeps a list of what was played.", "M3 6h6l2 3h10v10H3z" },
-    { 37, "Listening history",   "Stored on this computer only.",    "M5 20V10M12 20V4M19 20v-7" },
-    { 41, "One instance",        "For files from file manager.",     "M4 4h16v16H4zM8 8h8v8H8z" }
-};
-
 static void ui_disc_aa(double cx, double cy, double r, int cr, int cg, int cb, int a);
 
 /* one soft-edged line with round ends */
@@ -10080,176 +10022,128 @@ static void ui_path_icon(const char *d, double ox, double oy, double size, int c
 #undef UI_SEG
 }
 
-/* v110zi: is this row an on/off card? */
-static int ui_is_card(int row)
-{
-    const char *names[10];
-    char store[10][32];
-    int sel;
+/* ---- v110zl: the control centre: every setting is a card, in one scrolling page ---- */
+enum { CC_SW, CC_CHOICE, CC_RESUME, CC_SLIDE, CC_BG, CC_PREVIEW, CC_BAR, CC_PV, CC_RECAP, CC_CLEAR, CC_THEME };
+#define UI_CC_OWN 200           /* cards without a row of the settings table */
+#define UI_CC_PV 201
+#define UI_CC_TH 202
 
-    if (ui_theme_mode || ui_pref_sub >= 0 || ui_ps_q[0] || (ui_pg_tiles_on() && ui_is_tile_row(row)) ||
-        row == UI_ROW_PICKER || row == UI_ROW_BAR || ui_pref_dots(row) || ui_pref_slider(row))
-        return 0;
-    return row == 14 || ui_pref_switch(names, ui_pref_choices(row, names, store, &sel));
+typedef struct { int sec, kind, row, row2, span; const char *name, *line, *path; } UiCcCard;
+
+static const UiCcCard ui_cc[] = {
+    { SC_PLAYBACK, CC_RESUME, 17, 18, 2, "Resume", "Reopening a file part-way through.", "M4 12a8 8 0 108-8 8 8 0 00-6 3M5 3v4h4M10 9l5 3-5 3z" },
+    { SC_PLAYBACK, CC_SLIDE, 19, -1, 2, "Resume files over", "Shorter files start from the beginning.", "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l4 2" },
+    { SC_PLAYBACK, CC_CHOICE, 5, -1, 2, "When the queue ends", "After the last item plays.", "M4 5h16v14H4zM9 12h6" },
+    { SC_PLAYBACK, CC_CHOICE, 16, -1, 2, "Dropped files", "Files dragged onto the window.", "M4 6h11M4 12h11M4 18h7M19 14v6M16 17h6" },
+    { SC_PLAYBACK, CC_SW, 4, -1, 1, "Remember volume", "Starts at the last used level.", "M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 010 6" },
+    { SC_PLAYBACK, CC_SW, 21, -1, 1, "Pause on tab switch", "Playback resumes on return.", "M7 5h3v14H7zM14 5h3v14h-3z" },
+    { SC_PLAYBACK, CC_SW, 22, -1, 1, "PiP on tab switch", "Plays on in a small window.", "M4 4h12v12H4zM8 8h12v12H8z" },
+    { SC_PLAYBACK, CC_SW, 23, -1, 1, "PiP on tab close", "Small window stays open.", "M4 4h16v16H4zM12 20v-8h8" },
+    { SC_SUBS, CC_PREVIEW, UI_CC_PV, -1, 4, "", "", "" },
+    { SC_SUBS, CC_SLIDE, 24, -1, 2, "Text size", "Size of the subtitle text.", "M5 6h14M12 6v13" },
+    { SC_SUBS, CC_BG, 25, 29, 2, "Background", "A dim box behind the text.", "M3 5h18v14H3zM7 14h4M13 14h4" },
+    { SC_SUBS, CC_CHOICE, 26, -1, 2, "Position", "Where the line sits.", "M3 4h18v16H3zM8 17h8" },
+    { SC_SUBS, CC_CHOICE, 27, -1, 2, "Colour", "Colour of the text.", "M5 6h14M12 6v13" },
+    { SC_SUBS, CC_CHOICE, 30, -1, 4, "Font", "Installed opens the fonts on this computer.", "M5 6h14M12 6v13" },
+    { SC_SUBS, CC_SW, 31, -1, 1, "Bold", "Thicker, heavier letters.", "M7 5h6a3.5 3.5 0 010 7H7zM7 12h7a3.5 3.5 0 010 7H7z" },
+    { SC_SUBS, CC_SW, 32, -1, 1, "Outline", "A dark edge around letters.", "M5 19L12 5l7 14M8 14h8" },
+    { SC_SUBS, CC_SW, UI_CC_OWN, -1, 1, "Use subtitle fonts", "A font named by the file wins.", "M5 6h14M12 6v13" },
+    { SC_SUBS, CC_SW, 28, -1, 1, "Load nearby files", "Subtitles beside the video.", "M6 3h8l4 4v14H6zM9 13h6M9 17h4" },
+    { SC_CONTROLS, CC_CHOICE, 6, -1, 2, "Scroll action", "Mouse wheel and two-finger swipes.", "M12 3a6 6 0 00-6 6v6a6 6 0 0012 0V9a6 6 0 00-6-6zM12 7v4" },
+    { SC_CONTROLS, CC_SLIDE, 1, -1, 2, "Auto-hide after", "Controls and cursor, when idle.", "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l4 2" },
+    { SC_CONTROLS, CC_BAR, UI_ROW_BAR, -1, 4, "Control bar", "", "M3 12h18M10 9a3 3 0 100 6 3 3 0 000-6z" },
+    { SC_GENERAL, CC_CHOICE, 14, -1, 1, "Layout", "", "M3 8V5h7v3h11v11H3z" },
+    { SC_GENERAL, CC_SW, 2, -1, 1, "Start fullscreen", "Opens filling the screen.", "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" },
+    { SC_GENERAL, CC_SW, 15, -1, 1, "Home button", "Returns to the start screen.", "M4 11l8-7 8 7v9H4z" },
+    { SC_GENERAL, CC_SW, 41, -1, 1, "One instance", "For files from file manager.", "M4 4h16v16H4zM8 8h8v8H8z" },
+    { SC_GENERAL, CC_THEME, UI_CC_TH, -1, 4, "Theme", "Accent, glass, backdrop and font.", "M12 3C12 3 19 10 19 14A7 7 0 015 14C5 10 12 3 12 3z" },
+    { SC_PRIVACY, CC_PV, 33, 34, 2, "Recent files", "Keeps a list of what was played.", "M3 6h6l2 3h10v10H3z" },
+    { SC_PRIVACY, CC_PV, 37, 38, 2, "Listening history", "Stored on this computer only.", "M5 20V10M12 20V4M19 20v-7" },
+    { SC_PRIVACY, CC_RECAP, 40, 39, 4, "ReCap", "A look back at what was played.", "M7 5l12 7-12 7z" },
+    { SC_PRIVACY, CC_CLEAR, 35, -1, 2, "Resume positions", "Where long files were left.", "M7 4h10v16l-5-4-5 4z" },
+    { SC_PRIVACY, CC_CLEAR, 36, -1, 2, "Cached covers", "Pictures kept for the tiles.", "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4" },
+};
+#define UI_CC_N ((int)FF_ARRAY_ELEMS(ui_cc))
+
+static int ui_cc_pin = -1;              /* the section picked in the header */
+static double ui_cc_pin_tgt = 0.0;
+static int ui_cc_armed = -1;            /* a Clear or Reset that waits for the second tap */
+static int64_t ui_cc_armed_t = 0;
+
+static int ui_cc_on(void)
+{
+    return !ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0];
 }
 
-/* where a card is on the screen: four to a row, two when narrow */
+static int ui_cc_bar_h(int cardw)
+{
+    return ui_be_height(cardw - 28) + 46;
+}
+
+/* Where every card goes: four columns, two when narrow. A line is as tall as its tallest card. */
+static int ui_cc_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
+{
+    int wide = view->w - 2 * (ui_pr_mg - UI_CARD_OUT), cols = view->w >= 800 ? 4 : 2;
+    int s, i, k, n = 0, y = UI_PREF_HEAD - UI_PG_INSET;
+
+    for (s = 0; s < UI_CC_SECS; s++) {
+        int col = 0, lh = 0, first = n;
+
+        ui_sec_y[ui_cc_order[s]] = y;
+        y += 40;                        /* the section title */
+        for (i = 0; i < UI_CC_N && n < max; i++) {
+            const UiCcCard *c = &ui_cc[i];
+            int span = FFMIN(c->span, cols), h;
+
+            if (c->sec != ui_cc_order[s])
+                continue;
+            h = c->kind == CC_CLEAR || c->kind == CC_THEME ? 70 : c->kind == CC_BAR ? ui_cc_bar_h(wide) :
+                c->kind == CC_CHOICE || c->kind == CC_RESUME ? 126 : c->kind == CC_RECAP ? 110 : 118;
+            if (c->kind == CC_PREVIEW) {
+                if (!ui_pv_room(view))
+                    continue;
+                ui_pv_y = y;
+                y += ui_pv_room(view) + 2;
+                continue;
+            }
+            if (col + span > cols) {
+                y += lh + 10;
+                col = lh = 0;
+                first = n;
+            }
+            it[n].row = c->row;
+            it[n].y = y;
+            it[n].col = col;
+            it[n].cols = cols;
+            it[n].span = span;
+            it[n].card = i;
+            lh = FFMAX(lh, h);
+            n++;
+            for (k = first; k < n; k++)
+                it[k].h = lh;
+            col += span;
+        }
+        if (col)
+            y += lh + 10;
+        y += 6;
+    }
+    *total = y + 10;
+    return n;
+}
+
+/* where a card is on the screen */
 static SDL_Rect ui_card_rect(const SDL_Rect *view, const UiPgItem *it)
 {
     int left = view->x + ui_pr_mg - UI_CARD_OUT;
     int wide = view->w - 2 * (ui_pr_mg - UI_CARD_OUT);
+    int cw = (wide - (it->cols - 1) * 10) / it->cols;
     SDL_Rect r;
 
-    r.w = (wide - (it->cols - 1) * 10) / it->cols;
+    r.w = it->span * cw + (it->span - 1) * 10;
     r.h = it->h;
-    r.x = left + it->col * (r.w + 10);
+    r.x = left + it->col * (cw + 10);
     r.y = view->y + it->y - (int)(ui_pg_off + 0.5);
     return r;
-}
-
-/* v110zl: the cards of the Playing section, drawn as in the HTML twin */
-#define UI_CC 200               /* 200 Resume, 201 Resume files over, 202 queue end, 203 Dropped files */
-
-static const struct { const char *name, *line, *icon; int n; const char *opt[3], *ic[3]; } ui_cc[6] = {
-    { "Resume", "Reopening a file part-way through.", "M7 5l12 7-12 7z", 3, { "Off", "Ask", "Auto" },
-      { "M12 4a8 8 0 100 16 8 8 0 000-16zM6.5 6.5l11 11", "M9 9a3 3 0 115 2c-1.2.9-2 1.5-2 3M12 18v.1",
-        "M4 12a8 8 0 108-8 8 8 0 00-6 3M5 3v4h4M10 9l5 3-5 3z" } },
-    { "Resume files over", "Shorter files start from the beginning.", "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l4 2", 0 },
-    { "When the queue ends", "After the last item plays.", "M4 5h16v14H4zM9 12h6", 3, { "Stay", "Close tab", "Quit" },
-      { "M4 5h16v14H4zM9 12h6", "M4 5h16v14H4zM9 9l6 6M15 9l-6 6", "M12 3v9M7 6a8 8 0 1010 0" } },
-    { "Dropped files", "Files dragged onto the window.", "M4 6h11M4 12h11M4 18h7M19 14v6M16 17h6", 2, { "Play", "Add to queue" },
-      { "M7 5l12 7-12 7z", "M4 6h11M4 12h11M4 18h7M19 14v6M16 17h6" } },
-    /* v110zm: 204 Scroll action, 205 Auto-hide */
-    { "Scroll action", "Mouse wheel and two-finger swipes.", "M12 3a6 6 0 00-6 6v6a6 6 0 0012 0V9a6 6 0 00-6-6zM12 7v4", 3,
-      { "Seek", "Volume", "Navigate" },
-      { "M4 7l7 5-7 5zM13 7l7 5-7 5z", "M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 010 6",
-        "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" } },
-    { "Auto-hide after", "Controls and cursor, when idle.", "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l4 2", 0 },
-};
-
-static int ui_cc_value(int c)
-{
-    int i, v = 0;
-
-    if (c == 0)
-        return !cfg_resume ? 0 : cfg_resume_ask ? 1 : 2;
-    if (c == 2)
-        return av_clip(cfg_queue_end, 0, 2);
-    if (c == 3)
-        return cfg_drop_add != 0;
-    if (c == 4) {
-        char text[160];
-
-        ui_dot_info(UI_CH_ROW, &v, text, sizeof(text));
-        return v;
-    }
-    if (c == 5) {
-        for (i = 0; i < 9; i++)
-            if (cfg_hide_delay >= (int64_t)ui_hide_steps[i] * 1000000)
-                v = i;
-        return v;
-    }
-    for (i = 0; i < 6; i++)
-        if (cfg_resume_min >= ui_res_mins[i])
-            v = i;
-    return v;
-}
-
-static void ui_cc_draw(int c, const SDL_Rect *r)
-{
-    static const char *const mins[6] = { "Any", "5 min", "10 min", "20 min", "30 min", "1 hour" };
-    int rad = (int)(18 * ui_round_k() + 0.5), v = ui_cc_value(c), i;
-    int dim = c == 1 && !cfg_resume, a = dim ? 115 : 255;
-
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, dim ? 8 : 17);
-    ui_rr_fill(r, rad);
-    ui_rr_line(r, rad, dim ? 18 : 38);
-    ui_path_icon(ui_cc[c].icon, r->x + 14, r->y + 18, 26, dim ? 110 : 242);
-    ui_label(r->x + 50, r->y + 23, ui_cc[c].name, 14, 255, 255, 255, a);
-    ui_label(r->x + 50, r->y + 40, ui_cc[c].line, 12, 255, 255, 255, a * 74 / 100);
-
-    if (c == 1 || c == 5) {                     /* the slider and its value */
-        int max = c == 1 ? 5 : 8;
-        char val[16];
-        SDL_Rect t = { r->x + 14, r->y + 87, r->w - 28, 6 }, f = t, k = { 0, r->y + 83, 14, 14 };
-
-        if (c == 1)
-            snprintf(val, sizeof(val), "%s", mins[v]);
-        else
-            snprintf(val, sizeof(val), "%d s", ui_hide_steps[v]);
-        ui_label(r->x + r->w - 14 - ui_text_width(val, 19), r->y + 31, val, 19, 255, 255, 255, a);
-        k.x = t.x + (t.w - k.w) * v / max;
-        f.w = k.x + 7 - t.x;
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, a / 4);
-        ui_rr_fill(&t, 3);
-        SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, a);
-        ui_rr_fill(&f, 3);
-        ui_rr_fill(&k, 7);
-        return;
-    }
-    for (i = 0; i < ui_cc[c].n; i++) {          /* the buttons */
-        int n = ui_cc[c].n, w = (r->w - 28 - 6 * (n - 1)) / n;
-        SDL_Rect b = { r->x + 14 + i * (w + 6), r->y + 62, w, 42 };
-        int tw = ui_text_width(ui_cc[c].opt[i], 12), x = b.x + (w - tw - 24) / 2;
-        int hot = ui_prefs_mx >= b.x && ui_prefs_mx < b.x + w && ui_prefs_my >= b.y && ui_prefs_my < b.y + b.h;
-        int br = (int)(14 * ui_round_k() + 0.5);
-
-        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        if (i == v)
-            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 120);
-        else
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 30 : 18);
-        ui_rr_fill(&b, br);
-        if (i == v)
-            ui_rr_line(&b, br, 70);
-        ui_path_icon(ui_cc[c].ic[i], x, b.y + 12, 18, 242);
-        ui_label(x + 24, b.y + 21, ui_cc[c].opt[i], 12, 255, 255, 255, 255);
-    }
-}
-
-/* a press (or a drag along the slider) at x, y */
-static void ui_cc_click(int c, const SDL_Rect *r, int x, int y)
-{
-    if (c == 5) {
-        if (y >= r->y + 70) {
-            int v = av_clip(((x - r->x - 14) * 8 + (r->w - 28) / 2) / FFMAX(r->w - 28, 1), 0, 8);
-
-            if (cfg_hide_delay != (int64_t)ui_hide_steps[v] * 1000000) {
-                cfg_hide_delay = (int64_t)ui_hide_steps[v] * 1000000;
-                settings_save();
-            }
-        }
-        return;
-    }
-    if (c == 1) {
-        if (cfg_resume && y >= r->y + 70) {
-            int v = av_clip(((x - r->x - 14) * 5 + (r->w - 28) / 2) / FFMAX(r->w - 28, 1), 0, 5);
-
-            if (cfg_resume_min != ui_res_mins[v]) {
-                cfg_resume_min = ui_res_mins[v];
-                settings_save();
-            }
-        }
-        return;
-    }
-    for (int i = 0; i < ui_cc[c].n; i++) {
-        int n = ui_cc[c].n, w = (r->w - 28 - 6 * (n - 1)) / n, bx = r->x + 14 + i * (w + 6);
-
-        if (x < bx || x >= bx + w || y < r->y + 62 || y >= r->y + 104)
-            continue;
-        if (c == 4) {
-            ui_pref_choose(UI_CH_ROW, i);
-        } else if (c == 0) {
-            cfg_resume = i != 0;
-            if (i)
-                cfg_resume_ask = i == 1;
-        } else if (c == 2)
-            cfg_queue_end = i;
-        else
-            cfg_drop_add = i;
-        settings_save();
-    }
 }
 
 static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
@@ -10262,17 +10156,16 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
         int sel;
 
         it[0].row = ui_pref_sub;
-        it[0].col = it[0].cols = 0;
+        it[0].col = it[0].cols = it[0].span = it[0].card = 0;
         it[0].y = y + 8;
         it[0].h = ui_pref_choices(ui_pref_sub, names, store, &sel) * UI_PREF_ROW;
         *total = it[0].y + it[0].h + 10;
         return 1;
     }
 
-    if (ui_pg_tiles_on())
-        y += 40 + 8 + UI_PG_PAIR_H + UI_PG_TILE_GAP;     /* v103u, v103z6 */
+    if (ui_cc_on())
+        return ui_cc_build(view, it, max, total);        /* v110zl */
     for (int c = 0; c < (ui_theme_mode || ui_ps_q[0] ? 1 : SC_N); c++) {
-    int first = 1, col = 0, cols = view->w >= 800 ? 4 : 2;
     if (!ui_theme_mode && !ui_ps_q[0] && (c == SC_APPEARANCE || c == SC_COLOURS))
         continue;                       /* these live in Theme */
     for (i = 0; i < SETTINGS_N && n < max; i++) {
@@ -10281,60 +10174,9 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
         if (!s->label || (ui_theme_mode ? s->cat != SC_APPEARANCE && s->cat != SC_COLOURS :
                          ui_ps_q[0] ? !ui_ps_match(s) : s->cat != c))
             continue;                           /* v83: while something is typed, the page shows what matches, whatever the category */
-        if (ui_pg_tiles_on() && ui_is_tile_row(s->row))
-            continue;                           /* v103u: shown as a tile */
-        if (!ui_theme_mode && !ui_ps_q[0] && s->row >= 16 && s->row <= 19)
-            continue;                           /* v110zl: these are the Playing cards */
-        if (col && !ui_is_card(s->row) && s->row != 1 && s->row != UI_CH_ROW) {       /* close an unfinished line of cards */
-            y += UI_CARD_H + 10;
-            col = 0;
-        }
-        if (!ui_theme_mode && !ui_ps_q[0] && first) {
-            first = 0;
-            ui_sec_y[c] = y;
-            y += 40;                    /* v110zk: the section title */
-            if (c == SC_SUBS && ui_pv_room(view)) {   /* the preview scrolls with its section */
-                ui_pv_y = y;
-                y += ui_pv_room(view);
-            }
-            if (c == SC_PLAYBACK)               /* v110zl: two rows of two cards */
-                for (int q = 0; q < 4 && n < max; q++) {
-                    it[n].row = UI_CC + q;
-                    it[n].y = y;
-                    it[n].h = UI_CARD_H;
-                    it[n].col = q % 2;
-                    it[n++].cols = 2;
-                    if (q % 2)
-                        y += UI_CARD_H + 10;
-                }
-            if (c == SC_CONTROLS && n + 1 < max) {      /* v110zm: one row of two cards */
-                for (int q = 0; q < 2; q++) {
-                    it[n].row = UI_CC + 4 + q;
-                    it[n].y = y;
-                    it[n].h = UI_CARD_H;
-                    it[n].col = q;
-                    it[n++].cols = 2;
-                }
-                y += UI_CARD_H + 10;
-            }
-        }
-        if (!ui_theme_mode && !ui_ps_q[0] && (s->row == 1 || s->row == UI_CH_ROW))
-            continue;                                   /* v110zm: shown as cards above */
-        if (!ui_theme_mode && !ui_ps_q[0] && !ui_is_card(s->row) && ui_pg_head(s->row))
+        if (!ui_theme_mode && !ui_ps_q[0] && ui_pg_head(s->row))
             y += UI_PG_GRP;                     /* v103q: the title of the card goes here */
-        it[n].col = it[n].cols = 0;
-        if (ui_is_card(s->row)) {
-            it[n].row = s->row;
-            it[n].y = y;
-            it[n].h = UI_CARD_H;
-            it[n].col = col;
-            it[n++].cols = cols;
-            if (++col == cols) {
-                col = 0;
-                y += UI_CARD_H + 10;
-            }
-            continue;
-        }
+        it[n].col = it[n].cols = it[n].span = it[n].card = 0;
         it[n].row = s->row;
         it[n].y = y;
         it[n].h = s->row == UI_ROW_PICKER ? ui_cp_height(view->w - 2 * ui_pr_mg) :
@@ -10344,8 +10186,6 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
             it[n].h += UI_HINT_ADD;
         y += it[n++].h;
     }
-    if (col)
-        y += UI_CARD_H + 10;
     }
     *total = y + (ui_theme_mode ? 0 : 10);      /* v103q: air under the last card */
     return n;
@@ -10908,6 +10748,17 @@ static void ui_be_draw(const SDL_Rect *q)
 }
 
 /* Where the editor is on the screen now. Returns 0 if the page that shows has none. */
+static int ui_pg_bar_rect(SDL_Rect *q);
+static void ui_panel_toggle(int theme);
+
+/* v110zl: the editor inside its card */
+static SDL_Rect ui_cc_bar_in(const SDL_Rect *r)
+{
+    SDL_Rect q = { r->x + 14, r->y + 40, r->w - 28, r->h - 46 };
+
+    return q;
+}
+
 static int ui_pg_bar_rect(SDL_Rect *q)
 {
     SDL_Rect p, view;
@@ -10920,6 +10771,12 @@ static int ui_pg_bar_rect(SDL_Rect *q)
     n = ui_pg_build(&view, it, 64, &total);
     for (i = 0; i < n; i++)
         if (it[i].row == UI_ROW_BAR) {
+            if (ui_cc_on()) {                   /* v110zl */
+                SDL_Rect r = ui_card_rect(&view, &it[i]);
+
+                *q = ui_cc_bar_in(&r);
+                return 1;
+            }
             q->x = view.x + ui_pr_mg;
             q->w = view.w - 2 * ui_pr_mg;
             q->y = view.y + it[i].y - (int)(ui_pg_off + 0.5);
@@ -11105,12 +10962,551 @@ static void ui_pref_jump(int row)
     view = ui_pg_view(&p);
     n = ui_pg_build(&view, it, 64, &total);
     for (k = 0; k < n; k++)
-        if (it[k].row == row)
+        if (it[k].row == row || (ui_cc_on() && ui_cc[it[k].card].row2 == row))
             ui_pg_off = ui_pg_tgt = av_clip(it[k].y + it[k].h - view.h + 12, 0, FFMAX(total - view.h, 0));
-    if (ui_pg_tiles_on() && ui_is_tile_row(row))
-        ui_pg_off = ui_pg_tgt = 0.0;            /* v103u */
     ui_flash_row = row;
     ui_flash_t0 = av_gettime_relative();
+}
+
+/* ---- v110zl: drawing the cards ---- */
+static void ui_cc_accent(int a)
+{
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, a);
+}
+
+static void ui_cc_white(int a)
+{
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, a);
+}
+
+/* text on at most two lines */
+static void ui_cc_wrap(int x, int y, const char *w, int px, int width, int a)
+{
+    char line[128];
+    int lines;
+
+    for (lines = 0; *w && lines < 2; y += 17, lines++) {
+        size_t len = 0, fit = 0;
+
+        while (w[len] && len < sizeof(line) - 1) {
+            line[len] = w[len];
+            line[++len] = 0;
+            if (!w[len] || w[len] == ' ') {
+                if (ui_text_width(line, px) > width)
+                    break;
+                fit = len;
+            }
+        }
+        if (!fit)
+            fit = len;
+        line[fit] = 0;
+        if (lines == 1 && w[fit])
+            ui_fit_text(line, px, width - 12);
+        ui_label(x, y, line, px, 228, 228, 228, a);
+        w += fit;
+        while (*w == ' ')
+            w++;
+    }
+}
+
+/* icon, name and one line under it; room = space kept free on the right */
+static void ui_cc_head(const SDL_Rect *r, const UiCcCard *c, int room, int a)
+{
+    char t[128];
+    int tx = r->x + 50, tw = FFMAX(r->w - 62 - room, 20), two = c->line[0] != 0;
+
+    ui_path_icon(c->path, r->x + 14, r->y + 13, 26, a);
+    snprintf(t, sizeof(t), "%s", c->name);
+    ui_fit_text(t, 15, tw);
+    ui_label(tx, r->y + (two ? 20 : 26), t, 15, 245, 245, 245, a);
+    if (two) {
+        snprintf(t, sizeof(t), "%s", c->line);
+        ui_fit_text(t, 12, tw);
+        ui_label(tx, r->y + 40, t, 12, 228, 228, 228, a * 3 / 4);
+    }
+}
+
+/* a switch; on glides from 0 to 1 */
+static void ui_cc_switch(int x, int y, int row, int on, double dt, int can)
+{
+    static double kn[256];
+    static char set[256];
+    SDL_Rect sw = { x, y, 44, 24 }, knob;
+
+    if (!set[row & 255])
+        kn[row & 255] = on, set[row & 255] = 1;
+    kn[row & 255] += (on - kn[row & 255]) * (1.0 - exp(-dt / 0.06));
+    if (fabs(on - kn[row & 255]) < 0.01)
+        kn[row & 255] = on;
+    else
+        ui_prefs_anim = 1;
+    if (on)
+        ui_cc_accent(can ? 235 : 90);
+    else
+        ui_cc_white(can ? 50 : 25);
+    ui_rr_fill(&sw, (int)(9 * ui_round_k() + 0.5));
+    knob.w = knob.h = 18;
+    knob.x = x + 3 + (int)(20 * kn[row & 255] + 0.5);
+    knob.y = y + 3;
+    ui_cc_white(can ? 245 : 100);
+    ui_rr_fill(&knob, (int)(6 * ui_round_k() + 0.5));
+}
+
+static int ui_cc_value(int row)         /* is a switch card on? */
+{
+    switch (row) {
+    case 2:  return cfg_fullscreen;
+    case 4:  return cfg_remember_volume;
+    case 15: return cfg_home && cfg_tabs;
+    case 21: return cfg_tab_pause_switch;
+    case 22: return cfg_tab_pip_cont;
+    case 23: return cfg_tab_pip_close;
+    case 25: return cfg_sub_back != 0;
+    case 28: return cfg_sub_auto;
+    case 31: return cfg_sub_bold;
+    case 32: return cfg_sub_shadow;
+    case 33: return cfg_remember_recent;
+    case 37: return cfg_rc_rec;
+    case 41: return cfg_one;
+    case UI_CC_OWN: return cfg_sub_own;
+    default: return 0;
+    }
+}
+
+/* The choices of a card: how many, which one is on, and what each one says and shows */
+static int ui_cc_opts(const UiCcCard *c, const char *name[6], const char *path[6], int *sel)
+{
+    static const char *const en[3] = { "Stay", "Close tab", "Quit" }, *const ep[3] = { "M4 5h16v14H4zM9 12h6", "M4 5h16v14H4zM9 9l6 6M15 9l-6 6", "M12 3v9M7 6a8 8 0 1010 0" };
+    static const char *const rn[3] = { "Off", "Ask", "Auto" }, *const rp[3] = { "M12 4a8 8 0 100 16 8 8 0 000-16zM6.5 6.5l11 11", "M9 9a3 3 0 115 2c-1.2.9-2 1.5-2 3M12 18v.1", "M4 12a8 8 0 108-8 8 8 0 00-6 3M5 3v4h4" };
+    static const char *const dn[2] = { "Play", "Add to queue" }, *const dp[2] = { "M7 5l12 7-12 7z", "M4 6h11M4 12h11M4 18h7M19 14v6M16 17h6" };
+    static const char *const pn[3] = { "Bottom", "Raised", "Top" }, *const pp[3] = { "M3 4h18v16H3zM8 17h8", "M3 4h18v16H3zM8 13h8", "M3 4h18v16H3zM8 7h8" };
+    static const char *const sn[3] = { "Seek", "Volume", "Navigate" }, *const sp[3] = { "M4 7l7 5-7 5zM13 7l7 5-7 5z", "M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 010 6", "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" };
+    static const char *const ln[2] = { "Tabs", "Classic" }, *const lp[2] = { "M3 8V5h7v3h11v11H3z", "M3 5h18v14H3z" };
+    static const char *const cn[6] = { "White", "Yellow", "Cyan", "Green", "Pink", "Accent" };
+    static const char *const fn[5] = { "Player", "Sans", "Serif", "Mono", "Installed" };
+    const char *const *nn = NULL, *const *ip = NULL;
+    int i, n = 0;
+
+    if (c->kind == CC_RESUME)
+        nn = rn, ip = rp, n = 3, *sel = !cfg_resume ? 0 : cfg_resume_ask ? 1 : 2;
+    else
+        switch (c->row) {
+        case 5:  nn = en, ip = ep, n = 3, *sel = av_clip(cfg_queue_end, 0, 2); break;
+        case 16: nn = dn, ip = dp, n = 2, *sel = cfg_drop_add != 0; break;
+        case 26: nn = pn, ip = pp, n = 3, *sel = cfg_sub_pos; break;
+        case 6:  nn = sn, ip = sp, n = 3, *sel = cfg_wheel; break;
+        case 14: nn = ln, ip = lp, n = 2, *sel = !cfg_tabs; break;
+        case 27: nn = cn, n = 6, *sel = cfg_sub_col; break;
+        case 30: nn = fn, n = 5, *sel = cfg_sub_font; break;
+        }
+    for (i = 0; i < n; i++)
+        name[i] = nn[i], path[i] = ip ? ip[i] : NULL;
+    return n;
+}
+
+static SDL_Rect ui_cc_opt(const SDL_Rect *r, int n, int i)
+{
+    int w = r->w - 24 + 6;
+    SDL_Rect q = { r->x + 12 + i * w / n, r->y + r->h - 54, (i + 1) * w / n - i * w / n - 6, 42 };
+
+    return q;
+}
+
+/* the line of a slider card */
+static SDL_Rect ui_cc_track(const SDL_Rect *r, const UiCcCard *c)
+{
+    SDL_Rect q = { r->x + 16, r->y + r->h - 30, r->w - 32, 8 };
+
+    if (c->kind == CC_BG)
+        q.w -= 52;                      /* the percent stands at its right */
+    return q;
+}
+
+/* a round button at the right of a card; slot 1 stands left of slot 0 */
+static SDL_Rect ui_cc_pill_rect(const SDL_Rect *r, int kind, int slot)
+{
+    int w = slot ? 118 : kind == CC_CLEAR || kind == CC_PV ? 92 : 100;
+    SDL_Rect q = { r->x + r->w - 14 - w - (slot ? 108 : 0), r->y + r->h - 40, w, 28 };
+
+    if (kind == CC_CLEAR || kind == CC_THEME)
+        q.y = r->y + (r->h - q.h) / 2;
+    return q;
+}
+
+static void ui_cc_button(const SDL_Rect *q, const char *t, int armed, int accent, int body_hot)
+{
+    int hot = body_hot && ui_pf_in(q, ui_prefs_mx, ui_prefs_my);
+
+    if (armed) {
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(renderer, 201, 60, 60, 255);
+    } else if (accent)
+        ui_cc_accent(hot ? 190 : 130);
+    else
+        ui_cc_white(hot ? 45 : 22);
+    ui_pill(q);
+    ui_label_c(q->x + q->w / 2, q->y + q->h / 2, t, 13, 245, 245, 245, 255);
+}
+
+static int ui_cc_waiting(int id)
+{
+    if (ui_cc_armed == id && av_gettime_relative() - ui_cc_armed_t < 4000000) {
+        ui_prefs_anim = 1;              /* so that it goes back by itself */
+        return 1;
+    }
+    return 0;
+}
+
+static SDL_Rect ui_cc_reset_rect(const SDL_Rect *view, int c)
+{
+    int w = ui_cc_waiting(1000 + c) ? 130 : 68;
+    SDL_Rect q = { view->x + view->w - (ui_pr_mg - UI_CARD_OUT) - w - 4, view->y + ui_sec_y[c] + 8 - (int)(ui_pg_off + 0.5), w, 26 };
+
+    return q;
+}
+
+static void ui_cc_draw(const SDL_Rect *p, const SDL_Rect *view, const SDL_Rect *body, const UiPgItem *it, int n, double dt)
+{
+    int k, s, in = ui_pf_in(body, ui_prefs_mx, ui_prefs_my);
+    int rad = (int)(18 * ui_round_k() + 0.5), rad2 = (int)(14 * ui_round_k() + 0.5);
+
+    for (s = 0; s < UI_CC_SECS; s++) {
+        int c = ui_cc_order[s];
+        SDL_Rect q = ui_cc_reset_rect(view, c);
+        int armed = ui_cc_waiting(1000 + c);
+
+        ui_label(view->x + ui_pr_mg - UI_CARD_OUT + 4, q.y + q.h / 2, ui_cat_name[c], 20, 245, 245, 245, 255);
+        if (armed)
+            ui_cc_button(&q, "Tap to reset", 1, 0, in);
+        else
+            ui_label_c(q.x + q.w / 2, q.y + q.h / 2, "Reset", 13, 245, 245, 245,
+                       in && ui_pf_in(&q, ui_prefs_mx, ui_prefs_my) ? 255 : 150);
+    }
+    for (k = 0; k < n; k++) {
+        const UiCcCard *c = &ui_cc[it[k].card];
+        SDL_Rect r = ui_card_rect(view, &it[k]), q;
+        int hot = in && ui_pf_in(&r, ui_prefs_mx, ui_prefs_my), on = 0, a = 245, i, sel = 0;
+        char t[160];
+
+        if (r.y + r.h < p->y || r.y > p->y + p->h)
+            continue;
+        if (c->kind == CC_SW || c->kind == CC_BG || c->kind == CC_PV)
+            on = ui_cc_value(c->row);
+        ui_cc_white((c->kind == CC_SW && on ? 28 : 17) + (hot && c->kind == CC_SW ? 10 : 0));
+        ui_rr_fill(&r, rad);
+        ui_rr_line(&r, rad, ui_flash(c->row) > 0.0 || (c->row2 >= 0 && ui_flash(c->row2) > 0.0) ? 200 : 38);
+        if (ui_flash(c->row) > 0.0 || (c->row2 >= 0 && ui_flash(c->row2) > 0.0))
+            ui_prefs_anim = 1;
+
+        switch (c->kind) {
+        case CC_SW: {
+            int can = c->row != 15 || cfg_tabs;         /* the Home button needs tabs */
+            const char *st = on ? "On" : "Off";
+
+            a = can ? 245 : 100;
+            ui_path_icon(c->path, r.x + 14, r.y + 14, 26, a);
+            ui_cc_switch(r.x + r.w - 58, r.y + 15, c->row, on, dt, can);
+            ui_label(r.x + r.w - 66 - ui_text_width(st, 13), r.y + 27, st, 13, 245, 245, 245, a * 3 / 4);
+            snprintf(t, sizeof(t), "%s", c->name);
+            ui_fit_text(t, 14, r.w - 28);
+            ui_label(r.x + 14, r.y + 62, t, 14, 245, 245, 245, a);
+            ui_cc_wrap(r.x + 14, r.y + 82, c->line, 12, r.w - 28, a * 3 / 4);
+            break;
+        }
+        case CC_CHOICE:
+        case CC_RESUME: {
+            static const int sw[5][3] = { { 255, 255, 255 }, { 255, 226, 64 }, { 110, 225, 255 }, { 130, 240, 140 }, { 255, 150, 200 } };
+            const char *name[6], *path[6];
+            int m = ui_cc_opts(c, name, path, &sel);
+
+            ui_cc_head(&r, c, 0, 245);
+            for (i = 0; i < m; i++) {
+                SDL_Rect b = ui_cc_opt(&r, m, i);
+                int over = in && ui_pf_in(&b, ui_prefs_mx, ui_prefs_my), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+
+                if (i == sel)
+                    ui_cc_accent(UI_SEL_A);
+                else
+                    ui_cc_white(over ? 40 : 18);
+                ui_rr_fill(&b, rad2);
+                if (i == sel)
+                    ui_rr_line(&b, rad2, 90);
+                if (c->row == 27) {             /* a dot of the colour */
+                    int rgb = i < 5 ? sw[i][0] << 16 | sw[i][1] << 8 | sw[i][2] : cfg_bar_r << 16 | cfg_bar_g << 8 | cfg_bar_b;
+
+                    ui_theme_dot(cx, cy, 9, rgb);
+                } else if (c->row == 30) {      /* each font in itself */
+                    int lw = ui_text_width(name[i], 13), show = lw + 44 <= b.w - 8;
+
+                    snprintf(t, sizeof(t), "%s", i == 4 && sel == 4 && cfg_sub_family[0] ? cfg_sub_family : name[i]);
+                    if (i < 4 && show) {
+                        ui_font_sample(i, cx - lw / 2 - 6, cy, 245);
+                        ui_label(cx - lw / 2 + 14, cy, t, 13, 245, 245, 245, 255);
+                    } else if (i < 4)
+                        ui_font_sample(i, cx, cy, 245);
+                    else {
+                        ui_fit_text(t, 13, b.w - 10);
+                        ui_label_c(cx, cy, t, 13, 245, 245, 245, 255);
+                    }
+                } else {                        /* icon and name; the icon alone when the name has no room */
+                    int lw = ui_text_width(name[i], 12);
+
+                    if (lw + 30 <= b.w - 8) {
+                        int left = cx - (lw + 24) / 2;
+
+                        ui_path_icon(path[i], left, cy - 9, 18, 245);
+                        ui_label(left + 24, cy, name[i], 12, 245, 245, 245, 255);
+                    } else
+                        ui_path_icon(path[i], cx - 9, cy - 9, 18, 245);
+                }
+            }
+            break;
+        }
+        case CC_SLIDE: {
+            SDL_Rect tr = ui_cc_track(&r, c), fill;
+            int can = c->row != 19 || cfg_resume, idx = 0, held = ui_pref_drag == c->row;
+            double pos;
+
+            if (c->row == 19) {
+                for (i = 1; i < 6; i++)
+                    if (abs(ui_res_mins[i] - cfg_resume_min) < abs(ui_res_mins[idx] - cfg_resume_min))
+                        idx = i;
+                pos = idx / 5.0;
+                if (cfg_resume_min)
+                    snprintf(t, sizeof(t), "%d min", cfg_resume_min);
+                else
+                    snprintf(t, sizeof(t), "Any");
+            } else {
+                pos = ui_sl_t(c->row);
+                ui_sl_text(c->row, t, sizeof(t));
+            }
+            a = can ? 245 : 100;
+            ui_cc_head(&r, c, ui_text_width(t, 19) + 8, a);
+            ui_label(r.x + r.w - 14 - ui_text_width(t, 19), r.y + 22, t, 19, 245, 245, 245, a);
+            if (held)
+                tr.y -= 2, tr.h += 4;
+            ui_cc_white(can ? 45 : 20);
+            ui_pill(&tr);
+            fill = tr;
+            fill.w = FFMAX((int)(tr.w * av_clipd(pos, 0.0, 1.0)), tr.h);
+            ui_cc_accent(can ? 255 : 80);
+            ui_pill(&fill);
+            break;
+        }
+        case CC_BG: {
+            SDL_Rect tr = ui_cc_track(&r, c), fill;
+            int pct = cfg_sub_op < 0 ? 59 : cfg_sub_op;
+
+            ui_cc_head(&r, c, 52, 245);
+            ui_cc_switch(r.x + r.w - 58, r.y + 15, c->row, on, dt, 1);
+            ui_cc_white(on ? 45 : 20);
+            ui_pill(&tr);
+            fill = tr;
+            fill.w = FFMAX(tr.w * pct / 100, tr.h);
+            ui_cc_accent(on ? 255 : 80);
+            ui_pill(&fill);
+            snprintf(t, sizeof(t), "%d%%", pct);
+            ui_label(r.x + r.w - 14 - ui_text_width(t, 14), tr.y + tr.h / 2, t, 14, 245, 245, 245, on ? 245 : 100);
+            break;
+        }
+        case CC_BAR:
+            ui_cc_head(&r, c, 0, 245);
+            q = ui_cc_bar_in(&r);
+            ui_be_draw(&q);
+            if (ui_be_drag)
+                ui_prefs_anim = 1;
+            break;
+        case CC_PV:
+            ui_cc_head(&r, c, 52, 245);
+            ui_cc_switch(r.x + r.w - 58, r.y + 15, c->row, on, dt, 1);
+            ui_cc_white(30);
+            SDL_RenderDrawLine(renderer, r.x + 14, r.y + r.h - 50, r.x + r.w - 14, r.y + r.h - 50);
+            ui_label(r.x + 14, r.y + r.h - 26, on ? "New plays are kept." : "Nothing new is kept.", 12, 228, 228, 228, 190);
+            q = ui_cc_pill_rect(&r, c->kind, 0);
+            ui_cc_button(&q, ui_cc_waiting(c->row2) ? "Tap again" : "Clear", ui_cc_waiting(c->row2), 0, in);
+            break;
+        case CC_CLEAR:
+            ui_cc_head(&r, c, 104, 245);
+            q = ui_cc_pill_rect(&r, c->kind, 0);
+            ui_cc_button(&q, ui_cc_waiting(c->row) ? "Tap again" : "Clear", ui_cc_waiting(c->row), 0, in);
+            break;
+        case CC_RECAP:
+            ui_cc_head(&r, c, 0, 245);
+            ui_label(r.x + 50, r.y + 58, cfg_rc_rec ? "Built from the listening history." : "History is off, so nothing new is counted.",
+                     12, 228, 228, 228, 160);
+            q = ui_cc_pill_rect(&r, c->kind, 0);
+            ui_cc_button(&q, "Open ReCap", 0, 1, in);
+            q = ui_cc_pill_rect(&r, c->kind, 1);
+            ui_cc_button(&q, "Folders", 0, 0, in);
+            break;
+        case CC_THEME:
+            ui_cc_head(&r, c, 112, 245);
+            q = ui_cc_pill_rect(&r, c->kind, 0);
+            ui_cc_button(&q, "Open", 0, 0, in);
+            break;
+        }
+    }
+}
+
+/* Put the settings of one section back to how they start */
+static void ui_cc_reset(int sec)
+{
+    int i, j, k;
+
+    for (i = 0; i < UI_CC_N; i++) {
+        const UiCcCard *c = &ui_cc[i];
+
+        if (c->sec != sec || c->kind == CC_CLEAR)
+            continue;
+        if (c->row == 5)
+            cfg_queue_end = 0;
+        else if (c->row == UI_CC_OWN)
+            cfg_sub_own = 0;
+        else if (c->row == UI_ROW_BAR)
+            snprintf(cfg_bar_layout, sizeof(cfg_bar_layout), "%s", UI_BAR_DEF);
+        else if (c->row == 14)
+            ui_pref_choose(14, 0);      /* Tabs */
+        else
+            for (k = 0; k < 2; k++) {
+                int row = k ? c->row2 : c->row;
+
+                if (c->kind == CC_PV && k)
+                    break;              /* row2 is a Clear button */
+                for (j = 0; j < SETTINGS_N; j++) {
+                    const Setting *s = &settings_table[j];
+
+                    if (!s->label || s->row != row || !s->ptr || (s->type != ST_BOOL && s->type != ST_INT && s->type != ST_SECS))
+                        continue;
+                    if (s->type == ST_SECS)
+                        *(int64_t *)s->ptr = (int64_t)s->def * 1000;
+                    else
+                        *(int *)s->ptr = s->def;
+                }
+            }
+    }
+    settings_save();
+}
+
+static void ui_cc_drag(const SDL_Rect *view, int row, int x)
+{
+    UiPgItem it[64];
+    int k, total, n = ui_pg_build(view, it, 64, &total);
+
+    for (k = 0; k < n; k++) {
+        const UiCcCard *c = &ui_cc[it[k].card];
+        SDL_Rect r = ui_card_rect(view, &it[k]), tr = ui_cc_track(&r, c);
+        double t = av_clipd((double)(x - tr.x) / FFMAX(tr.w, 1), 0.0, 1.0);
+
+        if ((c->kind == CC_BG ? c->row2 : c->row) != row)
+            continue;
+        if (row == 19)
+            cfg_resume_min = ui_res_mins[(int)(t * 5.0 + 0.5)];
+        else
+            ui_sl_put(row, row == 1 ? ui_sl_lo(1) * pow(ui_sl_hi(1) / ui_sl_lo(1), t) :
+                           ui_sl_lo(row) + (ui_sl_hi(row) - ui_sl_lo(row)) * t);
+        break;
+    }
+}
+
+/* two taps: the first arms, the second does it */
+static int ui_cc_sure(int id)
+{
+    if (ui_cc_waiting(id)) {
+        ui_cc_armed = -1;
+        return 1;
+    }
+    ui_cc_armed = id;
+    ui_cc_armed_t = av_gettime_relative();
+    return 0;
+}
+
+static void ui_cc_click(const SDL_Rect *view, const UiPgItem *it, int x, int y)
+{
+    const UiCcCard *c;
+    SDL_Rect r, q;
+    int i, sel, m, s;
+
+    if (!it) {                          /* not on a card: a Reset button? */
+        for (s = 0; s < UI_CC_SECS; s++) {
+            q = ui_cc_reset_rect(view, ui_cc_order[s]);
+            if (ui_pf_in(&q, x, y) && ui_cc_sure(1000 + ui_cc_order[s]))
+                ui_cc_reset(ui_cc_order[s]);
+        }
+        return;
+    }
+    c = &ui_cc[it->card];
+    r = ui_card_rect(view, it);
+    switch (c->kind) {
+    case CC_SW:
+        if (c->row == UI_CC_OWN) {
+            cfg_sub_own = !cfg_sub_own;
+            settings_save();
+        } else
+            ui_pref_choose(c->row, c->row == 15 ? !cfg_home : !ui_cc_value(c->row));
+        break;
+    case CC_CHOICE:
+    case CC_RESUME: {
+        const char *name[6], *path[6];
+
+        m = ui_cc_opts(c, name, path, &sel);
+        for (i = 0; i < m; i++) {
+            q = ui_cc_opt(&r, m, i);
+            if (!ui_pf_in(&q, x, y))
+                continue;
+            if (c->kind == CC_RESUME) {
+                ui_pref_choose(17, i != 0);
+                if (i)
+                    ui_pref_choose(18, i == 2);
+            } else
+                ui_pref_choose(c->row, i);
+        }
+        break;
+    }
+    case CC_SLIDE:
+    case CC_BG:
+        if (c->kind == CC_BG && y < r.y + 60)
+            ui_pref_choose(25, !cfg_sub_back);
+        else if (y >= r.y + r.h - 46 && (c->row != 19 || cfg_resume) && (c->kind != CC_BG || cfg_sub_back)) {
+            ui_pref_drag = c->kind == CC_BG ? c->row2 : c->row;
+            SDL_CaptureMouse(SDL_TRUE);
+            ui_cc_drag(view, ui_pref_drag, x);
+        }
+        break;
+    case CC_BAR:
+        q = ui_cc_bar_in(&r);
+        ui_be_mouse(&q, x, y);
+        break;
+    case CC_PV:
+        q = ui_cc_pill_rect(&r, c->kind, 0);
+        if (ui_pf_in(&q, x, y)) {
+            if (ui_cc_sure(c->row2))
+                ui_pref_choose(c->row2, 0);
+        } else if (y < r.y + 60)
+            ui_pref_choose(c->row, !ui_cc_value(c->row));
+        break;
+    case CC_CLEAR:
+        q = ui_cc_pill_rect(&r, c->kind, 0);
+        if (ui_pf_in(&q, x, y) && ui_cc_sure(c->row))
+            ui_pref_choose(c->row, 0);
+        break;
+    case CC_RECAP:
+        q = ui_cc_pill_rect(&r, c->kind, 0);
+        if (ui_pf_in(&q, x, y)) {
+            ui_pref_choose(40, 0);
+            break;
+        }
+        q = ui_cc_pill_rect(&r, c->kind, 1);
+        if (ui_pf_in(&q, x, y))
+            ui_pref_choose(39, 0);
+        break;
+    case CC_THEME:
+        q = ui_cc_pill_rect(&r, c->kind, 0);
+        if (ui_pf_in(&q, x, y))
+            ui_panel_toggle(1);
+        break;
+    }
 }
 
 static void ui_prefs_draw(void)
@@ -11194,12 +11590,18 @@ static void ui_prefs_draw(void)
     ui_pg_off = av_clipd(ui_pg_off, 0.0, (double)ui_pg_max);
     ui_rb_pg = ui_pg_off;                       /* v105l: the rows are drawn stretched */
     ui_pg_off += ui_rb_get(UI_RB_PAGE);
-    if (!ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0])
-        for (c = 0; c < SC_N; c++)
-            if (c != SC_APPEARANCE && c != SC_COLOURS && ui_cat_rect(&p, c).w &&
-                (c == SC_GENERAL || ui_sec_y[c] - ui_pg_off <= UI_PREF_HEAD + 60 ||     /* v110zn */
-                 (ui_pg_off > 0.0 && ui_pg_off >= ui_pg_max - 1)))      /* the end of the page */
-                ui_prefs_cat = c;
+    if (ui_cc_on()) {                           /* v110zl: the section under the header is the lit one */
+        ui_prefs_cat = ui_cc_order[0];
+        for (c = 1; c < UI_CC_SECS; c++)
+            if (ui_sec_y[ui_cc_order[c]] - ui_pg_off <= UI_PREF_HEAD + 60)
+                ui_prefs_cat = ui_cc_order[c];
+        if (ui_pg_max > 0 && ui_pg_off >= ui_pg_max - 2)
+            ui_prefs_cat = ui_cc_order[UI_CC_SECS - 1];         /* the end of the page */
+        if (ui_cc_pin >= 0 && fabs(ui_pg_tgt - ui_cc_pin_tgt) < 1.0)
+            ui_prefs_cat = ui_cc_pin;                           /* a section too low to reach the top */
+        else
+            ui_cc_pin = -1;
+    }
     ui_cp_sync();
     body = view;
     {                                           /* v103: the rows stay under the header (v103r: on every page) */
@@ -11212,7 +11614,9 @@ static void ui_prefs_draw(void)
         pane.h = p.h - 6;
     }
     SDL_RenderSetClipRect(renderer, &pane);
-    for (k = 0; k < n && !ui_theme_mode; k++) {        /* v103q: the cards, under the rows */
+    if (ui_cc_on())
+        ui_cc_draw(&p, &view, &body, it, n, dt);       /* v110zl */
+    for (k = 0; k < n && !ui_theme_mode && !ui_cc_on(); k++) {   /* v103q: the cards, under the rows */
         int last_k = k, top, bot, m;
         SDL_Rect card;
         const char *head = ui_ps_q[0] ? NULL : ui_pg_head(it[k].row);
@@ -11242,125 +11646,7 @@ static void ui_prefs_draw(void)
         }
         k = last_k;
     }
-    if (!ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0])
-        for (c = 0; c < SC_N; c++) {            /* v110zk: section titles */
-            int ty = view.y + (c == SC_GENERAL ? UI_PREF_HEAD - UI_PG_INSET : ui_sec_y[c]) + 22 - (int)(ui_pg_off + 0.5);
-
-            if (c != SC_APPEARANCE && c != SC_COLOURS && ui_cat_rect(&p, c).w)
-                ui_label(view.x + ui_pr_mg - UI_CARD_OUT + 4, ty, ui_cat_name[c], 20, 245, 245, 245, 255);
-        }
-    if (ui_pg_tiles_on()) {                     /* v103z11: title, switch and state on the left, a large icon on the right */
-        static double kn[UI_PG_TILES];
-        static int kn_set;
-        static const int icon[UI_PG_TILES] = { UI_IC_EXPAND, UI_IC_GRID, UI_IC_HOME };
-        static const char *const name[UI_PG_TILES] = { "Start in fullscreen", "Layout", "Home button" };
-        int t, radius = (int)(18 * ui_round_k() + 0.5);
-
-        for (t = 0; t < 0; t++) {       /* v110zj: now cards */
-            SDL_Rect r = ui_pg_tile(&view, t), sw, knob;
-            int on = t == 0 ? cfg_fullscreen : t == 1 ? cfg_tabs : cfg_home && cfg_tabs;
-            int can = t != 2 || cfg_tabs;       /* the Home button needs tabs */
-            int hot = can && ui_pf_in(&r, ui_prefs_mx, ui_prefs_my) && ui_prefs_my >= body.y && ui_prefs_my < body.y + body.h;
-            int a = !can ? 80 : hot ? 255 : 220, px = 15, isz = r.w >= 200 ? 40 : 28;
-            const char *state = t == 1 ? (on ? "Tabs" : "Classic") : on ? "On" : "Off";
-
-            if (!kn_set)
-                kn[t] = on;
-            kn[t] += (on - kn[t]) * (1.0 - exp(-dt / 0.06));
-            if (fabs(on - kn[t]) < 0.01)
-                kn[t] = on;
-            else
-                ui_prefs_anim = 1;
-
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 28 : 17);
-            ui_rr_fill(&r, radius);
-            ui_rr_line(&r, radius, ui_flash(ui_tile_row[t]) > 0.0 ? 200 : 38);
-            if (ui_flash(ui_tile_row[t]) > 0.0)
-                ui_prefs_anim = 1;
-            while (px > 11 && ui_text_width(name[t], px) > r.w - 14 - isz - 18)
-                px--;
-            ui_label(r.x + 14, r.y + 28, name[t], px, 245, 245, 245, a);
-
-            sw.x = r.x + 14;
-            sw.y = r.y + 48;
-            sw.w = 54;
-            sw.h = 30;
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            if (on)
-                SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 220);
-            else
-                SDL_SetRenderDrawColor(renderer, 255, 255, 255, can ? 50 : 25);
-            ui_rr_fill(&sw, (int)(10 * ui_round_k() + 0.5));
-            knob.w = knob.h = sw.h - 8;
-            knob.x = sw.x + 4 + (int)((sw.w - 8 - knob.w) * kn[t] + 0.5);
-            knob.y = sw.y + 4;
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, can ? 245 : 100);
-            ui_rr_fill(&knob, (int)(7 * ui_round_k() + 0.5));
-            ui_label(sw.x + sw.w + 10, sw.y + sw.h / 2, state, 15, 245, 245, 245, !can ? 80 : on ? 255 : 180);
-            ui_icon(icon[t], r.x + r.w - 14 - isz, r.y + r.h / 2 + (r.w >= 200 ? 0 : -14), isz, 245, 245, 245, !can ? 60 : on ? 235 : 130);
-        }
-        kn_set = 1;
-    }
-
-    if (ui_pg_tiles_on()) {                     /* v103z6: the two large cards */
-        static const int icon[3] = { UI_IC_SKIP, UI_IC_VOLUME, UI_IC_GRID };
-        static const char *const name[3] = { "Seek", "Volume", "Navigate" };
-        int radius = (int)(18 * ui_round_k() + 0.5), c, sel, bx0, bx1;
-        SDL_Rect a = ui_pg_pair(&view, 0), b = ui_pg_pair(&view, 1), bar, fill, seg;
-        char text[160], value[32];
-
-        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 17);
-        ui_rr_fill(&a, radius);
-        ui_rr_fill(&b, radius);
-        ui_rr_line(&a, radius, 38);
-        ui_rr_line(&b, radius, 38);
-
-        ui_label(a.x + 16, a.y + 22, "Auto-hide duration", 16, 245, 245, 245, 255);
-        ui_hide_geom(&view, &bx0, &bx1);
-        bar.x = bx0;
-        bar.w = bx1 - bx0;
-        bar.h = ui_pref_drag == UI_HIDE_ROW ? 18 : 16;
-        bar.y = a.y + 88 - bar.h / 2;
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 40);
-        ui_pill(&bar);
-        fill = bar;
-        fill.w = FFMAX((int)(bar.w * av_clipd(ui_sl_t(UI_HIDE_ROW), 0.0, 1.0)), bar.h);
-        SDL_SetRenderDrawColor(renderer, av_clip(cfg_bar_r + 60, 0, 255), av_clip(cfg_bar_g + 60, 0, 255),
-                               av_clip(cfg_bar_b + 60, 0, 255), 230);
-        ui_pill(&fill);
-        ui_sl_text(UI_HIDE_ROW, value, sizeof(value));
-        ui_label(bar.x + bar.w + 10, a.y + 88, value, 18, 245, 245, 245, 255);
-        seg.w = seg.h = UI_HIDE_ICON;           /* the icon, in its own box on the right */
-        seg.x = a.x + a.w - 14 - seg.w;
-        seg.y = a.y + (a.h - seg.h) / 2;
-        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 18);
-        ui_rr_fill(&seg, (int)(16 * ui_round_k() + 0.5));
-        ui_icon(UI_IC_CLOCK, seg.x + seg.w / 2 - 19, seg.y + seg.h / 2, 38, 245, 245, 245, 220);
-
-        ui_label(b.x + 16, b.y + 22, "Scroll action", 16, 245, 245, 245, 255);
-        ui_dot_info(UI_CH_ROW, &sel, text, sizeof(text));
-        for (c = 0; c < 3; c++) {
-            int on = c == sel, ink = 245;
-
-            seg.x = b.x + 10 + c * (b.w - 20) / 3 + 2;
-            seg.w = (b.w - 20) / 3 - 4;
-            seg.y = b.y + 44;
-            seg.h = b.h - 54;
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            if (on)
-                SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, UI_SEL_A);
-            else
-                SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pf_in(&seg, ui_prefs_mx, ui_prefs_my) ? 40 : 18);
-            ui_rr_fill(&seg, (int)(14 * ui_round_k() + 0.5));
-            ui_icon(icon[c], seg.x + seg.w / 2 - 11, seg.y + 28, 22, ink, ink, ink, 255);
-            ui_label_c(seg.x + seg.w / 2, seg.y + 57, name[c], 13, ink, ink, ink, 255);
-        }
-    }
-
-    for (k = 0; k < n; k++) {
+    for (k = 0; k < n && !ui_cc_on(); k++) {
         static const int pic[UI_PREF_ROWS] = { UI_IC_VOLUME, UI_IC_EYE, UI_IC_EXPAND, UI_IC_DROP,
                                                UI_IC_BOOKMARK, UI_IC_EXIT, UI_IC_MOUSE, UI_IC_FADE, UI_IC_MOON,
                                                UI_IC_DROP, UI_IC_EXPAND, UI_IC_GEAR, UI_IC_DROP, UI_IC_SKIP, UI_IC_FILE,
@@ -11378,100 +11664,6 @@ static void ui_prefs_draw(void)
         cy = ui_pg_ccy(&view, &it[k]);          /* v97 */
         if (cy + it[k].h / 2 < p.y || cy - it[k].h / 2 > p.y + p.h)
             continue;                           /* scrolled out of sight */
-        if (i >= UI_CC) {                       /* v110zl */
-            SDL_Rect r = ui_card_rect(&view, &it[k]);
-
-            ui_cc_draw(i - UI_CC, &r);
-            continue;
-        }
-        if (it[k].cols) {                       /* v110zi: icon, state and switch on top, name and line below */
-            static double kn[UI_PREF_ROWS];
-            const char *names[10], *w = ui_pref_hint[i];
-            char store[10][32], line[96];
-            int sel, on, rad = (int)(18 * ui_round_k() + 0.5), ty, lines;
-            int hot = i == ui_prefs_hover;
-            SDL_Rect r = ui_card_rect(&view, &it[k]), sw, knob;
-
-            ui_pref_choices(i, names, store, &sel);
-            on = i == 14 ? cfg_tabs : sel >= 0 && !strcmp(names[sel], "On");
-            kn[i] += (on - kn[i]) * (1.0 - exp(-dt / 0.06));
-            if (fabs(on - kn[i]) < 0.01)
-                kn[i] = on;
-            else
-                ui_prefs_anim = 1;
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, (on ? 28 : 17) + (hot ? 10 : 0));
-            ui_rr_fill(&r, rad);
-            ui_rr_line(&r, rad, ui_flash(i) > 0.0 ? 200 : 38);
-            if (ui_flash(i) > 0.0)
-                ui_prefs_anim = 1;
-            {
-                const char *path = NULL, *title = ui_pref_title(i);
-                int m;
-
-                for (m = 0; m < (int)FF_ARRAY_ELEMS(ui_card_text); m++)
-                    if (ui_card_text[m].row == i) {
-                        title = ui_card_text[m].name;
-                        w = ui_card_text[m].line;
-                        path = ui_card_text[m].path;
-                    }
-                if (path)
-                    ui_path_icon(path, r.x + 14, r.y + 14, 26, i == 15 && !cfg_tabs ? 110 : 242);
-                else
-                    ui_icon(pic[i], r.x + 27, r.y + 27, 26, 245, 245, 245, 235);
-                snprintf(line, sizeof(line), "%s", title);
-            }
-            sw.w = 44;
-            sw.h = 24;
-            sw.x = r.x + r.w - 14 - sw.w;
-            sw.y = r.y + 15;
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            if (on)
-                SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 235);
-            else
-                SDL_SetRenderDrawColor(renderer, 255, 255, 255, 50);
-            ui_rr_fill(&sw, (int)(9 * ui_round_k() + 0.5));
-            knob.w = knob.h = 18;
-            knob.x = sw.x + 3 + (int)(20 * kn[i] + 0.5);
-            knob.y = sw.y + 3;
-            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 245);
-            ui_rr_fill(&knob, (int)(6 * ui_round_k() + 0.5));
-            {
-                const char *st = i == 14 ? (on ? "Tabs" : "Classic") : on ? "On" : "Off";
-                char name[96];
-
-                snprintf(name, sizeof(name), "%s", line);
-                ui_label(sw.x - 8 - ui_text_width(st, 13), sw.y + 12, st, 13, 245, 245, 245, 190);
-                snprintf(line, sizeof(line), "%s", name);
-            }
-            ui_fit_text(line, 14, r.w - 28);
-            ui_label(r.x + 14, r.y + 62, line, 14, 245, 245, 245, 255);
-            for (ty = r.y + 82, lines = 0; w && *w && lines < 2; ty += 17, lines++) {   /* wrap in two lines */
-                size_t len = 0, fit = 0;
-
-                line[0] = 0;
-                while (w[len] && len < sizeof(line) - 1) {
-                    line[len] = w[len];
-                    len++;
-                    line[len] = 0;
-                    if (!w[len] || w[len] == ' ') {
-                        if (ui_text_width(line, 12) > r.w - 28)
-                            break;
-                        fit = len;
-                    }
-                }
-                if (!fit)
-                    fit = len;
-                line[fit] = 0;
-                if (lines == 1 && w[fit])
-                    ui_fit_text(line, 12, r.w - 40);
-                ui_label(r.x + 14, ty, line, 12, 225, 225, 225, 180);
-                w += fit;
-                while (*w == ' ')
-                    w++;
-            }
-            continue;
-        }
         if (ui_pref_dots(i)) {                  /* v103w: title, dots, description */
             char text[160];
             int sel, nd = ui_dot_info(i, &sel, text, sizeof(text));
@@ -11947,9 +12139,9 @@ static void ui_prefs_draw(void)
             ix = mark.x + (ui_cat_names(&p) ? 16 + UI_CAT_ICON / 2 : mark.w / 2);       /* middle of the icon */
             cy = mark.y + mark.h / 2;
             if (on)
-                ui_icon(ui_cat_ic[c], ix, cy, UI_CAT_ICON, 255, 255, 255, 255);
+                ui_icon(ui_cat_ic[c], ix - UI_CAT_ICON / 2, cy, UI_CAT_ICON, 255, 255, 255, 255);
             else
-                ui_icon(ui_cat_ic[c], ix, cy, UI_CAT_ICON, 245, 245, 245, hot ? 255 : 200);
+                ui_icon(ui_cat_ic[c], ix - UI_CAT_ICON / 2, cy, UI_CAT_ICON, 245, 245, 245, hot ? 255 : 200);
             if (ui_cat_names(&p))
                 ui_label(ix + UI_CAT_ICON / 2 + 11, cy, ui_cat_name[c], UI_CAT_TEXT, 245, 245, 245, on || hot ? 255 : 180);
         }
@@ -12048,7 +12240,7 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
                     if (x < r.x || x >= r.x + r.w)
                         continue;               /* another column */
                 }
-                row = it[k].row;
+                row = it[k].row;                /* k stays on this card */
                 cy = ui_pg_ccy(&view, &it[k]);  /* v97 */
                 break;
             }
@@ -12057,19 +12249,6 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
     ui_prefs_mx = x;
     ui_prefs_my = y;
 
-    if (row >= UI_CC && (ev->type == SDL_MOUSEMOTION ? (ev->motion.state & SDL_BUTTON_LMASK) != 0 :
-                         ev->type == SDL_MOUSEBUTTONDOWN && ev->button.button == SDL_BUTTON_LEFT)) {
-        for (k = 0; k < n; k++)                 /* v110zl: a press on one of the Playing cards */
-            if (it[k].row == row) {
-                SDL_Rect r = ui_card_rect(&view, &it[k]);
-
-                ui_cp_blur();
-                ui_cc_click(row - UI_CC, &r, x, y);
-            }
-        return 1;
-    }
-    if (row >= UI_CC && ev->type != SDL_MOUSEWHEEL)
-        row = -1;                               /* no old row logic for them */
     if (ev->type == SDL_MOUSEMOTION) {
         ui_prefs_hover = row;
         ui_prefs_cat_hover = cat;
@@ -12078,16 +12257,6 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
             y < p.y || y >= p.y + p.h) {
             ui_cp_blur();
             ui_prefs_open = 0;                  /* right-click or a click outside closes it */
-        } else if (row == 15 && !cfg_tabs && ui_is_card(row)) {
-            ;                                       /* the Home button needs tabs */
-        } else if (row >= 0 && ui_is_card(row)) {   /* v110zi: flip the switch */
-            const char *names[10];
-            char store[10][32];
-            int sel;
-
-            ui_cp_blur();
-            ui_pref_choices(row, names, store, &sel);
-            ui_pref_choose(row, sel == 0);      /* two choices: take the other one */
         } else if (ui_theme_mode && y < p.y + UI_PREF_HEAD) {     /* v103: a preset */
             int t;
 
@@ -12148,33 +12317,15 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
             {                                   /* glide to the section */
                 ui_pref_sub = -1;
                 ui_prefs_cat = cat;
-                ui_pg_tgt = cat == SC_GENERAL ? 0 : FFMAX(ui_sec_y[cat] - (UI_PREF_HEAD - UI_PG_INSET) - 8, 0);
+                ui_pg_tgt = cat == ui_cc_order[0] ? 0 : av_clipd(ui_sec_y[cat] - (UI_PREF_HEAD - UI_PG_INSET), 0, ui_pg_max);
+                ui_cc_pin = cat;
+                ui_cc_pin_tgt = ui_pg_tgt;
                 ui_prefs_hover = -1;
             }
-        } else if (ui_pg_tiles_on() && row < 0 && y >= p.y + UI_PREF_HEAD && y < view.y + view.h) {
-            int t;                              /* v103u: a click on a tile flips it */
-
+        } else if (ui_cc_on()) {                    /* v110zl */
             ui_cp_blur();
-            for (t = 0; t < 0; t++) {       /* v110zj: now cards */
-                SDL_Rect r = ui_pg_tile(&view, t);
-
-                if (ui_pf_in(&r, x, y)) {
-                    /* choice 1 is "on", except the layout row, where choice 0 is Tabs */
-                    int idx = t == 0 ? !cfg_fullscreen : t == 1 ? cfg_tabs : !cfg_home;
-
-                    ui_pref_choose(ui_tile_row[t], idx);
-                }
-            }
-            {                                   /* v103z6 */
-                SDL_Rect a = ui_pg_pair(&view, 0), b = ui_pg_pair(&view, 1);
-
-                if (ui_pf_in(&a, x, y) && y >= a.y + 76) {
-                    ui_pref_drag = UI_HIDE_ROW;
-                    SDL_CaptureMouse(SDL_TRUE);
-                    ui_sl_drag_to(&view, UI_HIDE_ROW, x);
-                } else if (ui_pf_in(&b, x, y) && y >= b.y + 44)
-                    ui_pref_choose(UI_CH_ROW, av_clip((x - b.x - 10) * 3 / FFMAX(b.w - 20, 1), 0, 2));
-            }
+            if (y >= p.y + UI_PREF_HEAD)
+                ui_cc_click(&view, row >= 0 ? &it[k] : NULL, x, y);
         } else if (row == UI_ROW_BAR) {
             SDL_Rect q;
 
@@ -12507,7 +12658,6 @@ static void ui_font_apply(const char *name, const char *file)
     settings_save();
 }
 
-static void ui_panel_toggle(int theme);
 static SDL_Rect ui_fn_rect(const SDL_Rect *p, int wh)
 {
     SDL_Rect q = *p;
@@ -12952,12 +13102,6 @@ static int ui_prefs_event(VideoState *is, SDL_Event *ev)
             if (is)
                 is->force_refresh = 1;
             return 1;
-        }
-        if (ui_pg_tiles_on()) {                 /* v103z6 */
-            SDL_Rect v = ui_pg_view(&p), a = ui_pg_pair(&v, 0);
-
-            if (ui_pf_in(&a, ui_prefs_mx, ui_prefs_my))
-                r = UI_HIDE_ROW;
         }
         if (ui_theme_mode && ui_prefs_my >= ui_theme_strip(&p).y && ui_prefs_my < ui_theme_strip(&p).y + 32) {   /* Backdrops */
             ui_theme_bd_scroll(&p, fabs(ax) > fabs(ay) ? ax * 52.0 : -ay * 52.0);

@@ -1,5 +1,10 @@
 # Changelog
 
+## v110zo
+
+- Preferences is one control centre: every setting is a card, in the order Playback, Subtitles, Controls, Window, Privacy.
+- Choice, slider, subtitle, control bar, privacy and ReCap cards, with a Reset on each section.
+
 ## v110zn
 
 - Preferences: Playing is now Playback, and General is lit at the top of the page.
