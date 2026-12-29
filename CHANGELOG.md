@@ -1,5 +1,9 @@
 # Changelog
 
+## v110zc
+
+- Preferences: liquid-glass header pills, no description lines, the wheel scrolls instead of moving sliders.
+
 ## v110zb
 
 - Light frost: no grey veil, the blurred picture itself is brightened. Fainter grain.

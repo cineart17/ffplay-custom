@@ -7191,8 +7191,8 @@ static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, 
         ui_grain(t, r);                         /* v110za: on both looks' panels, not while fading */
     if (ui_lg_rim) {                            /* v76: the floating controls: a soft light on the upper half and a thin bright edge */
         for (j = 0; j <= nv; j++) {
-            vs[j].color.a = (Uint8)(0);
-            vr[j].color.a = (Uint8)(vr[j].color.a * 0.15 * ui_lg_fade);
+            vs[j].color.a = (Uint8)(vs[j].color.a * 0.35 * ui_lg_fade);    /* v110zc */
+            vr[j].color.a = (Uint8)(vr[j].color.a * 0.55 * ui_lg_fade);
         }
         SDL_RenderGeometry(renderer, NULL, vs, nv + 1, idx, ni);
         SDL_RenderGeometry(renderer, NULL, vr, nv + 1, idx, nrim);
@@ -7354,10 +7354,10 @@ static void ui_float_glass(const SDL_Rect *t, SDL_Texture *blur, int al, int hot
     }
     ui_ink_dark = 0;
     ui_lg_src = blur;
-    ui_lg_lens = 0.0;                           /* v110y: no bend at the edge */
+    ui_lg_lens = 14.0;                          /* v110zc: the bend at the edge */
     ui_lg_fade = al / 255.0;
     ui_lg_rim = 1;                              /* keeps this control's own dark tint */
-    ui_liquid(t, t->h / 2, hot ? 78 : 14, hot ? 82 : 16, hot ? 94 : 22, 112, 0);     /* a smoked veil: white text stays readable over a bright tile */
+    ui_liquid(t, t->h / 2, hot ? 78 : 14, hot ? 82 : 16, hot ? 94 : 22, 80, 0);     /* a smoked veil: white text stays readable over a bright tile */
     ui_lg_src = NULL;
     ui_lg_lens = 0.0;
     ui_lg_fade = 1.0;
@@ -8650,12 +8650,6 @@ static void ui_pr_grab(const SDL_Rect *p)
 
 static void ui_pr_glass(const SDL_Rect *t)
 {
-    if (cfg_light) {                            /* v110y: a white pill */
-        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45);        /* v110z */
-        ui_pill(t);
-        return;
-    }
     if (cfg_solid) {                            /* Solid: a plain fill, so rows do not show through the text */
         int r, g, b;
 
@@ -9834,8 +9828,8 @@ static int ui_pref_is_value(int row)
 /* v105d: does this row carry its description? (not in a very small window) */
 static int ui_pg_hinted(int row)
 {
-    return !ui_theme_mode && ui_pref_sub < 0 && UI_PREF_ROW >= 40 && row >= 0 && row < UI_PREF_ROWS &&
-           row != UI_HIDE_ROW && row != UI_CH_ROW && ui_pref_hint[row] && ui_pref_hint[row][0];
+    (void)row;
+    return 0;                                   /* v110zc: no description lines */
 }
 
 static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
@@ -12330,7 +12324,7 @@ static int ui_prefs_event(VideoState *is, SDL_Event *ev)
             ui_sr_scroll(&ui_pref_sr[r], fabs(ax) > fabs(ay) ? ax * 52.0 : -ay * 52.0);     /* sideways, by a swipe or by the wheel */
         } else if (r >= 0 && r == UI_ROW_PICKER && ui_cp_wheel_hue(ay)) {
             ;                                   /* v96: the wheel on the hue strip turns the hue */
-        } else if (r >= 0 && ui_pref_slider(r)) {   /* v96: a slider under the mouse always takes the wheel (the page scrolls anywhere else) */
+        } else if (r >= 0 && ui_pref_slider(r) && ui_pg_max <= 0) {     /* v110zc */   /* v96: a slider under the mouse always takes the wheel (the page scrolls anywhere else) */
             if (ay * acc < 0.0)
                 acc = 0.0;
             acc += ay;
