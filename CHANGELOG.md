@@ -1,5 +1,8 @@
 # Changelog
 
+## v110zi
+- On/off settings in Preferences are cards in a grid
+
 ## v110zh
 - Smoother panel and header outlines, more room beside section icons
 
