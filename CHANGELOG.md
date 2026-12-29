@@ -1,5 +1,11 @@
 # Changelog
 
+## v110zu
+
+- File picker and ReCap artist pages: songs without cover art show the Elementary music icon.
+- File picker search: only videos, songs and subtitle files, listed in that order in every section.
+- A subtitle found by search loads onto the video that is playing.
+
 ## v110zt
 
 - Preferences: scrolling adjusts a slider only when the cursor is on the slider itself.
