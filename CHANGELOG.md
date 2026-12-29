@@ -1,5 +1,10 @@
 # Changelog
 
+## v110zl
+
+- Preferences: Resume, Resume files over, When the queue ends and Dropped files are cards, as in the design.
+- Resume and Ask/Auto are one choice now. The Playback section is now called Playing.
+
 ## v110zk
 - A title above each Preferences section
 
