@@ -1,5 +1,9 @@
 # Changelog
 
+## v110zd
+
+- Preferences: new Controls and Privacy tabs; General is shorter.
+
 ## v110zc
 
 - Preferences: liquid-glass header pills, no description lines, the wheel scrolls instead of moving sliders.

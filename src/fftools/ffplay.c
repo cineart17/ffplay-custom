@@ -1941,8 +1941,8 @@ static int     cfg_backdrop = 1;            /* 1 snow, 2 bokeh, 3 stars, 4 rain,
 /* v84: the control bar is a list of elements (see ui_bar_parse), kept as text: prev,play,next,elapsed,seek,remaining,skip-10,... */
 #define UI_BAR_DEF "prev,play,next,elapsed,seek,remaining,shuffle,repeat,mute,vol,volnum"
 static char    cfg_bar_layout[256] = UI_BAR_DEF;
-enum { SC_GENERAL, SC_PLAYBACK, SC_SUBS, SC_APPEARANCE, SC_COLOURS, SC_BAR, SC_N };      /* the categories of the Preferences page (v96b: Playback) */
-static const char *const ui_cat_name[SC_N] = { "General", "Playback", "Subtitles", "Appearance", "Colours", "Control bar" };
+enum { SC_GENERAL, SC_PLAYBACK, SC_CONTROLS, SC_SUBS, SC_PRIVACY, SC_APPEARANCE, SC_COLOURS, SC_BAR, SC_N };      /* the categories of the Preferences page (v96b: Playback) */
+static const char *const ui_cat_name[SC_N] = { "General", "Playback", "Controls", "Subtitles", "Privacy", "Appearance", "Colours", "Control bar" };
 
 /* v82: the red, green and blue of one of those colours (the accent if it has none of its own) */
 static void ui_col_pick(int packed, int *r, int *g, int *b)
@@ -2121,7 +2121,7 @@ static const Setting settings_table[] = {
       "Colors used in the colour picker lately (hex, newest first)" },
     { "bar_layout", ST_STR, cfg_bar_layout, 0, 0, 0, sizeof(cfg_bar_layout),
       "The control bar, left to right: prev, play, next, shuffle, repeat, elapsed, remaining, seek, skip-10 (any seconds, - or +), mute, vol, volnum. Empty = the default",
-      "Control bar", SC_GENERAL, 13 },
+      "Control bar", SC_CONTROLS, 13 },
     { "remember_volume", ST_BOOL, &cfg_remember_volume, 1, 0, 1, 0,
       "1 = remember the volume between runs, 0 = always start at full volume",
       "Remember volume", SC_PLAYBACK, 4 },
@@ -2215,16 +2215,16 @@ static const Setting settings_table[] = {
       "v107: 1 = a subtitle that names a font (.ass, .ssa, <font face>) is drawn in it, when it is installed" },
     { "remember_recent", ST_BOOL, &cfg_remember_recent, 1, 0, 1, 0,
       "Privacy: 1 = the files and folders played last are remembered, 0 = nothing new is added to those lists",
-      "Remember recent files", SC_GENERAL, 33 },
-    { "clear_recents", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Recent files and folders", SC_GENERAL, 34 },
-    { "clear_resume", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Resume positions", SC_GENERAL, 35 },
-    { "clear_covers", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Cached covers", SC_GENERAL, 36 },
+      "Remember recent files", SC_PRIVACY, 33 },
+    { "clear_recents", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Recent files and folders", SC_PRIVACY, 34 },
+    { "clear_resume", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Resume positions", SC_PRIVACY, 35 },
+    { "clear_covers", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Cached covers", SC_PRIVACY, 36 },
     { "recap_record", ST_BOOL, &cfg_rc_rec, 1, 0, 1, 0,
       "v108: 1 = plays are logged on this computer for ReCap, 0 = nothing is logged",
-      "Record listening history", SC_GENERAL, 37 },
-    { "recap_folders", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Folders that count", SC_GENERAL, 39 },
-    { "recap_open", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Open ReCap", SC_GENERAL, 40 },
-    { "clear_recap", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Listening history", SC_GENERAL, 38 },
+      "Record listening history", SC_PRIVACY, 37 },
+    { "recap_folders", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Folders that count", SC_PRIVACY, 39 },
+    { "recap_open", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Open ReCap", SC_PRIVACY, 40 },
+    { "clear_recap", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Listening history", SC_PRIVACY, 38 },
 };
 #define SETTINGS_N ((int)FF_ARRAY_ELEMS(settings_table))
 
@@ -7647,7 +7647,7 @@ static const char *ui_pg_head(int row)
     case 24: return "Size and background";
     case 30: return "Text";
     case 26: return "Position, colour and files";
-    case 33: return "Privacy";
+    case 33: return "Files";
     }
     return NULL;
 }
@@ -9509,7 +9509,7 @@ static int ui_cp_mouse(const SDL_Rect *q, int x, int y)
 
 /* ----- the categories and the page ----- */
 static void ui_fit_text(char *s, int px, int max_w);        /* v90c: the category names are fitted */
-static const int ui_cat_ic[SC_N] = { UI_IC_GEAR, UI_IC_PLAY, UI_IC_SUBS, UI_IC_EYE, UI_IC_DROP, UI_IC_SKIP };      /* v90c, v96b: General, Playback, Appearance, Colours, Control bar */
+static const int ui_cat_ic[SC_N] = { UI_IC_GEAR, UI_IC_PLAY, UI_IC_MOUSE, UI_IC_SUBS, UI_IC_TRASH, UI_IC_EYE, UI_IC_DROP, UI_IC_SKIP };      /* v90c, v96b: General, Playback, Appearance, Colours, Control bar */
 
 #define UI_CAT_PAD 6            /* v103z13: space between the edge of the pill and the categories */
 #define UI_CAT_GAP 4            /* space between two categories */
