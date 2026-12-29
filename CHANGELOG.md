@@ -1,5 +1,9 @@
 # Changelog
 
+## v110z
+
+- Light glass is now a thinner grey frost with white text.
+
 ## v110y
 
 - Frosted glass in two looks, Dark and Light (Preferences: Glass look).

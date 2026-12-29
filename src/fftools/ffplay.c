@@ -7019,13 +7019,20 @@ static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, 
 
     if (!ui_lg_rim) {                           /* v110y: panels and the bar; floating buttons keep their own tint */
         if (cfg_light && shadow) {              /* Light: milky white */
-            tr = tg = tb = 244;
-            ta = 178;
+            int b = ui_glass_boost();           /* v110z */
+
+            tr = FFMAX(196 - b, 90);
+            tg = tr + 4;
+            tb = tr + 10;
+            ta = FFMIN(115 + b / 2, 180);
         } else {                                /* Dark (the bar over video is always dark): denser on a bright picture */
             tr = tg = 24;
             tb = 26;
             ta = FFMIN((shadow ? 115 : 125) + ui_glass_boost(), 225);
         }
+    } else if (cfg_light) {                     /* v110z */
+        tr = tg = tb = 255;
+        ta = 40;
     } else {
         ta = FFMIN(ta + ui_glass_boost(), 230);                            /* v103z4 */
     }
@@ -7170,7 +7177,7 @@ static int ui_solid_ink(void)
     int fr, fg, fb;
 
     if (!cfg_solid)
-        return cfg_light;                       /* v110y */
+        return 0;                               /* v110z: white text on both looks */
     ui_solid_fill(&fr, &fg, &fb);
     return ui_solid_light(fr, fg, fb);
 }
@@ -7200,7 +7207,7 @@ static void ui_glass(const SDL_Rect *t, int r)
         ui_col_pick(cfg_glassc, &gr, &gg, &gb);
         ui_liquid(t, r, 22 + gr / 16, 24 + gg / 16, 28 + gb / 16, 30 + 2 * cfg_tint, 1);
     }    /* the blurred picture, under a smoked veil (strong enough for white text on a bright picture) */
-    ui_ink_dark = cfg_light ? 1 : ink;          /* v110y: dark text on light frost */
+    ui_ink_dark = ink;
 }
 
 /* Dark liquid glass: the pill of the seek and volume bars, over the video */
@@ -7329,7 +7336,6 @@ static void ui_glass_scene(const SDL_Rect *t, int r)
     ui_lg_src = fb;
     ui_liquid(t, r, 22 + gr / 16, 24 + gg / 16, 28 + gb / 16, 30 + 2 * cfg_tint, 1);
     ui_lg_src = NULL;
-    ink = cfg_light ? 1 : ink;                  /* v110y */
     ui_ink_dark = ink;
 }
 
@@ -8599,7 +8605,7 @@ static void ui_pr_glass(const SDL_Rect *t)
 {
     if (cfg_light) {                            /* v110y: a white pill */
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 150);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 45);        /* v110z */
         ui_pill(t);
         return;
     }
@@ -8682,7 +8688,7 @@ static void ui_ps_draw(const SDL_Rect *p)
             SDL_SetRenderDrawColor(renderer, 10, 12, 16, (int)(150.0 * veil) * (sh - i) / sh);
             SDL_RenderFillRect(renderer, &vr);
         }
-    ui_ink_dark = cfg_light;                    /* v110y */
+    ui_ink_dark = 0;
     ui_ps_geom(p, &box, &xb);
     cy = box.y + box.h / 2;
     if (!ui_theme_mode && ui_ps_t < 0.01) {     /* v103z12 */
@@ -10628,7 +10634,7 @@ static void ui_prefs_draw(void)
         ui_lg_src = ui_blur_tex[2];             /* the heavier blur (1/8 size), as frosted glass */
         ui_liquid(&p, 28, 22 + gr / 16, 24 + gg / 16, 28 + gb / 16, 55 + cfg_tint, 1);
         ui_lg_src = NULL;
-        ui_ink_dark = cfg_light ? 1 : ink;      /* v110y */
+        ui_ink_dark = ink;
         ui_rr_line(&p, (int)(28 * ui_round_k() + 0.5), 85);
     }
 
@@ -11938,7 +11944,7 @@ static void ui_fn_draw(void)
         ui_lg_src = ui_blur_tex[2];
         ui_liquid(&q, 28, 22 + gr / 16, 24 + gg / 16, 28 + gb / 16, 55 + cfg_tint, 1);
         ui_lg_src = NULL;
-        ui_ink_dark = cfg_light ? 1 : ink;      /* v110y */
+        ui_ink_dark = ink;
         ui_rr_line(&q, (int)(28 * ui_round_k() + 0.5), 85);
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
