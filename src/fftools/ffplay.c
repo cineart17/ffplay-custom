@@ -1943,7 +1943,7 @@ static int     cfg_backdrop = 1;            /* 1 snow, 2 bokeh, 3 stars, 4 rain,
 static char    cfg_bar_layout[256] = UI_BAR_DEF;
 static int ui_bar_none(void) { return !strcmp(cfg_bar_layout, "none"); }   /* v110ze: emptied by hand: no strip */
 enum { SC_GENERAL, SC_PLAYBACK, SC_CONTROLS, SC_SUBS, SC_PRIVACY, SC_APPEARANCE, SC_COLOURS, SC_BAR, SC_N };      /* the categories of the Preferences page (v96b: Playback) */
-static const char *const ui_cat_name[SC_N] = { "General", "Playing", "Controls", "Subtitles", "Privacy", "Appearance", "Colours", "Control bar" };
+static const char *const ui_cat_name[SC_N] = { "General", "Playback", "Controls", "Subtitles", "Privacy", "Appearance", "Colours", "Control bar" };
 
 /* v82: the red, green and blue of one of those colours (the accent if it has none of its own) */
 static void ui_col_pick(int packed, int *r, int *g, int *b)
@@ -11197,7 +11197,8 @@ static void ui_prefs_draw(void)
     if (!ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0])
         for (c = 0; c < SC_N; c++)
             if (c != SC_APPEARANCE && c != SC_COLOURS && ui_cat_rect(&p, c).w &&
-                (c == SC_GENERAL || ui_sec_y[c] - ui_pg_off <= view.h / 2))
+                (c == SC_GENERAL || ui_sec_y[c] - ui_pg_off <= UI_PREF_HEAD + 60 ||     /* v110zn */
+                 (ui_pg_off > 0.0 && ui_pg_off >= ui_pg_max - 1)))      /* the end of the page */
                 ui_prefs_cat = c;
     ui_cp_sync();
     body = view;

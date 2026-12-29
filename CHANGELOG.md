@@ -1,5 +1,9 @@
 # Changelog
 
+## v110zn
+
+- Preferences: Playing is now Playback, and General is lit at the top of the page.
+
 ## v110zm
 
 - Preferences: Scroll action and Auto-hide are now cards like the mockup.
