@@ -6958,7 +6958,7 @@ static av_unused void ui_blur_strip(int x, int y, int w, int h)
    picture from further in, stretched); a light haze; a soft highlight on the upper half; and a bright rim that is
    strongest where the light falls (upper left) and where it comes out (lower right). It is built from a mesh of rings
    that follow the rounded shape, so the edge is smooth and the bend is smooth. */
-#define UI_LG_ARC 10                    /* points along each corner */
+#define UI_LG_ARC 16                    /* points along each corner */
 #define UI_LG_NS 5                      /* points along each straight side (short triangles, even on a long edge) */
 #define UI_LG_B (UI_LG_ARC + 1 + UI_LG_NS)
 #define UI_LG_RINGS 7
@@ -9548,7 +9548,7 @@ static int ui_cat_shown(int c)
 /* Width of one category: icon and name side by side, or the icon alone */
 static int ui_cat_w(int c, int names)
 {
-    return names ? 16 + UI_CAT_ICON + 8 + ui_text_width(ui_cat_name[c], UI_CAT_TEXT) + 16 : 48;
+    return names ? 16 + UI_CAT_ICON + 11 + ui_text_width(ui_cat_name[c], UI_CAT_TEXT) + 16 : 48;
 }
 
 /* Width of the whole pill */
@@ -10662,27 +10662,41 @@ static void ui_angle(int x, int cy, int dir, int a)
 
 /* v103r: a faint 1 px rounded outline, the edge of a pane of glass */
 static void ui_rr_line(const SDL_Rect *t, int r, int a)
-{
-    SDL_FPoint pt[4 * 9 + 1];
-    int c, s, n = 0;
+{                                               /* v110zh: soft on both sides */
+    enum { SEG = 16, NP = 4 * (SEG + 1) };      /* points per corner, points per outline */
+    SDL_Vertex v[3 * NP];
+    int idx[2 * NP * 6];
+    int c, i, k, n = 0, ni = 0;
 
     r = FFMIN(r, FFMIN(t->w, t->h) / 2);
     for (c = 0; c < 4; c++) {                   /* top left, top right, bottom right, bottom left */
-        float cx = (c == 1 || c == 2) ? t->x + t->w - 1 - r : t->x + r;
-        float cy = c >= 2 ? t->y + t->h - 1 - r : t->y + r;
+        float cx = (c == 1 || c == 2) ? t->x + t->w - r : t->x + r;
+        float cy = c >= 2 ? t->y + t->h - r : t->y + r;
 
-        for (s = 0; s <= 8; s++) {
-            double ang = M_PI + (c + s / 8.0) * M_PI / 2.0;
+        for (i = 0; i <= SEG; i++, n++) {
+            double ang = M_PI + (c + (double)i / SEG) * M_PI / 2.0;
 
-            pt[n].x = cx + (float)(r * cos(ang));
-            pt[n].y = cy + (float)(r * sin(ang));
-            n++;
+            for (k = 0; k < 3; k++) {           /* outside (clear), on the line, inside (clear) */
+                double rr = r - 0.5 + (1 - k);
+                SDL_Vertex *p = &v[k * NP + n];
+
+                p->position.x = cx + (float)(rr * cos(ang));
+                p->position.y = cy + (float)(rr * sin(ang));
+                p->color.r = p->color.g = p->color.b = 255;
+                p->color.a = k == 1 ? a : 0;
+                p->tex_coord.x = p->tex_coord.y = 0;
+            }
         }
     }
-    pt[n++] = pt[0];
+    for (k = 0; k < 2; k++)                     /* join neighbouring outlines */
+        for (i = 0; i < NP; i++) {
+            int p0 = k * NP + i, p1 = k * NP + (i + 1) % NP;
+
+            idx[ni++] = p0;  idx[ni++] = p1;  idx[ni++] = p0 + NP;
+            idx[ni++] = p1;  idx[ni++] = p1 + NP;  idx[ni++] = p0 + NP;
+        }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, a);
-    SDL_RenderDrawLinesF(renderer, pt, n);
+    SDL_RenderGeometry(renderer, NULL, v, 3 * NP, idx, ni);
 }
 
 /* v103s: a search result that was chosen: its page opens at the row and the name is bright for a moment */
@@ -11465,7 +11479,7 @@ static void ui_prefs_draw(void)
             else
                 ui_icon(ui_cat_ic[c], ix, cy, UI_CAT_ICON, 245, 245, 245, hot ? 255 : 200);
             if (ui_cat_names(&p))
-                ui_label(ix + UI_CAT_ICON / 2 + 8, cy, ui_cat_name[c], UI_CAT_TEXT, 245, 245, 245, on || hot ? 255 : 180);
+                ui_label(ix + UI_CAT_ICON / 2 + 11, cy, ui_cat_name[c], UI_CAT_TEXT, 245, 245, 245, on || hot ? 255 : 180);
         }
 
     }

@@ -1,5 +1,8 @@
 # Changelog
 
+## v110zh
+- Smoother panel and header outlines, more room beside section icons
+
 ## v110zg
 - Preferences has one frosted header (title, sections, search) and a wider panel
 
