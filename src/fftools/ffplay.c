@@ -37954,7 +37954,7 @@ static void ui_rc_tile(int x, int y, int size, const UiRcTop *s)
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 170);
         ui_pill(&b);
         ui_icon(type, b.x + UI_RS(3), b.y + b.h / 2, UI_RC_BADGE - UI_RS(6), 245, 245, 245, 235);
-    } else if (!s->video && ui_rc_art_open >= 0) {      /* v110zu: an artist page */
+    } else if (!s->video) {                             /* v110zv: every ReCap tile of a song */
         ui_music_icon(x, y, size);
     } else {
         SDL_SetRenderDrawColor(renderer, col[h][0], col[h][1], col[h][2], 220);

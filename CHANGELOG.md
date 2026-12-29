@@ -1,5 +1,9 @@
 # Changelog
 
+## v110zv
+
+- ReCap: every song without cover art shows the Elementary music icon.
+
 ## v110zu
 
 - File picker and ReCap artist pages: songs without cover art show the Elementary music icon.
