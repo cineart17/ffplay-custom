@@ -1,5 +1,8 @@
 # Changelog
 
+## v110zk
+- A title above each Preferences section
+
 ## v110zj
 - General tiles are cards too; shorter names and new icons
 

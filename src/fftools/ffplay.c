@@ -9651,6 +9651,7 @@ static SDL_Rect ui_pg_pair(const SDL_Rect *view, int k)
     SDL_Rect r = ui_pg_tile(view, 0);
     int wide = view->w - 2 * (ui_pr_mg - UI_CARD_OUT);
 
+    r.y += 40;
     r.w = (wide - UI_PG_TILE_GAP) / 2;
     r.h = UI_PG_PAIR_H;
     r.x += k * (r.w + UI_PG_TILE_GAP);
@@ -10124,7 +10125,7 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
     }
 
     if (ui_pg_tiles_on())
-        y += 8 + UI_PG_PAIR_H + UI_PG_TILE_GAP;     /* v103u, v103z6 */
+        y += 40 + 8 + UI_PG_PAIR_H + UI_PG_TILE_GAP;     /* v103u, v103z6 */
     for (int c = 0; c < (ui_theme_mode || ui_ps_q[0] ? 1 : SC_N); c++) {
     int first = 1, col = 0, cols = view->w >= 800 ? 4 : 2;
     if (!ui_theme_mode && !ui_ps_q[0] && (c == SC_APPEARANCE || c == SC_COLOURS))
@@ -10144,6 +10145,8 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
         if (!ui_theme_mode && !ui_ps_q[0] && first) {
             first = 0;
             ui_sec_y[c] = y;
+            if (c != SC_GENERAL)
+                y += 40;                /* v110zk: the section title */
             if (c == SC_SUBS && ui_pv_room(view)) {   /* the preview scrolls with its section */
                 ui_pv_y = y;
                 y += ui_pv_room(view);
@@ -11070,6 +11073,13 @@ static void ui_prefs_draw(void)
         }
         k = last_k;
     }
+    if (!ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0])
+        for (c = 0; c < SC_N; c++) {            /* v110zk: section titles */
+            int ty = view.y + (c == SC_GENERAL ? UI_PREF_HEAD - UI_PG_INSET : ui_sec_y[c]) + 22 - (int)(ui_pg_off + 0.5);
+
+            if (c != SC_APPEARANCE && c != SC_COLOURS && ui_cat_rect(&p, c).w)
+                ui_label(view.x + ui_pr_mg - UI_CARD_OUT + 4, ty, ui_cat_name[c], 20, 245, 245, 245, 255);
+        }
     if (ui_pg_tiles_on()) {                     /* v103z11: title, switch and state on the left, a large icon on the right */
         static double kn[UI_PG_TILES];
         static int kn_set;
