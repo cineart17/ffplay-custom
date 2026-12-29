@@ -1,5 +1,9 @@
 # Changelog
 
+## v110zq
+
+- Preferences: the wheel or a two-finger swipe adjusts the slider under the cursor.
+
 ## v110zp
 
 - Preferences: aligned switch cards, smoother text, named colours, ReCap folders inside the card.
