@@ -1,5 +1,9 @@
 # Changelog
 
+## v110zr
+
+- Preferences: larger card text; ReCap folder icons no longer crowd the names.
+
 ## v110zq
 
 - Preferences: the wheel or a two-finger swipe adjusts the slider under the cursor.

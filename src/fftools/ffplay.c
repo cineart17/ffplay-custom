@@ -10100,7 +10100,7 @@ static int ui_rc_chips(int x0, int y0, int width, SDL_Rect *out, int *mark, int 
                 continue;
             name = strrchr(ui_rc_mk[i].path, '/') ? strrchr(ui_rc_mk[i].path, '/') + 1 : ui_rc_mk[i].path;
         }
-        w = FFMIN(ui_text_width(name, 13) + (i < ui_rc_nmk ? 62 : 42), width);
+        w = FFMIN(ui_text_width(name, 15) + (i < ui_rc_nmk ? 62 : 42), width);
         if (x > x0 && x + w > x0 + width) {             /* next line */
             x = x0;
             y += 40;
@@ -11021,12 +11021,13 @@ static void ui_cc_white(int a)
 }
 
 /* text on at most two lines */
+/* v110zr */
 static void ui_cc_wrap(int x, int y, const char *w, int px, int width, int a)
 {
     char line[128];
     int lines;
 
-    for (lines = 0; *w && lines < 2; y += 17, lines++) {
+    for (lines = 0; *w && lines < 2; y += 18, lines++) {
         size_t len = 0, fit = 0;
 
         while (w[len] && len < sizeof(line) - 1) {
@@ -11058,12 +11059,12 @@ static void ui_cc_head(const SDL_Rect *r, const UiCcCard *c, int room, int a)
 
     ui_path_icon(c->path, r->x + 14, r->y + 13, 26, a);
     snprintf(t, sizeof(t), "%s", c->name);
-    ui_fit_text(t, 15, tw);
-    ui_label(tx, r->y + (two ? 20 : 26), t, 15, 245, 245, 245, a);
+    ui_fit_text(t, 17, tw);
+    ui_label(tx, r->y + (two ? 19 : 26), t, 17, 245, 245, 245, a);
     if (two) {
         snprintf(t, sizeof(t), "%s", c->line);
-        ui_fit_text(t, 13, tw);
-        ui_label(tx, r->y + 40, t, 13, 228, 228, 228, a * 3 / 4);
+        ui_fit_text(t, 15, tw);
+        ui_label(tx, r->y + 41, t, 15, 228, 228, 228, a * 3 / 4);
     }
 }
 
@@ -11186,7 +11187,7 @@ static void ui_cc_button(const SDL_Rect *q, const char *t, int armed, int accent
     else
         ui_cc_white(hot ? 45 : 22);
     ui_pill(q);
-    ui_label_c(q->x + q->w / 2, q->y + q->h / 2, t, 13, 245, 245, 245, 255);
+    ui_label_c(q->x + q->w / 2, q->y + q->h / 2, t, 15, 245, 245, 245, 255);
 }
 
 static int ui_cc_waiting(int id)
@@ -11220,7 +11221,7 @@ static void ui_cc_draw(const SDL_Rect *p, const SDL_Rect *view, const SDL_Rect *
         if (armed)
             ui_cc_button(&q, "Tap to reset", 1, 0, in);
         else
-            ui_label_c(q.x + q.w / 2, q.y + q.h / 2, "Reset", 13, 245, 245, 245,
+            ui_label_c(q.x + q.w / 2, q.y + q.h / 2, "Reset", 15, 245, 245, 245,
                        in && ui_pf_in(&q, ui_prefs_mx, ui_prefs_my) ? 255 : 150);
     }
     for (k = 0; k < n; k++) {
@@ -11244,7 +11245,7 @@ static void ui_cc_draw(const SDL_Rect *p, const SDL_Rect *view, const SDL_Rect *
             int can = c->row != 15 || cfg_tabs;         /* the Home button needs tabs */
             const char *st = on ? "On" : "Off";
 
-            int bw = FFMAX(ui_text_width(c->name, 14), ui_text_width(c->line, 13));
+            int bw = FFMAX(ui_text_width(c->name, 16), ui_text_width(c->line, 15));
             int bx;
 
             bw = av_clip(bw, FFMIN(130, r.w - 28), r.w - 28);      /* v110zp */
@@ -11252,11 +11253,11 @@ static void ui_cc_draw(const SDL_Rect *p, const SDL_Rect *view, const SDL_Rect *
             a = can ? 245 : 100;
             ui_path_icon(c->path, bx, r.y + 14, 26, a);
             ui_cc_switch(bx + bw - 44, r.y + 15, c->row, on, dt, can);
-            ui_label(bx + bw - 52 - ui_text_width(st, 13), r.y + 27, st, 13, 245, 245, 245, a * 3 / 4);
+            ui_label(bx + bw - 52 - ui_text_width(st, 15), r.y + 27, st, 15, 245, 245, 245, a * 3 / 4);
             snprintf(t, sizeof(t), "%s", c->name);
-            ui_fit_text(t, 14, bw);
-            ui_label(bx, r.y + 62, t, 14, 245, 245, 245, a);
-            ui_cc_wrap(bx, r.y + 82, c->line, 13, bw, a * 3 / 4);
+            ui_fit_text(t, 16, bw);
+            ui_label(bx, r.y + 62, t, 16, 245, 245, 245, a);
+            ui_cc_wrap(bx, r.y + 82, c->line, 15, bw, a * 3 / 4);
             break;
         }
         case CC_CHOICE:
@@ -11280,36 +11281,36 @@ static void ui_cc_draw(const SDL_Rect *p, const SDL_Rect *view, const SDL_Rect *
                 if (c->row == 27) {             /* a dot of the colour */
                     int rgb = i < 5 ? sw[i][0] << 16 | sw[i][1] << 8 | sw[i][2] : cfg_bar_r << 16 | cfg_bar_g << 8 | cfg_bar_b;
 
-                    int lw = ui_text_width(name[i], 12);
+                    int lw = ui_text_width(name[i], 14);
 
                     if (lw + 19 <= b.w - 4) {                   /* v110zp */
                         int left = cx - (lw + 19) / 2;
 
                         ui_theme_dot(left + 7, cy, 7, rgb);
-                        ui_label(left + 19, cy, name[i], 12, 245, 245, 245, 255);
+                        ui_label(left + 19, cy, name[i], 14, 245, 245, 245, 255);
                     } else
                         ui_theme_dot(cx, cy, 9, rgb);
                 } else if (c->row == 30) {      /* each font in itself */
-                    int lw = ui_text_width(name[i], 13), show = lw + 44 <= b.w - 8;
+                    int lw = ui_text_width(name[i], 15), show = lw + 44 <= b.w - 8;
 
                     snprintf(t, sizeof(t), "%s", i == 4 && sel == 4 && cfg_sub_family[0] ? cfg_sub_family : name[i]);
                     if (i < 4 && show) {
                         ui_font_sample(i, cx - lw / 2 - 6, cy, 245);
-                        ui_label(cx - lw / 2 + 14, cy, t, 13, 245, 245, 245, 255);
+                        ui_label(cx - lw / 2 + 14, cy, t, 15, 245, 245, 245, 255);
                     } else if (i < 4)
                         ui_font_sample(i, cx, cy, 245);
                     else {
-                        ui_fit_text(t, 13, b.w - 10);
-                        ui_label_c(cx, cy, t, 13, 245, 245, 245, 255);
+                        ui_fit_text(t, 15, b.w - 10);
+                        ui_label_c(cx, cy, t, 15, 245, 245, 245, 255);
                     }
                 } else {                        /* icon and name; the icon alone when the name has no room */
-                    int lw = ui_text_width(name[i], 12);
+                    int lw = ui_text_width(name[i], 14);
 
                     if (lw + 30 <= b.w - 8) {
                         int left = cx - (lw + 24) / 2;
 
                         ui_path_icon(path[i], left, cy - 9, 18, 245);
-                        ui_label(left + 24, cy, name[i], 12, 245, 245, 245, 255);
+                        ui_label(left + 24, cy, name[i], 14, 245, 245, 245, 255);
                     } else
                         ui_path_icon(path[i], cx - 9, cy - 9, 18, 245);
                 }
@@ -11335,8 +11336,8 @@ static void ui_cc_draw(const SDL_Rect *p, const SDL_Rect *view, const SDL_Rect *
                 ui_sl_text(c->row, t, sizeof(t));
             }
             a = can ? 245 : 100;
-            ui_cc_head(&r, c, ui_text_width(t, 19) + 8, a);
-            ui_label(r.x + r.w - 14 - ui_text_width(t, 19), r.y + 22, t, 19, 245, 245, 245, a);
+            ui_cc_head(&r, c, ui_text_width(t, 21) + 8, a);
+            ui_label(r.x + r.w - 14 - ui_text_width(t, 21), r.y + 22, t, 21, 245, 245, 245, a);
             if (held)
                 tr.y -= 2, tr.h += 4;
             ui_cc_white(can ? 45 : 20);
@@ -11360,7 +11361,7 @@ static void ui_cc_draw(const SDL_Rect *p, const SDL_Rect *view, const SDL_Rect *
             ui_cc_accent(on ? 255 : 80);
             ui_pill(&fill);
             snprintf(t, sizeof(t), "%d%%", pct);
-            ui_label(r.x + r.w - 14 - ui_text_width(t, 14), tr.y + tr.h / 2, t, 14, 245, 245, 245, on ? 245 : 100);
+            ui_label(r.x + r.w - 14 - ui_text_width(t, 16), tr.y + tr.h / 2, t, 16, 245, 245, 245, on ? 245 : 100);
             break;
         }
         case CC_BAR:
@@ -11375,7 +11376,7 @@ static void ui_cc_draw(const SDL_Rect *p, const SDL_Rect *view, const SDL_Rect *
             ui_cc_switch(r.x + r.w - 58, r.y + 15, c->row, on, dt, 1);
             ui_cc_white(30);
             SDL_RenderDrawLine(renderer, r.x + 14, r.y + r.h - 50, r.x + r.w - 14, r.y + r.h - 50);
-            ui_label(r.x + 14, r.y + r.h - 26, on ? "New plays are kept." : "Nothing new is kept.", 12, 228, 228, 228, 190);
+            ui_label(r.x + 14, r.y + r.h - 26, on ? "New plays are kept." : "Nothing new is kept.", 14, 228, 228, 228, 190);
             q = ui_cc_pill_rect(&r, c->kind, 0);
             ui_cc_button(&q, ui_cc_waiting(c->row2) ? "Tap again" : "Clear", ui_cc_waiting(c->row2), 0, in);
             break;
@@ -11396,19 +11397,19 @@ static void ui_cc_draw(const SDL_Rect *p, const SDL_Rect *view, const SDL_Rect *
 
                     ui_cc_white(over ? 40 : 18);
                     ui_rr_fill(&f[i], rad2);
-                    ui_icon(j < 0 ? UI_IC_PLUS : UI_IC_FOLDER, f[i].x + 18, f[i].y + 17, 16, 245, 245, 245, ink);
+                    ui_icon(j < 0 ? UI_IC_PLUS : UI_IC_FOLDER, f[i].x + 10, f[i].y + 17, 16, 245, 245, 245, ink);
                     if (j < 0) {
-                        ui_label(f[i].x + 32, f[i].y + 17, "Add folder", 13, 245, 245, 245, 255);
+                        ui_label(f[i].x + 32, f[i].y + 17, "Add folder", 15, 245, 245, 245, 255);
                         continue;
                     }
                     snprintf(t, sizeof(t), "%s", strrchr(ui_rc_mk[j].path, '/') ? strrchr(ui_rc_mk[j].path, '/') + 1 : ui_rc_mk[j].path);
-                    ui_fit_text(t, 13, f[i].w - 62);
-                    ui_label(f[i].x + 32, f[i].y + 17, t, 13, 245, 245, 245, ink);
-                    ui_icon(UI_IC_X, f[i].x + f[i].w - 16, f[i].y + 17, 14, 245, 245, 245, over ? 255 : 130);
+                    ui_fit_text(t, 15, f[i].w - 62);
+                    ui_label(f[i].x + 32, f[i].y + 17, t, 15, 245, 245, 245, ink);
+                    ui_icon(UI_IC_X, f[i].x + f[i].w - 22, f[i].y + 17, 14, 245, 245, 245, over ? 255 : 130);
                 }
             }
             ui_label(r.x + 14, r.y + r.h - 26, cfg_rc_rec ? "Built from the listening history." : "History is off, so nothing new is counted.",
-                     13, 228, 228, 228, 170);
+                     15, 228, 228, 228, 170);
             q = ui_cc_pill_rect(&r, c->kind, 0);
             ui_cc_button(&q, "Open ReCap", 0, 1, in);
             break;
