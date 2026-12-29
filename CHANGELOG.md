@@ -1,5 +1,13 @@
 # Changelog
 
+## v110ze
+
+- The control bar can be emptied completely; the bottom strip is then hidden.
+- The seek line can be moved off the bar like any other item.
+- The 10 second skip buttons are drawn as turning arrows.
+- Preferences: the highlight on the category names is a rounded rectangle.
+- Preferences: the Subtitles page has a live preview that stays in place.
+
 ## v110zd
 
 - Preferences: new Controls and Privacy tabs; General is shorter.
