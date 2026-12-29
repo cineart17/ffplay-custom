@@ -1932,6 +1932,7 @@ static int     cfg_seekc = -1;              /* the filled part of the seek bar *
 static int     cfg_volc = -1;               /* the filled part of the volume bar */
 static int     cfg_glassc = -1;             /* the tint under the glass of menus and panels (how strong it is: cfg_tint) */
 /* v83: Glass or Solid, the colour picker, the page of the Preferences */
+static int     cfg_light = 0;               /* v110y: the frosted glass: 0 = Dark, 1 = Light */
 static int     cfg_solid = 0;               /* 0 = Glass (the blurred picture under a smoked veil), 1 = Solid (a plain fill, no blur) */
 static int     ui_cp_target = 0;            /* the colour the picker edits: 0 accent, 1 seek bar, 2 volume bar, 3 glass */
 static char    cfg_recent[128] = "";
@@ -2092,12 +2093,11 @@ static const Setting settings_table[] = {
     { "tiles_size", ST_INT, &cfg_tv_size, 2, 2, 4, 0,
       "The size of the tiles in the List view: 2 = large, 3 = larger, 4 = largest" },
     { "crisp_text", ST_BOOL, &cfg_crisp, 1, 0, 1, 0, NULL },
-    { "interface_style", ST_BOOL, &cfg_solid, 0, 0, 1, 0,
-      "Menus and panels: 0 = Glass (the blurred picture under a smoked veil), 1 = Solid (a plain fill in the glass color, no blur)",
-      "Interface style", SC_APPEARANCE, 11 },
+    { "frost_look", ST_BOOL, &cfg_light, 0, 0, 1, 0,
+      "Frosted glass of menus and panels: 0 = Dark, 1 = Light",
+      "Glass look", SC_APPEARANCE, 11 },
     { "glass_tint", ST_INT, &cfg_tint, 50, 0, 100, 0,
-      "How strong the smoked veil under the glass is (0 to 100)",
-      "Glass tint opacity", SC_APPEARANCE, 9 },
+      "How strong the smoked veil under the glass is (0 to 100)" },
     { "roundness", ST_INT, &cfg_round, 100, 0, 100, 0,
       "How round the corners are (0 = square, 100 = as before)",
       "Roundness of corners", SC_APPEARANCE, 10 },
@@ -2110,8 +2110,8 @@ static const Setting settings_table[] = {
       "Color of the filled part of the volume bar: red green blue (0 to 255 each), or follow = the accent color" },
     { "glass_color", ST_RGB, &cfg_glassc, -1, 0, 0, 0,
       "Color of the tint under the glass of menus and panels: red green blue (0 to 255 each), or follow = the accent color" },
-    { "picker_target", ST_INT, &ui_cp_target, 0, 0, 3, 0,
-      "The color the colour picker of Preferences edits: 0 = accent, 1 = seek bar, 2 = volume bar, 3 = glass tint",
+    { "picker_target", ST_INT, &ui_cp_target, 0, 0, 2, 0,
+      "The color the colour picker of Preferences edits: 0 = accent, 1 = seek bar, 2 = volume bar",
       "Colour picker", SC_COLOURS, 12 },
     { "picker_style", ST_INT, &cfg_pick_style, 0, 0, 1, 0,
       "The colour picker: 0 = dot grid, 1 = classic square" },
@@ -6876,6 +6876,9 @@ static void ui_glass_resize(int ww, int wh)
     ui_gh = wh;
 }
 
+static SDL_Texture *ui_frost_tmp = NULL;       /* v110y: work space for the frost */
+static int ui_frost_w = 0, ui_frost_h = 0;
+
 /* Shrink the picture step by step (each step averages 2x2 pixels). That is the blur. */
 static void ui_glass_blur(void)
 {
@@ -6888,6 +6891,34 @@ static void ui_glass_blur(void)
         SDL_SetRenderTarget(renderer, ui_blur_tex[i]);
         SDL_RenderCopy(renderer, from, NULL, NULL);
         from = ui_blur_tex[i];
+    }
+    if (i == 3 && ui_blur_tex[3]) {             /* v110y: average shifted copies, a few times over */
+        static const int off[5][2] = { { 0, 0 }, { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } };
+        int w, h, pass, k;
+
+        SDL_QueryTexture(ui_blur_tex[2], NULL, NULL, &w, &h);
+        if (!ui_frost_tmp || ui_frost_w != w || ui_frost_h != h) {
+            if (ui_frost_tmp)
+                SDL_DestroyTexture(ui_frost_tmp);
+            ui_frost_tmp = ui_make_target(w, h);
+            ui_frost_w = w;
+            ui_frost_h = h;
+        }
+        for (pass = 0; ui_frost_tmp && pass < 4; pass++) {      /* to and fro, ends in ui_blur_tex[2] */
+            SDL_Texture *in = pass & 1 ? ui_frost_tmp : ui_blur_tex[2];
+            SDL_Texture *out = pass & 1 ? ui_blur_tex[2] : ui_frost_tmp;
+
+            SDL_SetRenderTarget(renderer, out);
+            for (k = 0; k < 5; k++) {
+                SDL_Rect d = { off[k][0], off[k][1], w, h };
+
+                SDL_SetTextureBlendMode(in, k ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE);
+                SDL_SetTextureAlphaMod(in, 255 / (k + 1));      /* 1, 1/2, 1/3...: an even average */
+                SDL_RenderCopy(renderer, in, NULL, &d);
+            }
+            SDL_SetTextureAlphaMod(in, 255);
+            SDL_SetTextureBlendMode(in, SDL_BLENDMODE_NONE);
+        }
     }
     SDL_SetRenderTarget(renderer, NULL);
 }
@@ -6974,17 +7005,30 @@ static int ui_glass_boost(void)         /* extra tint, 0 to 110, when the pictur
     return (int)(cur + 0.5);
 }
 
+static void ui_rr_line(const SDL_Rect *t, int r, int a);       /* v110y: defined further down */
+
 static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, int shadow)
 {
     static const double depth[UI_LG_RINGS] = { -0.6, 0.2, 2.0, 5.0, 9.0, 15.0, 24.0 };    /* a sharp edge */
     static SDL_Vertex vt[UI_LG_RINGS * UI_LG_NP + 1], vh[UI_LG_RINGS * UI_LG_NP + 1];
     static SDL_Vertex vs[UI_LG_RINGS * UI_LG_NP + 1], vr[UI_LG_RINGS * UI_LG_NP + 1];
     static int idx[(UI_LG_RINGS - 1) * UI_LG_NP * 6 + UI_LG_NP * 3];
-    SDL_Texture *bt = ui_lg_src ? ui_lg_src : ui_blur_tex[1];   /* a light blur: the glass stays sharp */
+    SDL_Texture *bt = ui_lg_src ? ui_lg_src : ui_blur_tex[2];   /* a light blur: the glass stays sharp */
     double lim = FFMIN(t->w, t->h) / 2.0 - 1.0, D;
     int k, j, c, i, ni = 0, nrim, nv = UI_LG_RINGS * UI_LG_NP;
 
-    ta = FFMIN(ta + ui_glass_boost(), 230);                                /* v103z4 */
+    if (!ui_lg_rim) {                           /* v110y: panels and the bar; floating buttons keep their own tint */
+        if (cfg_light && shadow) {              /* Light: milky white */
+            tr = tg = tb = 244;
+            ta = 178;
+        } else {                                /* Dark (the bar over video is always dark): denser on a bright picture */
+            tr = tg = 24;
+            tb = 26;
+            ta = FFMIN((shadow ? 115 : 125) + ui_glass_boost(), 225);
+        }
+    } else {
+        ta = FFMIN(ta + ui_glass_boost(), 230);                            /* v103z4 */
+    }
     r = (int)(FFMIN(r, FFMIN(t->w, t->h) / 2) * ui_round_k() + 0.5);       /* v46 */
     if (shadow)
         ui_shadow(t, r);
@@ -7093,12 +7137,14 @@ static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, 
     SDL_RenderGeometry(renderer, NULL, vh, nv + 1, idx, ni);   /* the haze */
     if (ui_lg_rim) {                            /* v76: the floating controls: a soft light on the upper half and a thin bright edge */
         for (j = 0; j <= nv; j++) {
-            vs[j].color.a = (Uint8)(vs[j].color.a * 0.35 * ui_lg_fade);
-            vr[j].color.a = (Uint8)(vr[j].color.a * 0.55 * ui_lg_fade);
+            vs[j].color.a = (Uint8)(0);
+            vr[j].color.a = (Uint8)(vr[j].color.a * 0.15 * ui_lg_fade);
         }
         SDL_RenderGeometry(renderer, NULL, vs, nv + 1, idx, ni);
         SDL_RenderGeometry(renderer, NULL, vr, nv + 1, idx, nrim);
     }                                           /* the panels have no highlight and no bright rim: plain glass */
+    if (shadow)
+        ui_rr_line(t, r, 34);                   /* v110y: a very faint edge */
 }
 
 /* v83: Solid mode. The fill is the glass color over the dark base of the glass, as strong as the tint says (0 to 100: from a quarter
@@ -7124,7 +7170,7 @@ static int ui_solid_ink(void)
     int fr, fg, fb;
 
     if (!cfg_solid)
-        return 0;
+        return cfg_light;                       /* v110y */
     ui_solid_fill(&fr, &fg, &fb);
     return ui_solid_light(fr, fg, fb);
 }
@@ -7154,7 +7200,7 @@ static void ui_glass(const SDL_Rect *t, int r)
         ui_col_pick(cfg_glassc, &gr, &gg, &gb);
         ui_liquid(t, r, 22 + gr / 16, 24 + gg / 16, 28 + gb / 16, 30 + 2 * cfg_tint, 1);
     }    /* the blurred picture, under a smoked veil (strong enough for white text on a bright picture) */
-    ui_ink_dark = ink;
+    ui_ink_dark = cfg_light ? 1 : ink;          /* v110y: dark text on light frost */
 }
 
 /* Dark liquid glass: the pill of the seek and volume bars, over the video */
@@ -7254,9 +7300,9 @@ static void ui_float_glass(const SDL_Rect *t, SDL_Texture *blur, int al, int hot
     }
     ui_ink_dark = 0;
     ui_lg_src = blur;
-    ui_lg_lens = 14.0;
+    ui_lg_lens = 0.0;                           /* v110y: no bend at the edge */
     ui_lg_fade = al / 255.0;
-    ui_lg_rim = 1;
+    ui_lg_rim = 1;                              /* keeps this control's own dark tint */
     ui_liquid(t, t->h / 2, hot ? 78 : 14, hot ? 82 : 16, hot ? 94 : 22, 112, 0);     /* a smoked veil: white text stays readable over a bright tile */
     ui_lg_src = NULL;
     ui_lg_lens = 0.0;
@@ -7283,6 +7329,7 @@ static void ui_glass_scene(const SDL_Rect *t, int r)
     ui_lg_src = fb;
     ui_liquid(t, r, 22 + gr / 16, 24 + gg / 16, 28 + gb / 16, 30 + 2 * cfg_tint, 1);
     ui_lg_src = NULL;
+    ink = cfg_light ? 1 : ink;                  /* v110y */
     ui_ink_dark = ink;
 }
 
@@ -7482,7 +7529,7 @@ static int ui_pl_over = 0;                  /* 1 = they do not all fit */
 static const char *ui_pref_name[UI_PREF_ROWS] = {
     "Volume step", "Auto-hide controls and cursor after", "Start player in fullscreen",
     "Accent color", "Remember volume", "End-of-queue action", "Scroll action",
-    "Crossfade", "Sleep timer", "Glass tint opacity", "Roundness of corners", "Interface style", "Colour picker", "Control bar",
+    "Crossfade", "Sleep timer", "Glass tint opacity", "Roundness of corners", "Glass look", "Colour picker", "Control bar",
     "Interface layout", "Home button in tab bar", "Dropped media action", "Remember playback position", "Resume behaviour", "Minimum duration to resume",
     "Close tab at queue end", "Pause playback on tab switch", "Continue in PiP when switching tabs",               /* v96b */
     "Continue in PiP when closing a tab"                                                              /* v97 */,
@@ -7506,7 +7553,7 @@ static const char *const ui_pref_hint[UI_PREF_ROWS] = {
     "", "",
     "How dark the smoked layer under the glass is.",
     "How round the corners are, from square to fully round.",
-    "Glass blurs the picture behind menus; Solid is a plain fill.",
+    "Frosted glass in a dark or a milky light look.",
     "", "",
     "Tabs in the title bar, or the classic layout with one window.",
     "A Home button in the tab strip that sends a tab back to its idle screen.",
@@ -7707,10 +7754,10 @@ static int ui_pref_choices(int row, const char *names[10], char store[10][32], i
         *sel = av_clip(cfg_wheel, 0, 2);
         break;
     case 12:                                    /* v83: Interface style */
-        snprintf(store[0], 20, "Glass");
-        snprintf(store[1], 20, "Solid");
+        snprintf(store[0], 20, "Dark");
+        snprintf(store[1], 20, "Light");
         n = 2;
-        *sel = cfg_solid ? 1 : 0;
+        *sel = cfg_light ? 1 : 0;
         break;
     case 15:                                    /* v88: Interface layout */
         snprintf(store[0], 20, "Tabs");
@@ -7962,7 +8009,7 @@ static void ui_pref_choose(int row, int idx)
         break;
     case 5: cfg_remember_volume = idx != 0; break;
     case 6: cfg_queue_end = av_clip(idx, 0, 2); break;      /* v97: When the queue ends */
-    case 12: cfg_solid = idx != 0; break;       /* v83: Interface style: Glass or Solid */
+    case 12: cfg_light = idx != 0; break;       /* v83: Interface style: Glass or Solid */
     case 15:                                    /* v88: Interface layout: Tabs or Classic (the other tabs wait, paused) */
         cfg_tabs = idx == 0;
         ui_one_saved = -1;                      /* v110p */
@@ -8547,10 +8594,15 @@ static void ui_pr_grab(const SDL_Rect *p)
     }
     ui_pr_fb = tex;
 }
-static void ui_rr_line(const SDL_Rect *t, int r, int alpha);
 
 static void ui_pr_glass(const SDL_Rect *t)
 {
+    if (cfg_light) {                            /* v110y: a white pill */
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 150);
+        ui_pill(t);
+        return;
+    }
     if (cfg_solid) {                            /* Solid: a plain fill, so rows do not show through the text */
         int r, g, b;
 
@@ -8623,14 +8675,14 @@ static void ui_ps_draw(const SDL_Rect *p)
         ui_prefs_anim = 1;                      /* the pill is still growing or shrinking */
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     sh = UI_PREF_HEAD - (v.y - p->y) + 4;
-    if (!cfg_solid && veil > 0.0 && sh > 4)     /* a soft veil under the header, once rows pass behind it */
+    if (!cfg_light && veil > 0.0 && sh > 4)     /* a soft veil under the header, once rows pass behind it */
         for (i = 0; i < sh; i += 2) {
             SDL_Rect vr = { v.x + 4, v.y + i, v.w - 8, 2 };
 
             SDL_SetRenderDrawColor(renderer, 10, 12, 16, (int)(150.0 * veil) * (sh - i) / sh);
             SDL_RenderFillRect(renderer, &vr);
         }
-    ui_ink_dark = 0;                            /* the pill is smoked: white text on it, in Solid too */
+    ui_ink_dark = cfg_light;                    /* v110y */
     ui_ps_geom(p, &box, &xb);
     cy = box.y + box.h / 2;
     if (!ui_theme_mode && ui_ps_t < 0.01) {     /* v103z12 */
@@ -8948,7 +9000,7 @@ static void ui_cp_geom(const SDL_Rect *q, UiCpGeom *G)
 {
     int i, x = q->x, by = q->y + UI_CP_TG + 10, rc, rw, y, per, fw;
 
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < 3; i++) {
         G->tg[i].x = x;
         G->tg[i].y = q->y;
         G->tg[i].w = ui_text_width(ui_cp_tname[i], 15) + 26;
@@ -9035,7 +9087,7 @@ static void ui_cp_draw(const SDL_Rect *q)
     ui_cp_hsv2rgb(ui_cp_hue, ui_cp_sat, ui_cp_val, &cr, &cg, &cb);
     ui_cp_hsv2rgb(ui_cp_hue, 1.0, 1.0, &hr, &hg, &hb);
 
-    for (i = 0; i < 4; i++) {                   /* what the picker edits */
+    for (i = 0; i < 3; i++) {                   /* what the picker edits */
         int on = i == ui_cp_target, hot = ui_pf_in(&G.tg[i], ui_prefs_mx, ui_prefs_my);
 
         if (on) {
@@ -9350,7 +9402,7 @@ static int ui_cp_mouse(const SDL_Rect *q, int x, int y)
     int i, c;
 
     ui_cp_geom(q, &G);
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < 3; i++)
         if (ui_pf_in(&G.tg[i], x, y)) {
             ui_cp_blur();
             ui_cp_target = i;
@@ -10576,7 +10628,7 @@ static void ui_prefs_draw(void)
         ui_lg_src = ui_blur_tex[2];             /* the heavier blur (1/8 size), as frosted glass */
         ui_liquid(&p, 28, 22 + gr / 16, 24 + gg / 16, 28 + gb / 16, 55 + cfg_tint, 1);
         ui_lg_src = NULL;
-        ui_ink_dark = ink;
+        ui_ink_dark = cfg_light ? 1 : ink;      /* v110y */
         ui_rr_line(&p, (int)(28 * ui_round_k() + 0.5), 85);
     }
 
@@ -11886,7 +11938,7 @@ static void ui_fn_draw(void)
         ui_lg_src = ui_blur_tex[2];
         ui_liquid(&q, 28, 22 + gr / 16, 24 + gg / 16, 28 + gb / 16, 55 + cfg_tint, 1);
         ui_lg_src = NULL;
-        ui_ink_dark = ink;
+        ui_ink_dark = cfg_light ? 1 : ink;      /* v110y */
         ui_rr_line(&q, (int)(28 * ui_round_k() + 0.5), 85);
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -33578,7 +33630,7 @@ static void ui_pk_draw(void)
         ui_sw_page(UI_SW_PICKER, &reg);
     }
     /* ---- v90c: the header is split in two: the folder tree has its own (the title), the list has floating pills over it, and its rows scroll behind them ---- */
-    if (!cfg_solid && ui_pk_sc > 0.0) {         /* a soft veil under the pills, once rows pass behind them */
+    if (!cfg_light && ui_pk_sc > 0.0) {         /* a soft veil under the pills, once rows pass behind them */
         int vh = UI_PK_TOP - 2;
         double veil = av_clipd(ui_pk_sc / 30.0, 0.0, 1.0);
 

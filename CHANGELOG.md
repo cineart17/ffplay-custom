@@ -1,5 +1,11 @@
 # Changelog
 
+## v110y
+
+- Frosted glass in two looks, Dark and Light (Preferences: Glass look).
+- Removed Glass/Solid, the glass tint strength and the glass colour.
+- Smoother, heavier blur; no edge bend or highlight on floating controls.
+
 ## v110x
 
 - The queue follows two fingers on the touchpad, stretches past its ends while they are down, and coasts when they lift.
