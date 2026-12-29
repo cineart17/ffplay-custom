@@ -7505,6 +7505,10 @@ static void ui_tip(const SDL_Rect *r, const char *s)
 }
 
 #define UI_PREF_ROW ui_pr_row   /* height of one row (smaller in a small window) */
+static int ui_pr_dock;               /* height of the category bar, under the title */
+static int ui_sec_y[SC_N];           /* where each section starts on the page */
+static int ui_pv_y;                  /* where the subtitle preview sits on the page */
+#define UI_TITLE_H (UI_PREF_HEAD - ui_pr_dock)
 #define UI_PREF_HEAD ui_pr_head /* space for the title */
 #define UI_PREF_FOOT ui_pr_foot /* space for the hint at the bottom (none in a small window) */
 static int ui_pr_row = 52, ui_pr_head = 76, ui_pr_foot = 52, ui_pr_px = 20, ui_pr_tpx = 28, ui_pr_mg = 32;
@@ -8583,7 +8587,7 @@ static const char *ui_pref_head_title(const SDL_Rect *p)
     (void)p;
     if (ui_pref_sub >= 0)                       /* v103r: the name of the page that shows */
         return ui_pref_title(ui_pref_sub);
-    return ui_ps_q[0] ? "Search" : ui_cat_name[ui_prefs_cat];
+    return ui_ps_q[0] ? "Search" : "Preferences";
 }
 
 static SDL_Rect ui_pg_view(const SDL_Rect *p);
@@ -8700,7 +8704,7 @@ static void ui_pnl_pill(const SDL_Rect *t, int hot, int focus)
 static void ui_ps_geom(const SDL_Rect *p, SDL_Rect *box, SDL_Rect *xb)
 {
     SDL_Rect v = ui_pg_view(p);
-    int h = FFMAX(FFMIN(UI_PS_H, UI_PREF_HEAD - 6), 22), full, w, right;
+    int h = FFMAX(FFMIN(UI_PS_H, UI_TITLE_H - 6), 22), full, w, right;
 
     full = av_clip(v.w * 6 / 10, 170, 380);
     full = FFMAX(FFMIN(full, v.w - 2 * ui_pr_mg), h);
@@ -8709,7 +8713,7 @@ static void ui_ps_geom(const SDL_Rect *p, SDL_Rect *box, SDL_Rect *xb)
     box->w = w;
     box->h = h;
     box->x = right - w;
-    box->y = p->y + (UI_PREF_HEAD - h) / 2;
+    box->y = p->y + (UI_TITLE_H - h) / 2;
     xb->w = xb->h = h;                          /* the x sits at the right end, where the icon was */
     xb->x = right - h;
     xb->y = box->y;
@@ -9523,7 +9527,7 @@ static const int ui_cat_ic[SC_N] = { UI_IC_GEAR, UI_IC_PLAY, UI_IC_MOUSE, UI_IC_
 
 #define UI_CAT_PAD 6            /* v103z13: space between the edge of the pill and the categories */
 #define UI_CAT_GAP 4            /* space between two categories */
-#define UI_CAT_BIG (UI_PREF_FOOT >= 62)         /* v103z14: full size panel */
+#define UI_CAT_BIG (ui_pr_dock >= 62)         /* v103z14: full size panel */
 #define UI_CAT_ICON (UI_CAT_BIG ? 19 : 16)      /* size of the icons */
 #define UI_CAT_TEXT (UI_CAT_BIG ? 15 : 13)      /* size of the names */
 
@@ -9561,9 +9565,9 @@ static SDL_Rect ui_cat_dock(const SDL_Rect *p)
     SDL_Rect d;
 
     d.w = ui_cat_total(ui_cat_names(p));
-    d.h = UI_PREF_FOOT - 9;
+    d.h = ui_pr_dock - 9;
     d.x = p->x + (p->w - d.w) / 2;
-    d.y = p->y + p->h - UI_PREF_FOOT + 1;
+    d.y = p->y + UI_TITLE_H + 1;
     return d;
 }
 
@@ -9609,7 +9613,7 @@ static const int ui_tile_row[UI_PG_TILES] = { 2, 14, 15 };     /* start in fulls
 
 static int ui_pg_tiles_on(void)
 {
-    return !ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0] && ui_prefs_cat == SC_GENERAL;
+    return !ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0];
 }
 
 static int ui_is_tile_row(int row)
@@ -9850,7 +9854,7 @@ static void ui_st_paint(VideoState *is, const SDL_Rect *pic, const char *text);
 /* The room it takes: none on other pages, while searching, or in a short window */
 static int ui_pv_room(const SDL_Rect *view)
 {
-    return !ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0] && ui_prefs_cat == SC_SUBS &&
+    return !ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0] &&
            view->h >= 380 ? UI_PV_H + 8 : 0;
 }
 
@@ -9901,7 +9905,11 @@ static void ui_pv_draw(const SDL_Rect *r)
     SDL_RenderGeometry(renderer, t, v, nv + 1, idx, nv * 3);
     ui_ink_dark = 0;                            /* the words also show with nothing playing */
     ui_st_pv = 1;
-    SDL_RenderSetClipRect(renderer, r);
+    SDL_Rect old, cut = *r;
+    SDL_RenderGetClipRect(renderer, &old);
+    if (old.w && !SDL_IntersectRect(r, &old, &cut))
+        cut.w = cut.h = 1;
+    SDL_RenderSetClipRect(renderer, &cut);
     ui_st_paint(is, r, "Sample subtitle text");
     SDL_RenderSetClipRect(renderer, NULL);
     ui_st_pv = 0;
@@ -9927,16 +9935,26 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
 
     if (ui_pg_tiles_on())
         y += UI_PG_TILE_H + 8 + UI_PG_PAIR_H + UI_PG_TILE_GAP;     /* v103u, v103z6 */
-    y += ui_pv_room(view);                      /* v110ze */
-
+    for (int c = 0; c < (ui_theme_mode || ui_ps_q[0] ? 1 : SC_N); c++) {
+    int first = 1;
+    if (!ui_theme_mode && !ui_ps_q[0] && (c == SC_APPEARANCE || c == SC_COLOURS))
+        continue;                       /* these live in Theme */
     for (i = 0; i < SETTINGS_N && n < max; i++) {
         const Setting *s = &settings_table[i];
 
         if (!s->label || (ui_theme_mode ? s->cat != SC_APPEARANCE && s->cat != SC_COLOURS :
-                         ui_ps_q[0] ? !ui_ps_match(s) : s->cat != ui_prefs_cat))
+                         ui_ps_q[0] ? !ui_ps_match(s) : s->cat != c))
             continue;                           /* v83: while something is typed, the page shows what matches, whatever the category */
         if (ui_pg_tiles_on() && ui_is_tile_row(s->row))
             continue;                           /* v103u: shown as a tile */
+        if (!ui_theme_mode && !ui_ps_q[0] && first) {
+            first = 0;
+            ui_sec_y[c] = y;
+            if (c == SC_SUBS && ui_pv_room(view)) {   /* the preview scrolls with its section */
+                ui_pv_y = y;
+                y += ui_pv_room(view);
+            }
+        }
         if (!ui_theme_mode && !ui_ps_q[0] && ui_pg_head(s->row))
             y += UI_PG_GRP;                     /* v103q: the title of the card goes here */
         it[n].row = s->row;
@@ -9947,6 +9965,7 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
         if (ui_pg_hinted(s->row) && s->row != 0)        /* v105d: the volume step card has its line already */
             it[n].h += UI_HINT_ADD;
         y += it[n++].h;
+    }
     }
     *total = y + (ui_theme_mode ? 0 : 10);      /* v103q: air under the last card */
     return n;
@@ -10073,10 +10092,11 @@ static SDL_Rect ui_prefs_rect(int ww, int wh)
 
     if (ui_theme_mode) {                /* v103: a drop-down under the top bar, at the right */
         SDL_Rect d, view;
-        UiPgItem it[16];
+        UiPgItem it[64];
         int total;
 
         ui_pr_head = UI_TH_HEAD;
+        ui_pr_dock = 0;
         ui_pr_foot = 0;
         ui_pr_row = UI_TH_ROW;
         ui_pr_px = 16;
@@ -10090,7 +10110,7 @@ static SDL_Rect ui_prefs_rect(int ww, int wh)
         view.y = d.y + UI_PG_INSET;
         view.w = d.w;
         view.h = 0;
-        ui_pg_build(&view, it, 16, &total);
+        ui_pg_build(&view, it, 64, &total);
         d.h = FFMAX(FFMIN(total + UI_PG_INSET, wh - d.y - UI_TH_EDGE), UI_TH_HEAD + UI_TH_ROW);
         return d;
     }
@@ -10115,6 +10135,9 @@ static SDL_Rect ui_prefs_rect(int ww, int wh)
         ui_pr_px = 14;
         ui_pr_tpx = 16;
     }
+    ui_pr_dock = ui_pr_foot;            /* the categories move to the top */
+    ui_pr_head += ui_pr_dock;
+    ui_pr_foot = 0;
     ui_pr_mg = ww < 560 ? 14 : 32;
     ui_pr_cw = 0;                               /* v103r: the categories are along the bottom */
     p.w = FFMIN(FFMAX((int)(ui_prefs_w + 0.5), 860), ww - 16);    /* v105d: roomier */
@@ -10140,13 +10163,13 @@ static SDL_Rect ui_pg_view(const SDL_Rect *p)
 static int ui_pg_picker_rect(SDL_Rect *q)
 {
     SDL_Rect p, view;
-    UiPgItem it[16];
+    UiPgItem it[64];
     int ww, wh, n, total, i;
 
     SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     p = ui_prefs_rect(ww, wh);
     view = ui_pg_view(&p);
-    n = ui_pg_build(&view, it, 16, &total);
+    n = ui_pg_build(&view, it, 64, &total);
     for (i = 0; i < n; i++)
         if (it[i].row == UI_ROW_PICKER) {
             q->x = view.x + ui_pr_mg;
@@ -10509,13 +10532,13 @@ static void ui_be_draw(const SDL_Rect *q)
 static int ui_pg_bar_rect(SDL_Rect *q)
 {
     SDL_Rect p, view;
-    UiPgItem it[16];
+    UiPgItem it[64];
     int ww, wh, n, total, i;
 
     SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     p = ui_prefs_rect(ww, wh);
     view = ui_pg_view(&p);
-    n = ui_pg_build(&view, it, 16, &total);
+    n = ui_pg_build(&view, it, 64, &total);
     for (i = 0; i < n; i++)
         if (it[i].row == UI_ROW_BAR) {
             q->x = view.x + ui_pr_mg;
@@ -10669,7 +10692,7 @@ static double ui_flash(int row)
 static void ui_pref_jump(int row)
 {
     SDL_Rect p, view;
-    UiPgItem it[16];
+    UiPgItem it[64];
     int ww, wh, n, total, i, k, cat = -1;
 
     for (i = 0; i < SETTINGS_N; i++)
@@ -10687,7 +10710,7 @@ static void ui_pref_jump(int row)
     SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     p = ui_prefs_rect(ww, wh);
     view = ui_pg_view(&p);
-    n = ui_pg_build(&view, it, 16, &total);
+    n = ui_pg_build(&view, it, 64, &total);
     for (k = 0; k < n; k++)
         if (it[k].row == row)
             ui_pg_off = ui_pg_tgt = av_clip(it[k].y + it[k].h - view.h + 12, 0, FFMAX(total - view.h, 0));
@@ -10700,7 +10723,7 @@ static void ui_pref_jump(int row)
 static void ui_prefs_draw(void)
 {
     SDL_Rect p, view, body, pane;
-    UiPgItem it[16];
+    UiPgItem it[64];
     int ww, wh, i, k, cy, n, total, c;
     double dt, wt;
     static int64_t last = 0;
@@ -10766,7 +10789,7 @@ static void ui_prefs_draw(void)
     }
 
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    n = ui_pg_build(&view, it, 16, &total);     /* the page: it scrolls when it is taller than the room */
+    n = ui_pg_build(&view, it, 64, &total);     /* the page: it scrolls when it is taller than the room */
     ui_pg_max = FFMAX(total - view.h, 0);
     ui_pg_total = total;
     ui_pg_tgt = av_clipd(ui_pg_tgt, 0.0, (double)ui_pg_max);
@@ -10778,6 +10801,11 @@ static void ui_prefs_draw(void)
     ui_pg_off = av_clipd(ui_pg_off, 0.0, (double)ui_pg_max);
     ui_rb_pg = ui_pg_off;                       /* v105l: the rows are drawn stretched */
     ui_pg_off += ui_rb_get(UI_RB_PAGE);
+    if (!ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0])
+        for (c = 0; c < SC_N; c++)
+            if (c != SC_APPEARANCE && c != SC_COLOURS && ui_cat_rect(&p, c).w &&
+                (c == SC_GENERAL || ui_sec_y[c] - ui_pg_off <= view.h / 2))
+                ui_prefs_cat = c;
     ui_cp_sync();
     body = view;
     {                                           /* v103: the rows stay under the header (v103r: on every page) */
@@ -11319,10 +11347,16 @@ static void ui_prefs_draw(void)
     ui_pv_r.w = 0;
     if (ui_pv_room(&view)) {                    /* v110ze: over the rows, which scroll behind it */
         ui_pv_r.x = view.x + ui_pr_mg - UI_CARD_OUT;
-        ui_pv_r.y = p.y + UI_PREF_HEAD;
+        ui_pv_r.y = view.y + ui_pv_y - (int)(ui_pg_off + 0.5);
         ui_pv_r.w = view.w - 2 * (ui_pr_mg - UI_CARD_OUT);
         ui_pv_r.h = UI_PV_H;
-        ui_pv_draw(&ui_pv_r);
+        if (ui_pv_r.y < p.y + p.h - 3 && ui_pv_r.y + ui_pv_r.h > p.y)
+        {
+            SDL_RenderSetClipRect(renderer, &pane);
+            ui_pv_draw(&ui_pv_r);
+        }
+        else
+            ui_pv_r.w = 0;
     }
     if (!ui_theme_mode) {                       /* v105h: between the round corners */
         int rad = (int)(28 * ui_round_k() + 0.5) + 2;
@@ -11335,8 +11369,8 @@ static void ui_prefs_draw(void)
         if (!cfg_solid)
             ui_pr_grab(&p);
         if (!ui_theme_mode) {                       /* v103r: the header: back, the page name, a line under it */
-            int bs = FFMIN(40, UI_PREF_HEAD - 10), tx, room, tpx = ui_pr_tpx;
-            SDL_Rect back = { p.x + 18, p.y + (UI_PREF_HEAD - bs) / 2, bs, bs };
+            int bs = FFMIN(40, UI_TITLE_H - 10), tx, room, tpx = ui_pr_tpx;
+            SDL_Rect back = { p.x + 18, p.y + (UI_TITLE_H - bs) / 2, bs, bs };
             const char *tt = ui_pref_head_title(&p), *under = "Preferences";
             char line[128];
 
@@ -11355,20 +11389,20 @@ static void ui_prefs_draw(void)
             snprintf(line, sizeof(line), "%s", under);
             ui_fit_text(line, 13, FFMAX(room, 40));
             {                                       /* v103z12: a glass capsule as wide as the words */
-                int tw = ui_text_width(tt, tpx), lw = UI_PREF_HEAD >= 52 ? ui_text_width(line, 13) : 0;
+                int tw = ui_text_width(tt, tpx), lw = UI_TITLE_H >= 52 ? ui_text_width(line, 13) : 0;
                 SDL_Rect cap = { tx - 8, back.y - 4, FFMIN(FFMAX(tw, lw) + 32, room + 16), bs + 8 };
 
-                if (UI_PREF_HEAD >= 68)
+                if (UI_TITLE_H >= 68)
                     cap.y = back.y - 6, cap.h = bs + 12;
                 ui_pr_glass(&cap);
                 tx += 8;
             }
-            if (UI_PREF_HEAD >= 52) {
-                ui_label(tx, p.y + UI_PREF_HEAD / 2 - 9, tt, tpx, 245, 245, 245, 255);
-                ui_label(tx, p.y + UI_PREF_HEAD / 2 + 13, line, 13, 220, 220, 220, 170);
+            if (UI_TITLE_H >= 52) {
+                ui_label(tx, p.y + UI_TITLE_H / 2 - 9, tt, tpx, 245, 245, 245, 255);
+                ui_label(tx, p.y + UI_TITLE_H / 2 + 13, line, 13, 220, 220, 220, 170);
             } else
-                ui_label(tx, p.y + UI_PREF_HEAD / 2, tt, tpx, 245, 245, 245, 255);
-            if (UI_PREF_FOOT > 0) {                 /* v103z12: the bar the categories sit on floats */
+                ui_label(tx, p.y + UI_TITLE_H / 2, tt, tpx, 245, 245, 245, 255);
+            if (ui_pr_dock > 0) {                 /* v103z12: the bar the categories sit on floats */
                 SDL_Rect dock = ui_cat_dock(&p);        /* v103z13 */
 
                 ui_pr_glass(&dock);
@@ -11510,7 +11544,7 @@ static void ui_prefs_draw(void)
 static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
 {
     SDL_Rect p, view, dock;
-    UiPgItem it[16];
+    UiPgItem it[64];
     int ww, wh, x, y, row = -1, cat, n, total, k, cy = 0;
 
     SDL_GetWindowSize(cur_tab->window, &ww, &wh);
@@ -11518,7 +11552,7 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
     view = ui_pg_view(&p);
     x = (ev->type == SDL_MOUSEMOTION) ? ev->motion.x : ev->button.x;
     y = (ev->type == SDL_MOUSEMOTION) ? ev->motion.y : ev->button.y;
-    n = ui_pg_build(&view, it, 16, &total);
+    n = ui_pg_build(&view, it, 64, &total);
     if (ev->type == SDL_MOUSEBUTTONDOWN && ui_pv_r.w && ui_pv_room(&view) && ui_pf_in(&ui_pv_r, ev->button.x, ev->button.y))
         return 1;                               /* v110ze */
     dock = ui_cat_dock(&p);                     /* v103z13 */
@@ -11572,9 +11606,9 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
             ui_cp_blur();                       /* v83: the search box or its x took the click */
             if (ui_ps_focus)
                 ui_pref_sub = -1;
-        } else if (!ui_theme_mode && y < p.y + UI_PREF_HEAD) {  /* v103r: the header: only Back does something */
-            int bs = FFMIN(40, UI_PREF_HEAD - 10);
-            SDL_Rect back = { p.x + 18, p.y + (UI_PREF_HEAD - bs) / 2, bs, bs };
+        } else if (!ui_theme_mode && cat < 0 && y < p.y + UI_PREF_HEAD) {  /* v103r: the header: only Back does something */
+            int bs = FFMIN(40, UI_TITLE_H - 10);
+            SDL_Rect back = { p.x + 18, p.y + (UI_TITLE_H - bs) / 2, bs, bs };
 
             if (ui_pf_in(&back, x, y)) {
                 if (ui_pref_sub >= 0) {         /* from a page of choices to the page it came from */
@@ -11596,14 +11630,14 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
             ui_pg_sb_to(&view, y);
         } else if (cat >= 0) {
             ui_cp_blur();
-            if ((cat != ui_prefs_cat || ui_pref_sub >= 0 || ui_ps_q[0]) && ui_sw_click(&p, cat))
-                return 1;                       /* v105j: the page slides there */
+            if (ui_pref_sub >= 0 || ui_ps_q[0])
+                ui_pg_off = 0.0;                       /* v105j: the page slides there */
             if (ui_ps_q[0])
                 ui_ps_close();                  /* v83: a category puts the search away */
-            if (cat != ui_prefs_cat || ui_pref_sub >= 0) {     /* another category: its page starts at the top */
+            {                                   /* glide to the section */
                 ui_pref_sub = -1;
                 ui_prefs_cat = cat;
-                ui_pg_off = ui_pg_tgt = 0.0;
+                ui_pg_tgt = cat == SC_GENERAL ? 0 : FFMAX(ui_sec_y[cat] - (UI_PREF_HEAD - UI_PG_INSET) - 8, 0);
                 ui_prefs_hover = -1;
             }
         } else if (ui_pg_tiles_on() && row < 0 && y >= p.y + UI_PREF_HEAD && y < view.y + view.h) {
@@ -12287,8 +12321,8 @@ static int ui_prefs_event(VideoState *is, SDL_Event *ev)
             } else if (sk == SDLK_BACKSPACE) {
                 ui_ps_back();
             } else if (sk == SDLK_RETURN || sk == SDLK_KP_ENTER) {
-                UiPgItem found[16];
-                int total, nf = ui_pg_build(&view, found, 16, &total);
+                UiPgItem found[64];
+                int total, nf = ui_pg_build(&view, found, 64, &total);
 
                 if (ui_ps_q[0] && nf > 0)
                     ui_pref_jump(found[0].row);         /* v103s: Enter goes to the first result */
@@ -19069,7 +19103,7 @@ static int64_t ui_flow_edge_at = 0;     /* when the row last stepped because the
 static struct {
     SDL_Rect r;
     int idx;
-} ui_flow_hit[16];                      /* the covers drawn last time, far to near, for clicks */
+} ui_flow_hit[64];                      /* the covers drawn last time, far to near, for clicks */
 
 /* Is the queue view showing? Audio, or audio with a cover; a video file plays full screen instead. */
 static int ui_vflow = 0;                /* 1 = the queue view is shown over videos too (key L) */
@@ -31340,7 +31374,7 @@ static int ui_sw_cat(const SDL_Rect *p, int step)
 {
     int c;
 
-    for (c = ui_prefs_cat + step; c >= 0 && c < SC_N; c += step)
+    for (c = ui_prefs_cat + step; c >= 0 && c < 0; c += step)
         if (ui_cat_rect(p, c).w)
             return c;
     return -1;

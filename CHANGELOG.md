@@ -1,5 +1,9 @@
 # Changelog
 
+## v110zf
+- Preferences is one scrolling page with the categories on top
+- The subtitle preview scrolls with its section
+
 ## v110ze
 
 - The control bar can be emptied completely; the bottom strip is then hidden.
