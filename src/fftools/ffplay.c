@@ -9627,7 +9627,7 @@ static int ui_pg_tiles_on(void)
 
 static int ui_is_tile_row(int row)
 {
-    return row == ui_tile_row[0] || row == ui_tile_row[1] || row == ui_tile_row[2] || row == 1 || row == 6;
+    return row == 1 || row == 6;
 }
 
 /* Tile k on the screen (it scrolls with the page) */
@@ -9651,7 +9651,6 @@ static SDL_Rect ui_pg_pair(const SDL_Rect *view, int k)
     SDL_Rect r = ui_pg_tile(view, 0);
     int wide = view->w - 2 * (ui_pr_mg - UI_CARD_OUT);
 
-    r.y += r.h + UI_PG_TILE_GAP;
     r.w = (wide - UI_PG_TILE_GAP) / 2;
     r.h = UI_PG_PAIR_H;
     r.x += k * (r.w + UI_PG_TILE_GAP);
@@ -9929,6 +9928,157 @@ static void ui_pv_draw(const SDL_Rect *r)
 
 #define UI_CARD_H 118
 
+static const struct { int row; const char *name, *line, *path; } ui_card_text[] = {
+    { 2,  "Start fullscreen",    "Opens filling the screen.",        "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" },
+    { 4,  "Remember volume",     "Starts at the last used level.",   "M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 010 6" },
+    { 14, "Layout",              "Tabs, or a single window.",        "M3 8V5h7v3h11v11H3z" },
+    { 15, "Home button",         "Returns to the start screen.",     "M4 11l8-7 8 7v9H4z" },
+    { 17, "Resume files",        "Long files continue where left.",  "M4 12a8 8 0 108-8 8 8 0 00-6 3M5 3v4h4M10 9l5 3-5 3z" },
+    { 21, "Pause on tab switch", "Playback resumes on return.",      "M7 5h3v14H7zM14 5h3v14h-3z" },
+    { 22, "PiP on tab switch",   "Plays on in a small window.",      "M4 4h12v12H4zM8 8h12v12H8z" },
+    { 23, "PiP on tab close",    "Small window stays open.",         "M4 4h16v16H4zM12 20v-8h8" },
+    { 28, "Load nearby files",   "Subtitles beside the video.",      "M6 3h8l4 4v14H6zM9 13h6M9 17h4" },
+    { 31, "Bold",                "Thicker, heavier letters.",        "M7 5h6a3.5 3.5 0 010 7H7zM7 12h7a3.5 3.5 0 010 7H7z" },
+    { 32, "Outline",             "A dark edge around letters.",      "M5 19L12 5l7 14M8 14h8" },
+    { 33, "Recent files",        "Keeps a list of what was played.", "M3 6h6l2 3h10v10H3z" },
+    { 37, "Listening history",   "Stored on this computer only.",    "M5 20V10M12 20V4M19 20v-7" },
+    { 41, "One instance",        "For files from file manager.",     "M4 4h16v16H4zM8 8h8v8H8z" }
+};
+
+static void ui_disc_aa(double cx, double cy, double r, int cr, int cg, int cb, int a);
+
+/* one soft-edged line with round ends */
+static void ui_path_line(double x0, double y0, double x1, double y1, double hw, int c)
+{
+    double len = hypot(x1 - x0, y1 - y0);
+    double off[4] = { -hw - 0.5, -hw + 0.5, hw - 0.5, hw + 0.5 };
+    int idx[18], i, k, m = 0;
+    SDL_Vertex v[8];
+
+    if (len < 0.01)
+        return;
+    for (i = 0; i < 8; i++) {
+        double o = off[i % 4];
+
+        v[i].position.x = (float)((i < 4 ? x0 : x1) - (y1 - y0) / len * o);
+        v[i].position.y = (float)((i < 4 ? y0 : y1) + (x1 - x0) / len * o);
+        v[i].color.r = v[i].color.g = v[i].color.b = c;
+        v[i].color.a = i % 4 == 1 || i % 4 == 2 ? 255 : 0;
+        v[i].tex_coord.x = v[i].tex_coord.y = 0;
+    }
+    for (k = 0; k < 3; k++) {
+        idx[m++] = k;     idx[m++] = k + 1; idx[m++] = k + 4;
+        idx[m++] = k + 1; idx[m++] = k + 5; idx[m++] = k + 4;
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_RenderGeometry(renderer, NULL, v, 8, idx, 18);
+    ui_disc_aa(x0, y0, hw, c, c, c, 255);
+    ui_disc_aa(x1, y1, hw, c, c, c, 255);
+}
+
+/* draws an SVG path made on a 24 by 24 grid (M L H V A C Z, both cases) */
+static void ui_path_icon(const char *d, double ox, double oy, double size, int c)
+{
+    double k = size / 24.0, hw = 0.9 * k, x = 0, y = 0, sx = 0, sy = 0;
+    char cmd = 0;
+
+#define UI_SEG(ax, ay, bx, by) ui_path_line(ox + (ax) * k, oy + (ay) * k, ox + (bx) * k, oy + (by) * k, hw, c)
+    while (*d) {
+        double a[7] = { 0 }, nx = x, ny = y;
+        int i, need, rel, up;
+
+        if (*d == ' ') {
+            d++;
+            continue;
+        }
+        if ((*d >= 'A' && *d <= 'Z') || (*d >= 'a' && *d <= 'z'))
+            cmd = *d++;
+        rel = cmd >= 'a';
+        up = rel ? cmd - 32 : cmd;
+        need = up == 'M' || up == 'L' ? 2 : up == 'H' || up == 'V' ? 1 : up == 'A' ? 7 : up == 'C' ? 6 : 0;
+        for (i = 0; i < need; i++) {
+            char *end;
+
+            while (*d == ' ' || *d == ',')
+                d++;
+            if (up == 'A' && (i == 3 || i == 4)) {     /* the two flags are single digits */
+                if (!*d)
+                    return;
+                a[i] = *d++ - '0';
+                continue;
+            }
+            a[i] = strtod(d, &end);
+            if (end == d)
+                return;
+            d = end;
+        }
+        if (up == 'Z') {
+            UI_SEG(x, y, sx, sy);
+            x = sx;
+            y = sy;
+        } else if (up == 'M') {
+            x = sx = a[0] + (rel ? x : 0);
+            y = sy = a[1] + (rel ? y : 0);
+            cmd = rel ? 'l' : 'L';
+        } else if (up == 'L' || up == 'H' || up == 'V') {
+            if (up != 'V')
+                nx = a[0] + (rel ? x : 0);
+            if (up != 'H')
+                ny = a[up == 'V' ? 0 : 1] + (rel ? y : 0);
+            UI_SEG(x, y, nx, ny);
+            x = nx;
+            y = ny;
+        } else if (up == 'C') {
+            double px = x, py = y, bx = rel ? x : 0, by = rel ? y : 0;
+
+            for (i = 1; i <= 12; i++) {
+                double t = i / 12.0, u = 1 - t;
+                double qx = u*u*u*x + 3*u*u*t*(bx + a[0]) + 3*u*t*t*(bx + a[2]) + t*t*t*(bx + a[4]);
+                double qy = u*u*u*y + 3*u*u*t*(by + a[1]) + 3*u*t*t*(by + a[3]) + t*t*t*(by + a[5]);
+
+                UI_SEG(px, py, qx, qy);
+                px = qx;
+                py = qy;
+            }
+            x = bx + a[4];
+            y = by + a[5];
+        } else if (up == 'A') {                  /* circular arcs only: that is all the icons use */
+            double r = a[0], hx, hy, h2, f, cx, cy, t0, dt, px = x, py = y;
+            int steps;
+
+            nx = a[5] + (rel ? x : 0);
+            ny = a[6] + (rel ? y : 0);
+            hx = (x - nx) / 2;
+            hy = (y - ny) / 2;
+            h2 = hx * hx + hy * hy;
+            if (h2 < 1e-9)
+                continue;
+            r = FFMAX(r, sqrt(h2));
+            f = sqrt(FFMAX(r * r - h2, 0) / h2) * ((a[3] != 0) == (a[4] != 0) ? -1 : 1);
+            cx = (x + nx) / 2 + f * hy;
+            cy = (y + ny) / 2 - f * hx;
+            t0 = atan2(y - cy, x - cx);
+            dt = atan2(ny - cy, nx - cx) - t0;
+            if (a[4] != 0 && dt < 0)
+                dt += 2 * M_PI;
+            if (a[4] == 0 && dt > 0)
+                dt -= 2 * M_PI;
+            steps = 2 + (int)(fabs(dt) * 6);
+            for (i = 1; i <= steps; i++) {
+                double qx = cx + r * cos(t0 + dt * i / steps), qy = cy + r * sin(t0 + dt * i / steps);
+
+                UI_SEG(px, py, qx, qy);
+                px = qx;
+                py = qy;
+            }
+            x = nx;
+            y = ny;
+        } else
+            return;
+    }
+#undef UI_SEG
+}
+
 /* v110zi: is this row an on/off card? */
 static int ui_is_card(int row)
 {
@@ -9939,7 +10089,7 @@ static int ui_is_card(int row)
     if (ui_theme_mode || ui_pref_sub >= 0 || ui_ps_q[0] || (ui_pg_tiles_on() && ui_is_tile_row(row)) ||
         row == UI_ROW_PICKER || row == UI_ROW_BAR || ui_pref_dots(row) || ui_pref_slider(row))
         return 0;
-    return ui_pref_switch(names, ui_pref_choices(row, names, store, &sel));
+    return row == 14 || ui_pref_switch(names, ui_pref_choices(row, names, store, &sel));
 }
 
 /* where a card is on the screen: four to a row, two when narrow */
@@ -9974,7 +10124,7 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
     }
 
     if (ui_pg_tiles_on())
-        y += UI_PG_TILE_H + 8 + UI_PG_PAIR_H + UI_PG_TILE_GAP;     /* v103u, v103z6 */
+        y += 8 + UI_PG_PAIR_H + UI_PG_TILE_GAP;     /* v103u, v103z6 */
     for (int c = 0; c < (ui_theme_mode || ui_ps_q[0] ? 1 : SC_N); c++) {
     int first = 1, col = 0, cols = view->w >= 800 ? 4 : 2;
     if (!ui_theme_mode && !ui_ps_q[0] && (c == SC_APPEARANCE || c == SC_COLOURS))
@@ -10927,7 +11077,7 @@ static void ui_prefs_draw(void)
         static const char *const name[UI_PG_TILES] = { "Start in fullscreen", "Layout", "Home button" };
         int t, radius = (int)(18 * ui_round_k() + 0.5);
 
-        for (t = 0; t < UI_PG_TILES; t++) {
+        for (t = 0; t < 0; t++) {       /* v110zj: now cards */
             SDL_Rect r = ui_pg_tile(&view, t), sw, knob;
             int on = t == 0 ? cfg_fullscreen : t == 1 ? cfg_tabs : cfg_home && cfg_tabs;
             int can = t != 2 || cfg_tabs;       /* the Home button needs tabs */
@@ -11058,7 +11208,7 @@ static void ui_prefs_draw(void)
             SDL_Rect r = ui_card_rect(&view, &it[k]), sw, knob;
 
             ui_pref_choices(i, names, store, &sel);
-            on = sel >= 0 && !strcmp(names[sel], "On");
+            on = i == 14 ? cfg_tabs : sel >= 0 && !strcmp(names[sel], "On");
             kn[i] += (on - kn[i]) * (1.0 - exp(-dt / 0.06));
             if (fabs(on - kn[i]) < 0.01)
                 kn[i] = on;
@@ -11070,7 +11220,22 @@ static void ui_prefs_draw(void)
             ui_rr_line(&r, rad, ui_flash(i) > 0.0 ? 200 : 38);
             if (ui_flash(i) > 0.0)
                 ui_prefs_anim = 1;
-            ui_icon(pic[i], r.x + 27, r.y + 27, 26, 245, 245, 245, 235);
+            {
+                const char *path = NULL, *title = ui_pref_title(i);
+                int m;
+
+                for (m = 0; m < (int)FF_ARRAY_ELEMS(ui_card_text); m++)
+                    if (ui_card_text[m].row == i) {
+                        title = ui_card_text[m].name;
+                        w = ui_card_text[m].line;
+                        path = ui_card_text[m].path;
+                    }
+                if (path)
+                    ui_path_icon(path, r.x + 14, r.y + 14, 26, i == 15 && !cfg_tabs ? 110 : 242);
+                else
+                    ui_icon(pic[i], r.x + 27, r.y + 27, 26, 245, 245, 245, 235);
+                snprintf(line, sizeof(line), "%s", title);
+            }
             sw.w = 44;
             sw.h = 24;
             sw.x = r.x + r.w - 14 - sw.w;
@@ -11086,8 +11251,14 @@ static void ui_prefs_draw(void)
             knob.y = sw.y + 3;
             SDL_SetRenderDrawColor(renderer, 255, 255, 255, 245);
             ui_rr_fill(&knob, (int)(6 * ui_round_k() + 0.5));
-            ui_label(sw.x - 8 - ui_text_width(on ? "On" : "Off", 13), sw.y + 12, on ? "On" : "Off", 13, 245, 245, 245, 190);
-            snprintf(line, sizeof(line), "%s", ui_pref_title(i));
+            {
+                const char *st = i == 14 ? (on ? "Tabs" : "Classic") : on ? "On" : "Off";
+                char name[96];
+
+                snprintf(name, sizeof(name), "%s", line);
+                ui_label(sw.x - 8 - ui_text_width(st, 13), sw.y + 12, st, 13, 245, 245, 245, 190);
+                snprintf(line, sizeof(line), "%s", name);
+            }
             ui_fit_text(line, 14, r.w - 28);
             ui_label(r.x + 14, r.y + 62, line, 14, 245, 245, 245, 255);
             for (ty = r.y + 82, lines = 0; w && *w && lines < 2; ty += 17, lines++) {   /* wrap in two lines */
@@ -11709,6 +11880,8 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
             y < p.y || y >= p.y + p.h) {
             ui_cp_blur();
             ui_prefs_open = 0;                  /* right-click or a click outside closes it */
+        } else if (row == 15 && !cfg_tabs && ui_is_card(row)) {
+            ;                                       /* the Home button needs tabs */
         } else if (row >= 0 && ui_is_card(row)) {   /* v110zi: flip the switch */
             const char *names[10];
             char store[10][32];
@@ -11784,7 +11957,7 @@ static int ui_prefs_mouse(VideoState *is, SDL_Event *ev)
             int t;                              /* v103u: a click on a tile flips it */
 
             ui_cp_blur();
-            for (t = 0; t < UI_PG_TILES; t++) {
+            for (t = 0; t < 0; t++) {       /* v110zj: now cards */
                 SDL_Rect r = ui_pg_tile(&view, t);
 
                 if (ui_pf_in(&r, x, y)) {

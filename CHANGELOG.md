@@ -1,5 +1,8 @@
 # Changelog
 
+## v110zj
+- General tiles are cards too; shorter names and new icons
+
 ## v110zi
 - On/off settings in Preferences are cards in a grid
 
