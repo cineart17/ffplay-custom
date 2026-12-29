@@ -1,5 +1,9 @@
 # Changelog
 
+## v110zt
+
+- Preferences: scrolling adjusts a slider only when the cursor is on the slider itself.
+
 ## v110zs
 
 - Preferences: aligned font buttons, a chevron on Installed, and no text cursor on the back button.

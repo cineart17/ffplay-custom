@@ -11952,7 +11952,7 @@
 +            continue;
 +        r = ui_card_rect(&view, &it[k]);
 +        tr = ui_cc_track(&r, c);
-+        if (mx < r.x || mx >= r.x + r.w || my < tr.y - 22 || my >= r.y + r.h)    /* on or near the line */
++        if (mx < tr.x - 7 || mx >= tr.x + tr.w + 7 || my < tr.y - 7 || my >= tr.y + tr.h + 7)    /* on the line */
 +            continue;
 +        if ((row == 19 && !cfg_resume) || (row == 29 && !cfg_sub_back))
 +            return 0;                                   /* dimmed: the page scrolls */
@@ -12173,7 +12173,7 @@
 +            ;                                   /* v96: the wheel on the hue strip turns the hue */
 +        } else if (fabs(ay) > fabs(ax) && ui_cc_wheel(&p, ay, ev->wheel.timestamp)) {
 +            ;                                   /* v110zq: a slider card took it */
-+        } else if (r >= 0 && ui_pref_slider(r) && ev->wheel.timestamp - ui_cc_page_t >= 350) {   /* v96: a slider under the mouse always takes the wheel (the page scrolls anywhere else) */
++        } else if (!ui_cc_on() && r >= 0 && ui_pref_slider(r) && ev->wheel.timestamp - ui_cc_page_t >= 350) {      /* v110zt */   /* v96: a slider under the mouse always takes the wheel (the page scrolls anywhere else) */
 +            if (ay * acc < 0.0)
 +                acc = 0.0;
 +            acc += ay;
