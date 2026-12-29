@@ -5255,7 +5255,11 @@ static TTF_Font *ui_font(int px)
         ui_ttf_state = -1;
         return NULL;
     }
-    TTF_SetFontHinting(ui_fonts[i].font, TTF_HINTING_LIGHT);    /* v63: slight hinting, the way desktop apps draw text: no extra sharpening */
+    #if SDL_TTF_VERSION_ATLEAST(2, 20, 0)
+    TTF_SetFontHinting(ui_fonts[i].font, TTF_HINTING_LIGHT_SUBPIXEL);   /* v110zp: even letter spacing */
+#else
+    TTF_SetFontHinting(ui_fonts[i].font, TTF_HINTING_LIGHT);
+#endif    /* v63: slight hinting, the way desktop apps draw text: no extra sharpening */
     TTF_SetFontKerning(ui_fonts[i].font, 1);
     ui_fonts[i].px = px;
     return ui_fonts[i].font;
@@ -10081,6 +10085,41 @@ static int ui_cc_bar_h(int cardw)
 }
 
 /* Where every card goes: four columns, two when narrow. A line is as tall as its tallest card. */
+/* v110zp: the folder blocks of the ReCap card, plus "Add folder". mark[k] is -1 for that last one */
+static int ui_rc_chips(int x0, int y0, int width, SDL_Rect *out, int *mark, int max)
+{
+    int i, n = 0, x = x0, y = y0;
+
+    ui_rc_mk_load();
+    for (i = 0; i <= ui_rc_nmk && n < max; i++) {
+        const char *name = "Add folder";
+        int w;
+
+        if (i < ui_rc_nmk) {
+            if (!ui_rc_mk[i].dir || (n == max - 1))     /* the last place is for Add */
+                continue;
+            name = strrchr(ui_rc_mk[i].path, '/') ? strrchr(ui_rc_mk[i].path, '/') + 1 : ui_rc_mk[i].path;
+        }
+        w = FFMIN(ui_text_width(name, 13) + (i < ui_rc_nmk ? 62 : 42), width);
+        if (x > x0 && x + w > x0 + width) {             /* next line */
+            x = x0;
+            y += 40;
+        }
+        out[n] = (SDL_Rect){ x, y, w, 34 };
+        mark[n++] = i < ui_rc_nmk ? i : -1;
+        x += w + 6;
+    }
+    return n;
+}
+
+static int ui_rc_card_h(int width)
+{
+    SDL_Rect q[24];
+    int mark[24], n = ui_rc_chips(0, 0, width - 28, q, mark, 24);
+
+    return 58 + q[n - 1].y + 34 + 52;                   /* head, blocks, bottom line */
+}
+
 static int ui_cc_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
 {
     int wide = view->w - 2 * (ui_pr_mg - UI_CARD_OUT), cols = view->w >= 800 ? 4 : 2;
@@ -10098,7 +10137,7 @@ static int ui_cc_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
             if (c->sec != ui_cc_order[s])
                 continue;
             h = c->kind == CC_CLEAR || c->kind == CC_THEME ? 70 : c->kind == CC_BAR ? ui_cc_bar_h(wide) :
-                c->kind == CC_CHOICE || c->kind == CC_RESUME ? 126 : c->kind == CC_RECAP ? 110 : 118;
+                c->kind == CC_CHOICE || c->kind == CC_RESUME ? 126 : c->kind == CC_RECAP ? ui_rc_card_h(wide) : 118;
             if (c->kind == CC_PREVIEW) {
                 if (!ui_pv_room(view))
                     continue;
@@ -11023,8 +11062,8 @@ static void ui_cc_head(const SDL_Rect *r, const UiCcCard *c, int room, int a)
     ui_label(tx, r->y + (two ? 20 : 26), t, 15, 245, 245, 245, a);
     if (two) {
         snprintf(t, sizeof(t), "%s", c->line);
-        ui_fit_text(t, 12, tw);
-        ui_label(tx, r->y + 40, t, 12, 228, 228, 228, a * 3 / 4);
+        ui_fit_text(t, 13, tw);
+        ui_label(tx, r->y + 40, t, 13, 228, 228, 228, a * 3 / 4);
     }
 }
 
@@ -11205,14 +11244,19 @@ static void ui_cc_draw(const SDL_Rect *p, const SDL_Rect *view, const SDL_Rect *
             int can = c->row != 15 || cfg_tabs;         /* the Home button needs tabs */
             const char *st = on ? "On" : "Off";
 
+            int bw = FFMAX(ui_text_width(c->name, 14), ui_text_width(c->line, 13));
+            int bx;
+
+            bw = av_clip(bw, FFMIN(130, r.w - 28), r.w - 28);      /* v110zp */
+            bx = r.x + (r.w - bw) / 2;
             a = can ? 245 : 100;
-            ui_path_icon(c->path, r.x + 14, r.y + 14, 26, a);
-            ui_cc_switch(r.x + r.w - 58, r.y + 15, c->row, on, dt, can);
-            ui_label(r.x + r.w - 66 - ui_text_width(st, 13), r.y + 27, st, 13, 245, 245, 245, a * 3 / 4);
+            ui_path_icon(c->path, bx, r.y + 14, 26, a);
+            ui_cc_switch(bx + bw - 44, r.y + 15, c->row, on, dt, can);
+            ui_label(bx + bw - 52 - ui_text_width(st, 13), r.y + 27, st, 13, 245, 245, 245, a * 3 / 4);
             snprintf(t, sizeof(t), "%s", c->name);
-            ui_fit_text(t, 14, r.w - 28);
-            ui_label(r.x + 14, r.y + 62, t, 14, 245, 245, 245, a);
-            ui_cc_wrap(r.x + 14, r.y + 82, c->line, 12, r.w - 28, a * 3 / 4);
+            ui_fit_text(t, 14, bw);
+            ui_label(bx, r.y + 62, t, 14, 245, 245, 245, a);
+            ui_cc_wrap(bx, r.y + 82, c->line, 13, bw, a * 3 / 4);
             break;
         }
         case CC_CHOICE:
@@ -11236,7 +11280,15 @@ static void ui_cc_draw(const SDL_Rect *p, const SDL_Rect *view, const SDL_Rect *
                 if (c->row == 27) {             /* a dot of the colour */
                     int rgb = i < 5 ? sw[i][0] << 16 | sw[i][1] << 8 | sw[i][2] : cfg_bar_r << 16 | cfg_bar_g << 8 | cfg_bar_b;
 
-                    ui_theme_dot(cx, cy, 9, rgb);
+                    int lw = ui_text_width(name[i], 12);
+
+                    if (lw + 19 <= b.w - 4) {                   /* v110zp */
+                        int left = cx - (lw + 19) / 2;
+
+                        ui_theme_dot(left + 7, cy, 7, rgb);
+                        ui_label(left + 19, cy, name[i], 12, 245, 245, 245, 255);
+                    } else
+                        ui_theme_dot(cx, cy, 9, rgb);
                 } else if (c->row == 30) {      /* each font in itself */
                     int lw = ui_text_width(name[i], 13), show = lw + 44 <= b.w - 8;
 
@@ -11334,12 +11386,31 @@ static void ui_cc_draw(const SDL_Rect *p, const SDL_Rect *view, const SDL_Rect *
             break;
         case CC_RECAP:
             ui_cc_head(&r, c, 0, 245);
-            ui_label(r.x + 50, r.y + 58, cfg_rc_rec ? "Built from the listening history." : "History is off, so nothing new is counted.",
-                     12, 228, 228, 228, 160);
+            {
+                SDL_Rect f[24];
+                int mark[24], m = ui_rc_chips(r.x + 14, r.y + 58, r.w - 28, f, mark, 24);
+
+                for (i = 0; i < m; i++) {
+                    int j = mark[i], over = in && ui_pf_in(&f[i], ui_prefs_mx, ui_prefs_my);
+                    int ink = j >= 0 && !ui_rc_mk[j].val ? 110 : 245;          /* dim: not counted */
+
+                    ui_cc_white(over ? 40 : 18);
+                    ui_rr_fill(&f[i], rad2);
+                    ui_icon(j < 0 ? UI_IC_PLUS : UI_IC_FOLDER, f[i].x + 18, f[i].y + 17, 16, 245, 245, 245, ink);
+                    if (j < 0) {
+                        ui_label(f[i].x + 32, f[i].y + 17, "Add folder", 13, 245, 245, 245, 255);
+                        continue;
+                    }
+                    snprintf(t, sizeof(t), "%s", strrchr(ui_rc_mk[j].path, '/') ? strrchr(ui_rc_mk[j].path, '/') + 1 : ui_rc_mk[j].path);
+                    ui_fit_text(t, 13, f[i].w - 62);
+                    ui_label(f[i].x + 32, f[i].y + 17, t, 13, 245, 245, 245, ink);
+                    ui_icon(UI_IC_X, f[i].x + f[i].w - 16, f[i].y + 17, 14, 245, 245, 245, over ? 255 : 130);
+                }
+            }
+            ui_label(r.x + 14, r.y + r.h - 26, cfg_rc_rec ? "Built from the listening history." : "History is off, so nothing new is counted.",
+                     13, 228, 228, 228, 170);
             q = ui_cc_pill_rect(&r, c->kind, 0);
             ui_cc_button(&q, "Open ReCap", 0, 1, in);
-            q = ui_cc_pill_rect(&r, c->kind, 1);
-            ui_cc_button(&q, "Folders", 0, 0, in);
             break;
         case CC_THEME:
             ui_cc_head(&r, c, 112, 245);
@@ -11497,9 +11568,21 @@ static void ui_cc_click(const SDL_Rect *view, const UiPgItem *it, int x, int y)
             ui_pref_choose(40, 0);
             break;
         }
-        q = ui_cc_pill_rect(&r, c->kind, 1);
-        if (ui_pf_in(&q, x, y))
-            ui_pref_choose(39, 0);
+        {
+            SDL_Rect f[24];
+            int mark[24], k, m = ui_rc_chips(r.x + 14, r.y + 58, r.w - 28, f, mark, 24);
+
+            for (k = 0; k < m; k++) {
+                if (!ui_pf_in(&f[k], x, y))
+                    continue;
+                if (mark[k] < 0) {                          /* the picker takes over */
+                    ui_panel_toggle(ui_theme_mode);
+                    ui_pk_start(5);
+                } else if (x >= f[k].x + f[k].w - 30)       /* only the cross removes */
+                    ui_rc_mk_set(ui_rc_mk[mark[k]].path, 1, -1);
+                break;
+            }
+        }
         break;
     case CC_THEME:
         q = ui_cc_pill_rect(&r, c->kind, 0);

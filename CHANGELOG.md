@@ -1,5 +1,9 @@
 # Changelog
 
+## v110zp
+
+- Preferences: aligned switch cards, smoother text, named colours, ReCap folders inside the card.
+
 ## v110zo
 
 - Preferences is one control centre: every setting is a card, in the order Playback, Subtitles, Controls, Window, Privacy.
