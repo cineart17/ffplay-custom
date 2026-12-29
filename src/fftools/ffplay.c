@@ -9622,7 +9622,7 @@ static const int ui_tile_row[UI_PG_TILES] = { 2, 14, 15 };     /* start in fulls
 
 static int ui_pg_tiles_on(void)
 {
-    return !ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0];
+    return 0;                   /* v110zm: every section uses cards now */
 }
 
 static int ui_is_tile_row(int row)
@@ -10110,7 +10110,7 @@ static SDL_Rect ui_card_rect(const SDL_Rect *view, const UiPgItem *it)
 /* v110zl: the cards of the Playing section, drawn as in the HTML twin */
 #define UI_CC 200               /* 200 Resume, 201 Resume files over, 202 queue end, 203 Dropped files */
 
-static const struct { const char *name, *line, *icon; int n; const char *opt[3], *ic[3]; } ui_cc[4] = {
+static const struct { const char *name, *line, *icon; int n; const char *opt[3], *ic[3]; } ui_cc[6] = {
     { "Resume", "Reopening a file part-way through.", "M7 5l12 7-12 7z", 3, { "Off", "Ask", "Auto" },
       { "M12 4a8 8 0 100 16 8 8 0 000-16zM6.5 6.5l11 11", "M9 9a3 3 0 115 2c-1.2.9-2 1.5-2 3M12 18v.1",
         "M4 12a8 8 0 108-8 8 8 0 00-6 3M5 3v4h4M10 9l5 3-5 3z" } },
@@ -10119,6 +10119,12 @@ static const struct { const char *name, *line, *icon; int n; const char *opt[3],
       { "M4 5h16v14H4zM9 12h6", "M4 5h16v14H4zM9 9l6 6M15 9l-6 6", "M12 3v9M7 6a8 8 0 1010 0" } },
     { "Dropped files", "Files dragged onto the window.", "M4 6h11M4 12h11M4 18h7M19 14v6M16 17h6", 2, { "Play", "Add to queue" },
       { "M7 5l12 7-12 7z", "M4 6h11M4 12h11M4 18h7M19 14v6M16 17h6" } },
+    /* v110zm: 204 Scroll action, 205 Auto-hide */
+    { "Scroll action", "Mouse wheel and two-finger swipes.", "M12 3a6 6 0 00-6 6v6a6 6 0 0012 0V9a6 6 0 00-6-6zM12 7v4", 3,
+      { "Seek", "Volume", "Navigate" },
+      { "M4 7l7 5-7 5zM13 7l7 5-7 5z", "M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 010 6",
+        "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" } },
+    { "Auto-hide after", "Controls and cursor, when idle.", "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l4 2", 0 },
 };
 
 static int ui_cc_value(int c)
@@ -10131,6 +10137,18 @@ static int ui_cc_value(int c)
         return av_clip(cfg_queue_end, 0, 2);
     if (c == 3)
         return cfg_drop_add != 0;
+    if (c == 4) {
+        char text[160];
+
+        ui_dot_info(UI_CH_ROW, &v, text, sizeof(text));
+        return v;
+    }
+    if (c == 5) {
+        for (i = 0; i < 9; i++)
+            if (cfg_hide_delay >= (int64_t)ui_hide_steps[i] * 1000000)
+                v = i;
+        return v;
+    }
     for (i = 0; i < 6; i++)
         if (cfg_resume_min >= ui_res_mins[i])
             v = i;
@@ -10151,11 +10169,17 @@ static void ui_cc_draw(int c, const SDL_Rect *r)
     ui_label(r->x + 50, r->y + 23, ui_cc[c].name, 14, 255, 255, 255, a);
     ui_label(r->x + 50, r->y + 40, ui_cc[c].line, 12, 255, 255, 255, a * 74 / 100);
 
-    if (c == 1) {                               /* the slider and its value */
+    if (c == 1 || c == 5) {                     /* the slider and its value */
+        int max = c == 1 ? 5 : 8;
+        char val[16];
         SDL_Rect t = { r->x + 14, r->y + 87, r->w - 28, 6 }, f = t, k = { 0, r->y + 83, 14, 14 };
 
-        ui_label(r->x + r->w - 14 - ui_text_width(mins[v], 19), r->y + 31, mins[v], 19, 255, 255, 255, a);
-        k.x = t.x + (t.w - k.w) * v / 5;
+        if (c == 1)
+            snprintf(val, sizeof(val), "%s", mins[v]);
+        else
+            snprintf(val, sizeof(val), "%d s", ui_hide_steps[v]);
+        ui_label(r->x + r->w - 14 - ui_text_width(val, 19), r->y + 31, val, 19, 255, 255, 255, a);
+        k.x = t.x + (t.w - k.w) * v / max;
         f.w = k.x + 7 - t.x;
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, a / 4);
         ui_rr_fill(&t, 3);
@@ -10187,6 +10211,17 @@ static void ui_cc_draw(int c, const SDL_Rect *r)
 /* a press (or a drag along the slider) at x, y */
 static void ui_cc_click(int c, const SDL_Rect *r, int x, int y)
 {
+    if (c == 5) {
+        if (y >= r->y + 70) {
+            int v = av_clip(((x - r->x - 14) * 8 + (r->w - 28) / 2) / FFMAX(r->w - 28, 1), 0, 8);
+
+            if (cfg_hide_delay != (int64_t)ui_hide_steps[v] * 1000000) {
+                cfg_hide_delay = (int64_t)ui_hide_steps[v] * 1000000;
+                settings_save();
+            }
+        }
+        return;
+    }
     if (c == 1) {
         if (cfg_resume && y >= r->y + 70) {
             int v = av_clip(((x - r->x - 14) * 5 + (r->w - 28) / 2) / FFMAX(r->w - 28, 1), 0, 5);
@@ -10203,7 +10238,9 @@ static void ui_cc_click(int c, const SDL_Rect *r, int x, int y)
 
         if (x < bx || x >= bx + w || y < r->y + 62 || y >= r->y + 104)
             continue;
-        if (c == 0) {
+        if (c == 4) {
+            ui_pref_choose(UI_CH_ROW, i);
+        } else if (c == 0) {
             cfg_resume = i != 0;
             if (i)
                 cfg_resume_ask = i == 1;
@@ -10248,15 +10285,14 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
             continue;                           /* v103u: shown as a tile */
         if (!ui_theme_mode && !ui_ps_q[0] && s->row >= 16 && s->row <= 19)
             continue;                           /* v110zl: these are the Playing cards */
-        if (col && !ui_is_card(s->row)) {       /* close an unfinished line of cards */
+        if (col && !ui_is_card(s->row) && s->row != 1 && s->row != UI_CH_ROW) {       /* close an unfinished line of cards */
             y += UI_CARD_H + 10;
             col = 0;
         }
         if (!ui_theme_mode && !ui_ps_q[0] && first) {
             first = 0;
             ui_sec_y[c] = y;
-            if (c != SC_GENERAL)
-                y += 40;                /* v110zk: the section title */
+            y += 40;                    /* v110zk: the section title */
             if (c == SC_SUBS && ui_pv_room(view)) {   /* the preview scrolls with its section */
                 ui_pv_y = y;
                 y += ui_pv_room(view);
@@ -10271,7 +10307,19 @@ static int ui_pg_build(const SDL_Rect *view, UiPgItem *it, int max, int *total)
                     if (q % 2)
                         y += UI_CARD_H + 10;
                 }
+            if (c == SC_CONTROLS && n + 1 < max) {      /* v110zm: one row of two cards */
+                for (int q = 0; q < 2; q++) {
+                    it[n].row = UI_CC + 4 + q;
+                    it[n].y = y;
+                    it[n].h = UI_CARD_H;
+                    it[n].col = q;
+                    it[n++].cols = 2;
+                }
+                y += UI_CARD_H + 10;
+            }
         }
+        if (!ui_theme_mode && !ui_ps_q[0] && (s->row == 1 || s->row == UI_CH_ROW))
+            continue;                                   /* v110zm: shown as cards above */
         if (!ui_theme_mode && !ui_ps_q[0] && !ui_is_card(s->row) && ui_pg_head(s->row))
             y += UI_PG_GRP;                     /* v103q: the title of the card goes here */
         it[n].col = it[n].cols = 0;

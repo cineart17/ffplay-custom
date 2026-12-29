@@ -1,5 +1,9 @@
 # Changelog
 
+## v110zm
+
+- Preferences: Scroll action and Auto-hide are now cards like the mockup.
+
 ## v110zl
 
 - Preferences: Resume, Resume files over, When the queue ends and Dropped files are cards, as in the design.
