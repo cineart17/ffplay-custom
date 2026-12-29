@@ -1,5 +1,8 @@
 # Changelog
 
+## v110zg
+- Preferences has one frosted header (title, sections, search) and a wider panel
+
 ## v110zf
 - Preferences is one scrolling page with the categories on top
 - The subtitle preview scrolls with its section

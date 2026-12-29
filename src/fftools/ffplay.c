@@ -7508,7 +7508,7 @@ static void ui_tip(const SDL_Rect *r, const char *s)
 static int ui_pr_dock;               /* height of the category bar, under the title */
 static int ui_sec_y[SC_N];           /* where each section starts on the page */
 static int ui_pv_y;                  /* where the subtitle preview sits on the page */
-#define UI_TITLE_H (UI_PREF_HEAD - ui_pr_dock)
+#define UI_TITLE_H UI_PREF_HEAD       /* v110zg: one header */
 #define UI_PREF_HEAD ui_pr_head /* space for the title */
 #define UI_PREF_FOOT ui_pr_foot /* space for the hint at the bottom (none in a small window) */
 static int ui_pr_row = 52, ui_pr_head = 76, ui_pr_foot = 52, ui_pr_px = 20, ui_pr_tpx = 28, ui_pr_mg = 32;
@@ -8674,7 +8674,16 @@ static void ui_pr_glass(const SDL_Rect *t)
         ui_rr_line(t, (int)(t->h / 2 * ui_round_k() + 0.5), 60);
         return;
     }
-    ui_float_glass(t, ui_pr_fb, 255, 0);
+    {                                           /* v110zg: the same frost as the panels */
+        int ink = ui_ink_dark;
+        int rad = FFMIN(t->h / 2, 22);
+
+        ui_lg_src = ui_pr_fb;                   /* blur of the rows behind */
+        ui_liquid(t, rad, 0, 0, 0, 0, 1);
+        ui_lg_src = NULL;
+        ui_rr_line(t, (int)(rad * ui_round_k() + 0.5), 60);
+        ui_ink_dark = ink;
+    }
 }
 
 /* v90b: a floating pill for a panel (the panels are drawn straight on the window, so it is a smoked, frosted pill, not a blurred one) */
@@ -9556,7 +9565,7 @@ static int ui_cat_total(int names)
 /* The names show when the panel is wide enough for them */
 static int ui_cat_names(const SDL_Rect *p)
 {
-    return ui_cat_total(1) <= p->w - 28;
+    return ui_cat_total(1) <= p->w - 320;  /* leave room for title and search */
 }
 
 /* The floating pill: only as wide as its categories, centred in the panel */
@@ -9565,9 +9574,9 @@ static SDL_Rect ui_cat_dock(const SDL_Rect *p)
     SDL_Rect d;
 
     d.w = ui_cat_total(ui_cat_names(p));
-    d.h = ui_pr_dock - 9;
-    d.x = p->x + (p->w - d.w) / 2;
-    d.y = p->y + UI_TITLE_H + 1;
+    d.h = FFMIN(ui_pr_dock - 9, UI_PREF_HEAD - 16);
+    d.x = p->x + p->w - ui_pr_mg - 56 - d.w;
+    d.y = p->y + (UI_PREF_HEAD - d.h) / 2;
     return d;
 }
 
@@ -9861,6 +9870,7 @@ static int ui_pv_room(const SDL_Rect *view)
 /* A piece of the video that is playing (or a plain dark card), with the sample words as they would look */
 static void ui_pv_draw(const SDL_Rect *r)
 {
+    SDL_Rect old, cut;
     VideoState *is = cur_tab->is;
     SDL_Vertex v[4 * 9 + 1];
     int idx[4 * 9 * 3], nv = 0, i, k, tw = 0, th = 0, ink = ui_ink_dark;
@@ -9905,7 +9915,7 @@ static void ui_pv_draw(const SDL_Rect *r)
     SDL_RenderGeometry(renderer, t, v, nv + 1, idx, nv * 3);
     ui_ink_dark = 0;                            /* the words also show with nothing playing */
     ui_st_pv = 1;
-    SDL_Rect old, cut = *r;
+    cut = *r;
     SDL_RenderGetClipRect(renderer, &old);
     if (old.w && !SDL_IntersectRect(r, &old, &cut))
         cut.w = cut.h = 1;
@@ -10136,11 +10146,10 @@ static SDL_Rect ui_prefs_rect(int ww, int wh)
         ui_pr_tpx = 16;
     }
     ui_pr_dock = ui_pr_foot;            /* the categories move to the top */
-    ui_pr_head += ui_pr_dock;
     ui_pr_foot = 0;
     ui_pr_mg = ww < 560 ? 14 : 32;
     ui_pr_cw = 0;                               /* v103r: the categories are along the bottom */
-    p.w = FFMIN(FFMAX((int)(ui_prefs_w + 0.5), 860), ww - 16);    /* v105d: roomier */
+    p.w = FFMIN(FFMAX((int)(ui_prefs_w + 0.5), 1040), ww - 16);    /* v105d: roomier */
     p.h = FFMIN(wh - 16, 880);                  /* v105d */
     p.x = (ww - p.w) / 2;
     p.y = FFMAX((wh - p.h) / 2, 4);
@@ -11374,7 +11383,11 @@ static void ui_prefs_draw(void)
             const char *tt = ui_pref_head_title(&p), *under = "Preferences";
             char line[128];
 
-            ui_pr_glass(&back);
+            {
+                SDL_Rect bar = { p.x + 8, p.y + 8, p.w - 16, UI_PREF_HEAD - 14 };
+
+                ui_pr_glass(&bar);
+            }
             if (ui_pf_in(&back, ui_prefs_mx, ui_prefs_my)) {
                 SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 30);
@@ -11383,30 +11396,13 @@ static void ui_prefs_draw(void)
             ui_ib_add(&back);
             ui_angle(back.x + bs / 2 - 1, back.y + bs / 2, -1, 235);
             tx = back.x + bs + 14;
-            room = p.x + p.w - ui_pr_mg - 52 - tx;
+            room = ui_cat_dock(&p).x - 12 - tx;         /* the title ends where the categories start */
+            (void)under;
+            (void)line;
             while (tpx > 14 && ui_text_width(tt, tpx) > room)
                 tpx--;
-            snprintf(line, sizeof(line), "%s", under);
-            ui_fit_text(line, 13, FFMAX(room, 40));
-            {                                       /* v103z12: a glass capsule as wide as the words */
-                int tw = ui_text_width(tt, tpx), lw = UI_TITLE_H >= 52 ? ui_text_width(line, 13) : 0;
-                SDL_Rect cap = { tx - 8, back.y - 4, FFMIN(FFMAX(tw, lw) + 32, room + 16), bs + 8 };
-
-                if (UI_TITLE_H >= 68)
-                    cap.y = back.y - 6, cap.h = bs + 12;
-                ui_pr_glass(&cap);
-                tx += 8;
-            }
-            if (UI_TITLE_H >= 52) {
-                ui_label(tx, p.y + UI_TITLE_H / 2 - 9, tt, tpx, 245, 245, 245, 255);
-                ui_label(tx, p.y + UI_TITLE_H / 2 + 13, line, 13, 220, 220, 220, 170);
-            } else
-                ui_label(tx, p.y + UI_TITLE_H / 2, tt, tpx, 245, 245, 245, 255);
-            if (ui_pr_dock > 0) {                 /* v103z12: the bar the categories sit on floats */
-                SDL_Rect dock = ui_cat_dock(&p);        /* v103z13 */
-
-                ui_pr_glass(&dock);
-            }
+            if (ui_text_width(tt, tpx) <= room)         /* hidden in a narrow window */
+                ui_label(tx, p.y + UI_PREF_HEAD / 2, tt, tpx, 245, 245, 245, 255);
         }
         if (!ui_theme_mode) {                   /* v103z14: the accent fill glides to the category that shows */
             static double gx, gw;               /* where it is now: from the pill's left edge, and its width */
@@ -31405,7 +31401,7 @@ static void ui_sw_save(void)
 }
 
 /* v105j: slide to a category that was clicked. 0 = cannot, the caller changes it at once */
-static int ui_sw_click(const SDL_Rect *p, int cat)
+static av_unused int ui_sw_click(const SDL_Rect *p, int cat)
 {
     if (ui_theme_mode || (ui_sw.phase && !ui_sw.click))     /* not while fingers hold a page */
         return 0;
