@@ -7021,7 +7021,7 @@ static void ui_grain(const SDL_Rect *t, int r)
 
         for (i = 0; i < UI_GRAIN * UI_GRAIN; i++) {
             seed = seed * 1103515245u + 12345u;                     /* simple random numbers */
-            px[i] = ((seed >> 16) % 15) << 24;                      /* alpha 0 to 14 */
+            px[i] = ((seed >> 16) % 9) << 24;                       /* alpha 0 to 8 */
             if (seed & 0x40000000u)
                 px[i] |= 0xffffff;                                  /* a light dot, else a dark one */
         }
@@ -7059,10 +7059,9 @@ static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, 
         if (cfg_light && shadow) {              /* Light: milky white */
             int b = ui_glass_boost();           /* v110z */
 
-            tr = FFMAX(180 - b, 90);            /* v110za */
-            tg = tr + 4;
-            tb = tr + 10;
-            ta = FFMIN(80 + b / 2, 170);
+            tr = tg = 20;                       /* v110zb */
+            tb = 24;
+            ta = FFMIN(b, 150);
         } else {                                /* Dark (the bar over video is always dark): denser on a bright picture */
             tr = tg = 24;
             tb = 26;
@@ -7178,7 +7177,7 @@ static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, 
     SDL_SetTextureBlendMode(bt, SDL_BLENDMODE_BLEND);
     SDL_RenderGeometry(renderer, bt, vt, nv + 1, idx, ni);     /* the bent, blurred picture */
     if (cfg_light && shadow && !ui_lg_rim) {    /* v110za */
-        double lift = 0.35 * av_clipd(1.0 - ui_glass_boost() / 115.0, 0.0, 1.0);
+        double lift = 0.80 * av_clipd(1.0 - ui_glass_boost() / 115.0, 0.0, 1.0);
 
         for (j = 0; j <= nv; j++)
             vt[j].color.a = (Uint8)(vt[j].color.a * lift);

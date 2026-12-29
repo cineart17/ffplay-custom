@@ -1,5 +1,9 @@
 # Changelog
 
+## v110zb
+
+- Light frost: no grey veil, the blurred picture itself is brightened. Fainter grain.
+
 ## v110za
 
 - Light frost: thinner veil and richer colour. Fine grain on Light and Dark panels.
