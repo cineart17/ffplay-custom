@@ -1,5 +1,9 @@
 # Changelog
 
+## v110za
+
+- Light frost: thinner veil and richer colour. Fine grain on Light and Dark panels.
+
 ## v110z
 
 - Light glass is now a thinner grey frost with white text.

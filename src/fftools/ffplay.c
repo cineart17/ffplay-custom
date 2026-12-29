@@ -7007,6 +7007,44 @@ static int ui_glass_boost(void)         /* extra tint, 0 to 110, when the pictur
 
 static void ui_rr_line(const SDL_Rect *t, int r, int a);       /* v110y: defined further down */
 
+#define UI_GRAIN 128                            /* v110za: size of the grain tile */
+
+static void ui_grain(const SDL_Rect *t, int r)
+{
+    static SDL_Texture *tex = NULL;
+    SDL_Rect part[3];
+    int i, x, y;
+
+    if (!tex) {                                 /* made once */
+        static Uint32 px[UI_GRAIN * UI_GRAIN];
+        Uint32 seed = 12345;
+
+        for (i = 0; i < UI_GRAIN * UI_GRAIN; i++) {
+            seed = seed * 1103515245u + 12345u;                     /* simple random numbers */
+            px[i] = ((seed >> 16) % 15) << 24;                      /* alpha 0 to 14 */
+            if (seed & 0x40000000u)
+                px[i] |= 0xffffff;                                  /* a light dot, else a dark one */
+        }
+        tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, UI_GRAIN, UI_GRAIN);
+        if (!tex)
+            return;
+        SDL_UpdateTexture(tex, NULL, px, UI_GRAIN * 4);
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    }
+    /* three rectangles that stay inside the rounded corners */
+    part[0] = (SDL_Rect){ t->x + r, t->y, t->w - 2 * r, r };
+    part[1] = (SDL_Rect){ t->x, t->y + r, t->w, t->h - 2 * r };
+    part[2] = (SDL_Rect){ t->x + r, t->y + t->h - r, t->w - 2 * r, r };
+    for (i = 0; i < 3; i++)
+        for (y = part[i].y; y < part[i].y + part[i].h; y += UI_GRAIN)
+            for (x = part[i].x; x < part[i].x + part[i].w; x += UI_GRAIN) {
+                SDL_Rect d = { x, y, FFMIN(UI_GRAIN, part[i].x + part[i].w - x), FFMIN(UI_GRAIN, part[i].y + part[i].h - y) };
+                SDL_Rect s = { 0, 0, d.w, d.h };
+
+                SDL_RenderCopy(renderer, tex, &s, &d);
+            }
+}
+
 static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, int shadow)
 {
     static const double depth[UI_LG_RINGS] = { -0.6, 0.2, 2.0, 5.0, 9.0, 15.0, 24.0 };    /* a sharp edge */
@@ -7021,10 +7059,10 @@ static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, 
         if (cfg_light && shadow) {              /* Light: milky white */
             int b = ui_glass_boost();           /* v110z */
 
-            tr = FFMAX(196 - b, 90);
+            tr = FFMAX(180 - b, 90);            /* v110za */
             tg = tr + 4;
             tb = tr + 10;
-            ta = FFMIN(115 + b / 2, 180);
+            ta = FFMIN(80 + b / 2, 170);
         } else {                                /* Dark (the bar over video is always dark): denser on a bright picture */
             tr = tg = 24;
             tb = 26;
@@ -7139,9 +7177,19 @@ static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, 
         }
     SDL_SetTextureBlendMode(bt, SDL_BLENDMODE_BLEND);
     SDL_RenderGeometry(renderer, bt, vt, nv + 1, idx, ni);     /* the bent, blurred picture */
+    if (cfg_light && shadow && !ui_lg_rim) {    /* v110za */
+        double lift = 0.35 * av_clipd(1.0 - ui_glass_boost() / 115.0, 0.0, 1.0);
+
+        for (j = 0; j <= nv; j++)
+            vt[j].color.a = (Uint8)(vt[j].color.a * lift);
+        SDL_SetTextureBlendMode(bt, SDL_BLENDMODE_ADD);
+        SDL_RenderGeometry(renderer, bt, vt, nv + 1, idx, ni);
+    }
     SDL_SetTextureBlendMode(bt, SDL_BLENDMODE_NONE);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     SDL_RenderGeometry(renderer, NULL, vh, nv + 1, idx, ni);   /* the haze */
+    if (shadow && !ui_lg_rim && ui_lg_fade >= 1.0)
+        ui_grain(t, r);                         /* v110za: on both looks' panels, not while fading */
     if (ui_lg_rim) {                            /* v76: the floating controls: a soft light on the upper half and a thin bright edge */
         for (j = 0; j <= nv; j++) {
             vs[j].color.a = (Uint8)(0);
