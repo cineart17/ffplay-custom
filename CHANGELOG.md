@@ -1,5 +1,12 @@
 # Changelog
 
+## v111c
+
+- Music screen: an "i" button on the artwork opens "Details and artwork": search online, step through
+  matches, edit artist, title, album, date, track and genre, then Apply. Nothing is written before Apply.
+- "Fetch details and artwork online" switch in that card (off by default) searches as soon as it opens.
+- `ffplay-fetch`: `--plain` output and input for `search` and `apply`, used by the player.
+
 ## v111b
 
 - Lyrics card: a "Fetch lyrics online" switch (off by default) and "Fetch now" for the current song.

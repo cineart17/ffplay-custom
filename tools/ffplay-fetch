@@ -5,7 +5,9 @@
   ffplay-fetch search SONG [--artist A] [--title T]   list matches; writes nothing
   ffplay-fetch apply SONG < choice.json       write {"tags": {...}, "art_file": "..."}
 
-Every command prints one JSON object. Only artist, title, album and length are sent online.
+--plain (search and apply) swaps JSON for key<TAB>value lines, which the player reads.
+
+Every command prints one JSON object unless --plain is given. Only artist, title, album and length are sent online.
 """
 import argparse, base64, json, os, re, shutil, sys, tempfile, time, unicodedata
 import urllib.error, urllib.parse, urllib.request
@@ -283,12 +285,41 @@ def apply(path, choice):
     return {"file": str(path), "written": True, "artwork": bool(art)}
 
 
+# the player is written in C, so --plain gives it lines instead of JSON
+def one_line(v):
+    return " ".join(str(v).split())  # no tabs or newlines inside a value
+
+
+def print_plain(out):
+    print("ok\t" + ("1" if out["ok"] else "0"))
+    if "error" in out:
+        print("error\t" + one_line(out["error"]))
+    for c in out.get("results", []):
+        print("r")  # starts a new match
+        for f in ("source", *FIELDS):
+            print(f + "\t" + one_line(c.get(f, "")))
+        print("match\t" + ("1" if c.get("match") else "0"))
+        print("art_file\t" + c.get("art_file", ""))
+
+
+def read_plain(text):
+    tags, art = {}, ""
+    for line in text.splitlines():
+        name, _, value = line.partition("\t")
+        if name == "art_file":
+            art = value
+        elif name in FIELDS:
+            tags[name] = value
+    return {"tags": tags, "art_file": art}
+
+
 def main():
     ap = argparse.ArgumentParser(description="Online lyrics, details and art for ffplay-custom")
     ap.add_argument("command", choices=("lyrics", "search", "apply"))
     ap.add_argument("path")
     ap.add_argument("--artist", default="")
     ap.add_argument("--title", default="")
+    ap.add_argument("--plain", action="store_true")
     args = ap.parse_args()
     path = Path(args.path).expanduser()
     try:
@@ -299,11 +330,14 @@ def main():
         elif args.command == "search":
             out = search(path, args.artist, args.title)
         else:
-            out = apply(path, json.load(sys.stdin))
+            out = apply(path, read_plain(sys.stdin.read()) if args.plain else json.load(sys.stdin))
         out["ok"] = True
     except Exception as e:
         out = {"ok": False, "error": str(e)}
-    print(json.dumps(out, ensure_ascii=False))
+    if args.plain:
+        print_plain(out)
+    else:
+        print(json.dumps(out, ensure_ascii=False))
     sys.exit(0 if out["ok"] else 1)
 
 
