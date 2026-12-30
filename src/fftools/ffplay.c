@@ -6648,125 +6648,253 @@ static void ui_fl_sky(int W, int H, double t, double h, double sat, double lvl)
     SDL_RenderGeometry(renderer, NULL, v, GW * GH, idx, k);
 }
 
-/* v103m: Ripples on water, seen from straight above. A few slow drops send out long trains of waves; their heights are added
-   up pixel by pixel in a texture (up to 1280 wide), so crossing waves build up and cancel gradually. */
-#define UI_RP_N    5            /* drops alive at once */
-#define UI_RP_LIFE 45.0         /* seconds each one lasts; v103n: a new drop every 9 s */
-#define UI_RP_R    2048         /* longest radius, in texture pixels */
-static void ui_fl_ripples(int W, int H, double t, SDL_Color pale, SDL_Color deep, double lvl)
+/* v110zy: rain on a pond, seen from above. Many small drops send out tight rings; their heights are added up pixel by
+   pixel. The slope of the water bends a painted reflection of leaves and sky and catches the light. White blossoms float
+   on top and ride the waves. */
+#define UI_RP_N     34              /* drops alive at once */
+#define UI_RP_LIFE  6.0             /* seconds each one lasts */
+#define UI_RP_W     960             /* widest the water is worked out */
+#define UI_RP_R     256             /* longest radius, in water pixels */
+#define UI_RP_BG    768             /* the painted reflection, square */
+#define UI_RP_FLOW  18              /* blossoms */
+#define UI_RP_SPARK 70              /* points of light */
+#define UI_RP_FL_PX 96              /* the blossom picture */
+
+static float ui_rp_noise(float x, float y, int seed)    /* smooth 0..1 noise */
 {
-    static const double ax[UI_RP_N] = { 0.20, 0.76, 0.50, 0.14, 0.86 }, ay[UI_RP_N] = { 0.30, 0.24, 0.68, 0.80, 0.74 };
-    static float prof[UI_RP_N][UI_RP_R];
-    static SDL_Texture *tex;
+    int xi = (int)floorf(x), yi = (int)floorf(y), n = xi * 1619 + yi * 6007 + seed * 7919;
+    float fx = x - xi, fy = y - yi;
+    float a = (float)ui_fl_rand(n), b = (float)ui_fl_rand(n + 1619);
+    float c = (float)ui_fl_rand(n + 6007), d = (float)ui_fl_rand(n + 7626);
+
+    fx = fx * fx * (3.0f - 2.0f * fx);
+    fy = fy * fy * (3.0f - 2.0f * fy);
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+
+static float ui_rp_fbm(float x, float y, int seed)
+{
+    float s = 0.0f, a = 0.5f;
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        s += a * ui_rp_noise(x, y, seed + i);
+        x *= 2.1f;
+        y *= 2.1f;
+        a *= 0.5f;
+    }
+    return s / 0.9375f;
+}
+
+static float ui_rp_step(float a, float b, float x)
+{
+    float u = av_clipf((x - a) / (b - a), 0.0f, 1.0f);
+
+    return u * u * (3.0f - 2.0f * u);
+}
+
+static void ui_rp_mix(float *c, float r, float g, float b, float u)
+{
+    c[0] += (r - c[0]) * u;
+    c[1] += (g - c[1]) * u;
+    c[2] += (b - c[2]) * u;
+}
+
+static void ui_rp_paint(Uint8 *bg)      /* the reflection: deep water, leaf crowns, gaps of sky. Painted once */
+{
+    int x, y;
+
+    for (y = 0; y < UI_RP_BG; y++)
+        for (x = 0; x < UI_RP_BG; x++) {
+            float u = x / (float)UI_RP_BG, v = y / (float)UI_RP_BG;
+            float wx = u + 0.10f * ui_rp_fbm(u * 6, v * 6, 40), wy = v + 0.10f * ui_rp_fbm(u * 6, v * 6, 50);
+            float crown = ui_rp_fbm(wx * 7.5f, wy * 7.5f, 1), leaf = ui_rp_fbm(wx * 46, wy * 46, 9);
+            float sky = ui_rp_fbm(wx * 3.0f, wy * 3.0f, 23);
+            float c[3] = { 42, 96, 66 };
+            Uint8 *p = bg + (y * UI_RP_BG + x) * 3;
+
+            ui_rp_mix(c, 92, 142, 108, ui_rp_step(0.30f, 0.66f, sky));
+            ui_rp_mix(c, 176, 204, 172, ui_rp_step(0.56f, 0.76f, sky) * 0.9f);
+            ui_rp_mix(c, 14, 36, 18, ui_rp_step(0.44f, 0.58f, crown) * 0.92f);             /* leaves in shade */
+            ui_rp_mix(c, 120, 158, 52, ui_rp_step(0.42f, 0.60f, crown) * ui_rp_step(0.42f, 0.62f, leaf));
+            ui_rp_mix(c, 206, 218, 104, ui_rp_step(0.48f, 0.66f, crown) * ui_rp_step(0.58f, 0.74f, leaf));
+            p[0] = (Uint8)c[0];
+            p[1] = (Uint8)c[1];
+            p[2] = (Uint8)c[2];
+        }
+}
+
+static SDL_Texture *ui_rp_blossom(void)     /* eight white petals, a yellow heart, a soft shadow */
+{
+    static Uint32 px[UI_RP_FL_PX * UI_RP_FL_PX];
+    SDL_Texture *t;
+    int x, y;
+
+    for (y = 0; y < UI_RP_FL_PX; y++)
+        for (x = 0; x < UI_RP_FL_PX; x++) {
+            float dx = x + 0.5f - UI_RP_FL_PX / 2, dy = y + 0.5f - UI_RP_FL_PX / 2;
+            float d = sqrtf(dx * dx + dy * dy) / (UI_RP_FL_PX * 0.42f), an = atan2f(dy, dx);
+            float petal = 0.30f + 0.70f * powf(fabsf(cosf(an * 4.0f)), 0.45f);
+            float in = ui_rp_step(0.0f, 0.05f, petal - d), heart = ui_rp_step(0.0f, 0.06f, 0.24f - d);
+            float shade = 0.82f + 0.18f * ui_rp_step(0.15f, 0.75f, d);
+            float c[3] = { 250 * shade, 252 * shade, 244 * shade };
+            float sx = dx - 5, sy = dy - 8, sd = sqrtf(sx * sx + sy * sy) / (UI_RP_FL_PX * 0.42f);
+            float a = FFMAX(in, heart), shadow = 0.35f * ui_rp_step(0.0f, 0.5f, 1.0f - sd), al;
+
+            ui_rp_mix(c, 236, 196, 48, heart);
+            al = a + shadow * (1.0f - a);
+            if (al > 0.0f)
+                ui_rp_mix(c, 6, 20, 10, 1.0f - a / al);
+            px[y * UI_RP_FL_PX + x] = (Uint32)(al * 255) << 24 | (Uint32)c[0] << 16 | (Uint32)c[1] << 8 | (Uint32)c[2];
+        }
+    t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, UI_RP_FL_PX, UI_RP_FL_PX);
+    if (t) {
+        SDL_UpdateTexture(t, NULL, px, UI_RP_FL_PX * 4);
+        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(t, SDL_ScaleModeLinear);
+    }
+    return t;
+}
+
+static void ui_fl_ripples(int W, int H, double t, double lvl)
+{
+    static float prof[UI_RP_R];
+    static SDL_Texture *tex, *flower;
     static SDL_Renderer *owner;
     static float *h;
+    static Uint8 *bg;
     static int tw, th;
-    int nw = FFMIN(W, 1280), nh = FFMAX((int)((double)H * nw / FFMAX(W, 1)), 2), pitch, i, j, k, r;
-    float cx[UI_RP_N], cy[UI_RP_N], reach[UI_RP_N];
-    Uint32 lut[513];
+    int nw = FFMIN(W, UI_RP_W), nh = FFMAX((int)((double)H * nw / FFMAX(W, 1)), 2), pitch, i, j, k, r;
+    float m, wl, slope, bend, sx, sy;
     Uint8 *pix;
-    double m, wl, len, speed;
 
     if (nw < 2)
         return;
-    if (!tex || owner != renderer || nw != tw || nh != th) {
-        if (tex && owner == renderer)
+    if (!bg) {
+        bg = av_malloc(UI_RP_BG * UI_RP_BG * 3);
+        if (!bg)
+            return;
+        ui_rp_paint(bg);
+    }
+    if (owner != renderer) {            /* textures of another renderer are not ours to draw or destroy */
+        tex = flower = NULL;
+        owner = renderer;
+    }
+    if (!tex || nw != tw || nh != th) {
+        if (tex)
             SDL_DestroyTexture(tex);
         tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, nw, nh);
         av_free(h);
         h = av_malloc_array((size_t)nw * nh, sizeof(*h));
-        owner = renderer;
         tw = nw;
         th = nh;
-        if (tex) {
-            SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        if (tex)
             SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
-        }
     }
+    if (!flower)
+        flower = ui_rp_blossom();
     if (!tex || !h)
         return;
-    m = FFMIN(tw, th);
-    wl = FFMAX(m * 0.06, 8.0);
-    len = 6.0 * wl;
-    speed = m * 0.022;                                  /* a crest passes about every 3 s */
+    m = (float)FFMIN(tw, th);
+    wl = FFMAX(m * 0.022f, 6.0f);
+    memset(h, 0, (size_t)tw * th * sizeof(*h));
 
     for (k = 0; k < UI_RP_N; k++) {
         double at = t + UI_RP_LIFE * k / UI_RP_N;
-        int round = (int)(at / UI_RP_LIFE);             /* a slightly new spot every time round */
-        double age = at - round * UI_RP_LIFE, front = speed * age;
-        double in = av_clipd(age / 5.0, 0.0, 1.0), out = av_clipd((UI_RP_LIFE - age) / 20.0, 0.0, 1.0);
-        double amp = in * in * (3.0 - 2.0 * in) * out * out * (3.0 - 2.0 * out);
-        int seed = round * UI_RP_N + k;
+        int round = (int)(at / UI_RP_LIFE), seed = round * UI_RP_N + k;
+        double age = at - round * UI_RP_LIFE;
+        float cx = (float)(tw * ui_fl_rand(seed * 7 + 13)), cy = (float)(th * ui_fl_rand(seed * 11 + 517));
+        float reach = (float)FFMIN(m * (0.11 + 0.13 * ui_fl_rand(seed * 5 + 3)), UI_RP_R - 2);
+        float front = (float)FFMIN(age * m * 0.085, reach), phase = (float)(age * 6.2831853 * 1.6);
+        float amp = (float)(ui_rp_step(0.0f, 0.35f, (float)age) * ui_rp_step(0.0f, 4.0f, (float)(UI_RP_LIFE - age)) *
+                            (0.75 + 0.55 * lvl));
+        int x0, x1, y0, y1;
 
-        cx[k] = (float)(tw * (ax[k] + 0.14 * (ui_fl_rand(seed * 7 + 13) - 0.5)));
-        cy[k] = (float)(th * (ay[k] + 0.14 * (ui_fl_rand(seed * 11 + 517) - 0.5)));
-        reach[k] = (float)FFMIN(front, UI_RP_R - 2);
-        for (r = 0; r <= (int)reach[k] + 1; r++) {      /* the wave's height at every distance from the drop */
-            double u = front - r;
+        if (front < 2.0f)
+            continue;
+        for (r = 0; r <= (int)front + 1; r++) {         /* the height at every distance from the drop */
+            float q = r / reach;
 
-            prof[k][r] = u > 0.0 && u < len ?
-                (float)(amp * sin(3.14159265 * u / len) * sin(6.2831853 * u / wl) / sqrt(1.0 + r / (6.0 * wl))) : 0.0f;
+            prof[r] = r < front ? amp * sinf(6.2831853f * r / wl - phase) * ui_rp_step(0.0f, wl, front - r) *
+                                  FFMAX(1.0f - q * q, 0.0f) : 0.0f;
         }
-    }
-    for (j = 0; j < th; j++) {
-        float *row = h + (size_t)j * tw;
+        x0 = FFMAX((int)(cx - front), 0);
+        x1 = FFMIN((int)(cx + front) + 1, tw);
+        y0 = FFMAX((int)(cy - front), 0);
+        y1 = FFMIN((int)(cy + front) + 1, th);
+        for (j = y0; j < y1; j++) {
+            float *row = h + (size_t)j * tw, dy = j - cy;
 
-        memset(row, 0, tw * sizeof(*row));
-        for (k = 0; k < UI_RP_N; k++) {
-            float dy = j - cy[k], rr = reach[k], span;
-            int a, b;
+            for (i = x0; i < x1; i++) {
+                float dx = i - cx, d = sqrtf(dx * dx + dy * dy);
+                int n = (int)d;
 
-            if (fabsf(dy) >= rr)
-                continue;
-            span = sqrtf(rr * rr - dy * dy);
-            a = FFMAX((int)(cx[k] - span), 0);
-            b = FFMIN((int)(cx[k] + span) + 1, tw);
-            for (i = a; i < b; i++) {
-                float dx = i - cx[k], d = sqrtf(dx * dx + dy * dy);
-                int n;
-
-                if (d >= rr)
-                    continue;
-                n = (int)d;
-                row[i] += prof[k][n] + (prof[k][n + 1] - prof[k][n]) * (d - n);
+                if (d < front)
+                    row[i] += prof[n] + (prof[n + 1] - prof[n]) * (d - n);
             }
         }
     }
-    for (i = 0; i <= 512; i++) {                        /* shade -1..1 to colour: dark troughs, lit crests */
-        double sh = (i - 256) / 256.0, g = sh > 0.0 ? sh * sh * sh * sh * 0.18 : 0.0;
-        Uint32 cr, cg, cb, ca;
 
-        if (sh > 0.0) {
-            cr = (Uint32)(pale.r + (255 - pale.r) * g);
-            cg = (Uint32)(pale.g + (255 - pale.g) * g);
-            cb = (Uint32)(pale.b + (255 - pale.b) * g);
-            ca = (Uint32)(pow(sh, 1.9) * (135.0 + 45.0 * lvl));
-        } else {
-            cr = deep.r / 6;
-            cg = deep.g / 6;
-            cb = deep.b / 6;
-            ca = (Uint32)(-sh * 95.0);
-        }
-        lut[i] = ca << 24 | cr << 16 | cg << 8 | cb;
-    }
     if (SDL_LockTexture(tex, NULL, (void **)&pix, &pitch))
         return;
+    slope = wl / 12.566371f;                    /* brings the steepest single wave to about 1 */
+    bend = wl * 0.55f;                          /* how far a slope pushes the reflection */
+    sx = (UI_RP_BG - 1) / (float)FFMAX(tw, th); /* the same scale both ways: nothing is stretched */
+    sy = sx;
     for (j = 0; j < th; j++) {
         const float *row = h + (size_t)j * tw;
         const float *up = j > 0 ? row - tw : row, *down = j < th - 1 ? row + tw : row;
         Uint32 *p = (Uint32 *)(pix + (size_t)j * pitch);
-        float slope = (float)(wl / 6.2831853 * 0.5);    /* brings the steepest single wave to about 1 */
+        float swell = 3.0f * sinf(j * 0.045f + (float)t * 0.9f);
 
         for (i = 0; i < tw; i++) {
-            float gx = row[i < tw - 1 ? i + 1 : i] - row[i > 0 ? i - 1 : i];
-            float sh = (0.55f * gx + 0.75f * (down[i] - up[i])) * slope + 0.8f * row[i];
-            int n = (int)(sh * 300.0f) + 256;
+            float gx = (row[i < tw - 1 ? i + 1 : i] - row[i > 0 ? i - 1 : i]) * slope;
+            float gy = (down[i] - up[i]) * slope;
+            int bx = (int)((i + gx * bend + swell) * sx), by = (int)((j + gy * bend) * sy);
+            float lit = -(0.55f * gx + 0.75f * gy);
+            float glint = FFMAX(lit - 0.35f, 0.0f);
+            const Uint8 *c;
+            int add, cr, cg, cb;
 
-            p[i] = lut[n < 0 ? 0 : n > 512 ? 512 : n];
+            bx = bx < 0 ? 0 : bx >= UI_RP_BG ? UI_RP_BG - 1 : bx;
+            by = by < 0 ? 0 : by >= UI_RP_BG ? UI_RP_BG - 1 : by;
+            c = bg + (by * UI_RP_BG + bx) * 3;
+            add = (int)(lit * 40.0f + glint * glint * 130.0f);
+            cr = (c[0] + add) * 220 >> 8;       /* held down a little, so white text stays readable */
+            cg = (c[1] + add) * 220 >> 8;
+            cb = (c[2] + add) * 220 >> 8;
+            cr = cr < 0 ? 0 : cr > 255 ? 255 : cr;
+            cg = cg < 0 ? 0 : cg > 255 ? 255 : cg;
+            cb = cb < 0 ? 0 : cb > 255 ? 255 : cb;
+            p[i] = 0xff000000u | (Uint32)cr << 16 | (Uint32)cg << 8 | (Uint32)cb;
         }
     }
     SDL_UnlockTexture(tex);
     SDL_RenderCopy(renderer, tex, NULL, NULL);
+
+    for (i = 0; i < UI_RP_SPARK; i++) {         /* points of light on the water */
+        double on = sin(t * (0.6 + ui_fl_rand(i + 1301)) + i * 2.4);
+
+        if (on > 0.0)
+            ui_fl_put(FL_DOT, W * ui_fl_rand(i + 1101), H * ui_fl_rand(i + 1201),
+                      FFMIN(W, H) * (0.004 + 0.007 * ui_fl_rand(i + 1401)), 0,
+                      (SDL_Color){ 240, 255, 225, 255 }, 190 * on * on);
+    }
+    if (!flower)
+        return;
+    for (i = 0; i < UI_RP_FLOW; i++) {          /* blossoms: spread over a loose grid, drifting and riding the waves */
+        double fx = (i % 3 + 0.15 + 0.7 * ui_fl_rand(i + 1501)) / 3.0;
+        double fy = (i / 3 + 0.15 + 0.7 * ui_fl_rand(i + 1601)) / (UI_RP_FLOW / 3.0);
+        double x = fx * W + FFMIN(W, H) * 0.012 * sin(t * 0.23 + i);
+        double y = fy * H + FFMIN(W, H) * 0.010 * cos(t * 0.19 + i * 1.7);
+        int hx = av_clip((int)(x * tw / W), 0, tw - 1), hy = av_clip((int)(y * th / H), 0, th - 1);
+        double ride = av_clipd(h[(size_t)hy * tw + hx], -1.5, 1.5);
+        float d = (float)(FFMIN(W, H) * (0.028 + 0.018 * ui_fl_rand(i + 1701)) * (1.0 + 0.07 * ride));
+        SDL_FRect at = { (float)x - d / 2, (float)(y - ride * 1.5) - d / 2, d, d };
+
+        SDL_RenderCopyExF(renderer, flower, NULL, &at, 360.0 * ui_fl_rand(i + 1801) + 6.0 * sin(t * 0.3 + i),
+                          NULL, SDL_FLIP_NONE);
+    }
 }
 
 /* One frame of the chosen backdrop, W x H. level = how loud the music is now; still = paused */
@@ -6857,7 +6985,7 @@ static int ui_fl_scene(int W, int H, double level, int still)
             ui_fl_put(FL_DOT, x, y, m * 0.012, 0, pale, 255 * on);
         }
     } else if (cfg_backdrop == 6) {                 /* v103k: Ripples */
-        ui_fl_ripples(W, H, clock, pale, deep, lvl);
+        ui_fl_ripples(W, H, clock, lvl);                /* v110zy */
     } else {                                        /* Snow: fine flecks with a few six-armed flakes */
         for (i = 0; i < 230; i++) {
             double r1 = ui_fl_rand(i + 21), r2 = ui_fl_rand(i + 521), r3 = ui_fl_rand(i + 921);
@@ -26170,7 +26298,7 @@ static void ui_ms_draw(VideoState *is)
         int mid_x = lx0 + ui_ms_sk.w / 2;
         int bw_hit, prev_x, next_x, shuf_x, rep_x, fav_x, queue_x, isz, tsz, psz;   /* v101s: sharp shuffle, repeat; v101x: transport */
         int vh = (int)(20 * k + 0.5);
-        int vl_x, cur_len, strip_end, sa, few, room;
+        int vl_x, cur_len, strip_end, sa, few, room, stay;      /* v110zy: stay = the volume bar is kept open */
 
         isz = av_clip((int)(22 * k + 0.5), 14, 64);     /* the icons scale with the window like the other glyphs */
         tsz = av_clip((int)(30 * k + 0.5), 14, 64);     /* v101x: previous and next */
@@ -26249,12 +26377,22 @@ static void ui_ms_draw(VideoState *is)
             last_vol = vol;
         if (!ui_ms_tile && (hov || ui_ms_drag == 2))
             vol_until = now + 900000;
-        want = room >= 24 && few < 2 && (ui_ms_tile ? ui_tg_over && (hov || ui_ms_drag == 2) : now < vol_until);
+        /* v110zy: a large window keeps the bar open. It is shortened to stop before shuffle, which stays visible */
+        stay = 0;
+        if (!ui_ms_tile && !few && W >= 800 && H >= 600) {
+            int fit = FFMIN((int)(shuf_x - 14 * k) - vl_x - 16, ui_ms_vw);
+
+            if (fit >= 40) {
+                ui_ms_vw = fit;
+                stay = 1;
+            }
+        }
+        want = stay || (room >= 24 && few < 2 && (ui_ms_tile ? ui_tg_over && (hov || ui_ms_drag == 2) : now < vol_until));
         ui_ms_u += (want - ui_ms_u) * (ui_ms_tile ? 0.25 : 1.0 - exp(-av_clipd((now - t_prev) / 1e6, 0, 0.1) * 16.0));
         if (fabs(want - ui_ms_u) < 0.01)
             ui_ms_u = want;
         t_prev = now;
-        ui_ms_anim = want > 0 || ui_ms_u > 0;
+        ui_ms_anim = stay ? ui_ms_u < 1.0 : want > 0 || ui_ms_u > 0;    /* v110zy: redraw only while it moves */
 
         cur_len = (int)((ui_ms_vw + 16) * ui_ms_u);     /* unfolds to the right, the left edge stays put */
         ui_ms_vl = (SDL_Rect){ vl_x, by - vh / 2 - 4, cur_len, vh + 8 };

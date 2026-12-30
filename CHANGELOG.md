@@ -1,5 +1,10 @@
 # Changelog
 
+## v110zy
+
+- The volume strip on the music screen stays open in large windows.
+- The Ripples backdrop is now rain on a pond, with leaf and sky reflections and floating blossoms.
+
 ## v110zx
 
 - ReCap is now called Listening activity.
