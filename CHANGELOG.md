@@ -1,5 +1,10 @@
 # Changelog
 
+## v111b
+
+- Lyrics card: a "Fetch lyrics online" switch (off by default) and "Fetch now" for the current song.
+- `ffplay-fetch`: retries when a server is briefly busy; `lyrics` accepts `--artist` and `--title`.
+
 ## v111
 
 - New optional helper, `ffplay-fetch`: online lyrics, song details and cover art, with nothing written to tags until applied.

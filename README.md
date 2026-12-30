@@ -170,8 +170,9 @@ That last line also removes your settings and playlists, so skip `~/.config/ffpl
 
 ## Online lyrics, details and artwork (optional)
 
-ffplay-custom works fully offline. `ffplay-fetch` is a separate helper that goes online **only when you run it**. It is not
-yet a button inside the player.
+ffplay-custom works fully offline. Online lyrics are off until you ask: in the Lyrics card of the Playback panel,
+**Fetch now** looks up the current song, and **Fetch lyrics online** does it for each song that has none. The work is done by
+`ffplay-fetch`, which you can also run yourself.
 
 ```bash
 ffplay-fetch lyrics ~/Music/song.m4a      # or a whole folder
