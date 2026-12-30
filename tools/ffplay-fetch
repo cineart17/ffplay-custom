@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""ffplay-fetch: optional online lyrics, song details and cover art for ffplay-custom.
+
+  ffplay-fetch lyrics SONG_OR_FOLDER          save .lrc (timed) or .txt beside each song
+  ffplay-fetch search SONG [--artist A] [--title T]   list matches; writes nothing
+  ffplay-fetch apply SONG < choice.json       write {"tags": {...}, "art_file": "..."}
+
+Every command prints one JSON object. Only artist, title, album and length are sent online.
+"""
+import argparse, base64, json, os, re, shutil, sys, tempfile, time, unicodedata
+import urllib.error, urllib.parse, urllib.request
+from pathlib import Path
+
+try:
+    import mutagen
+    from mutagen.flac import FLAC, Picture
+    from mutagen.id3 import APIC
+    from mutagen.mp3 import MP3
+    from mutagen.mp4 import MP4, MP4Cover
+    from mutagen.oggopus import OggOpus
+    from mutagen.oggvorbis import OggVorbis
+except ImportError:
+    mutagen = None
+
+AGENT = "ffplay-custom/111 (https://github.com/cineart17/ffplay-custom)"
+AUDIO = (".mp3", ".m4a", ".opus", ".ogg", ".flac")
+FIELDS = ("artist", "title", "album", "date", "tracknumber", "genre")
+CACHE = Path.home() / ".cache/ffplay-custom/fetch"
+
+
+def clean_title(t):
+    t = re.sub(r"\s*\([^()]*\d+kbit[^()]*\)", "", t or "", flags=re.I)
+    t = re.sub(r"\s*\[[A-Za-z0-9_-]{11}\]$", "", t)
+    out = re.sub(r"\s*[\(\[]\s*(?:official[^\)\]]*|lyrics?(?:\s+video)?|audio|hd|4k|visuali[sz]er|"
+                 r"album version|explicit|clean|bonus(?:\s+track)?)\s*[\)\]]", "", t, flags=re.I)
+    out = re.sub(r"\s+official\s+(?:music\s+|lyric\s+)?(?:video|audio)\b", "", out, flags=re.I)
+    return " ".join(out.split()) or " ".join(t.split())
+
+
+def clean_artist(a):
+    a = re.sub(r"\s*-\s*Topic$|\s*VEVO$", "", (a or "").strip(), flags=re.I)
+    return "" if a.lower() == "release" else " ".join(a.split())
+
+
+def strip_feat(t):
+    # "with" only counts inside brackets, so "Stay With Me" and "Left Hand Free" survive
+    t = re.sub(r"\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s[^\)\]]*[\)\]]", "", t, flags=re.I)
+    t = re.sub(r"\s+(?:feat\.|ft\.|featuring)\s.*$", "", t, flags=re.I)
+    return t.strip()
+
+
+def key(s):
+    s = unicodedata.normalize("NFKD", strip_feat(s or "").casefold())
+    return "".join(c for c in s if c.isalnum())
+
+
+def main_artist(a):
+    return key(re.split(r"\s+(?:feat\.|ft\.|featuring|x)\s|,|\s&\s|;", a or "", flags=re.I)[0])
+
+
+def is_match(artist, title, got_artist, got_title):
+    if not key(title) or key(title) != key(got_title):
+        return False
+    want, got = main_artist(artist), main_artist(got_artist)
+    return not want or want == got
+
+
+def read_song(path):
+    tags, seconds = {}, 0
+    if mutagen:
+        try:
+            a = mutagen.File(path, easy=True)
+            if a is not None:
+                seconds = int(round(getattr(a.info, "length", 0) or 0))
+                for f in FIELDS:
+                    v = (a.tags or {}).get(f)
+                    if v:
+                        tags[f] = str(v[0]).strip()
+        except Exception:
+            pass  # unreadable tags: fall back to the file name
+    stem = clean_title(path.stem)
+    stem = re.sub(r"^(?:\d{1,3}\s*[._)]\s*|\d{1,3}\s+-\s+|0\d\s+)", "", stem)
+    fa, ft = stem.split(" - ", 1) if " - " in stem else ("", stem)
+    artist = clean_artist(tags.get("artist")) or clean_artist(fa)
+    title = clean_title(tags.get("title") or ft)
+    if " - " in title:  # "Wizkid - Song" stored as the title
+        head, rest = title.split(" - ", 1)
+        if not artist or main_artist(head) == main_artist(artist):
+            artist, title = artist or clean_artist(head), rest
+    return tags, artist, title, seconds
+
+
+def get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": AGENT})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return r.read()
+
+
+def get_json(base, **params):
+    return json.loads(get(base + "?" + urllib.parse.urlencode(params)))
+
+
+def has_lyrics(path):
+    if any(path.with_suffix(e).exists() for e in (".lrc", ".LRC", ".txt", ".TXT")):
+        return True
+    if mutagen:
+        try:
+            a = mutagen.File(path)
+            return any("lyr" in str(k).lower() or str(k).startswith("USLT") for k in (a.tags or {}).keys())
+        except Exception:
+            return False
+    return False
+
+
+def lyrics_one(path):
+    if has_lyrics(path):
+        return {"file": str(path), "status": "already has lyrics"}
+    tags, artist, title, seconds = read_song(path)
+    if not artist:
+        return {"file": str(path), "status": "no artist, not guessing"}
+    found = get_json("https://lrclib.net/api/search", track_name=strip_feat(title), artist_name=artist)
+    good = [r for r in found
+            if is_match(artist, title, r.get("artistName"), r.get("trackName"))
+            and (not seconds or abs((r.get("duration") or 0) - seconds) <= 3)
+            and (r.get("syncedLyrics") or r.get("plainLyrics"))]
+    if not good:
+        return {"file": str(path), "status": "no match"}
+    good.sort(key=lambda r: (not r.get("syncedLyrics"), abs((r.get("duration") or 0) - seconds)))
+    text, ext = (good[0]["syncedLyrics"], ".lrc") if good[0].get("syncedLyrics") else (good[0]["plainLyrics"], ".txt")
+    out = path.with_suffix(ext)
+    with open(out, "x", encoding="utf-8") as f:  # "x": never overwrite
+        f.write(text.rstrip() + "\n")
+    return {"file": str(path), "status": "saved", "lyrics_file": str(out)}
+
+
+def lyrics(target):
+    if target.is_file():
+        return lyrics_one(target)
+    results = []
+    for p in sorted(target.iterdir()):
+        if p.is_file() and p.suffix.lower() in AUDIO:
+            try:
+                r = lyrics_one(p)
+            except Exception as e:
+                r = {"file": str(p), "status": "error", "error": str(e)}
+            results.append(r)
+            if r["status"] in ("saved", "no match", "error"):
+                time.sleep(1)  # be polite to the server
+    return {"results": results}
+
+
+def from_itunes(artist, title):
+    data = get_json("https://itunes.apple.com/search", term=f"{artist} {strip_feat(title)}".strip(),
+                    entity="song", limit=5)
+    return [{"source": "itunes", "artist": r.get("artistName", ""), "title": r.get("trackName", ""),
+             "album": r.get("collectionName", ""), "date": (r.get("releaseDate") or "")[:10],
+             "tracknumber": str(r.get("trackNumber") or ""), "genre": r.get("primaryGenreName", ""),
+             "art_url": (r.get("artworkUrl100") or "").replace("100x100bb", "600x600bb")}
+            for r in data.get("results", [])]
+
+
+def from_musicbrainz(artist, title):
+    q = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
+    query = f'recording:"{q(strip_feat(title))}"' + (f' AND artist:"{q(artist)}"' if artist else "")
+    data = get_json("https://musicbrainz.org/ws/2/recording/", query=query, fmt="json", limit=5)
+    out = []
+    for rec in data.get("recordings", []):
+        rel = (rec.get("releases") or [{}])[0]
+        media = rel.get("media") or [{}]
+        track = media[0].get("track") or [{}]
+        out.append({
+            "source": "musicbrainz",
+            "artist": "".join(c.get("name", "") + c.get("joinphrase", "") for c in rec.get("artist-credit", [])),
+            "title": rec.get("title", ""), "album": rel.get("title", ""),
+            "date": rel.get("date") or rec.get("first-release-date", ""),
+            "tracknumber": str(track[0].get("number", "")), "genre": "",
+            "art_url": f"https://coverartarchive.org/release/{rel['id']}/front-500" if rel.get("id") else ""})
+    return out
+
+
+def image_type(data):
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    return ""
+
+
+def search(path, artist, title):
+    tags, a, t, _ = read_song(path)
+    artist, title = clean_artist(artist) or a, clean_title(title) or t
+    found, errors = [], []
+    for source in (from_itunes, from_musicbrainz):
+        try:
+            found += source(artist, title)
+        except Exception as e:
+            errors.append(f"{source.__name__[5:]}: {e}")
+    if not found and errors:
+        raise RuntimeError("; ".join(errors))
+    for c in found:
+        c["match"] = is_match(artist, title, c["artist"], c["title"])
+    found.sort(key=lambda c: not c["match"])  # likely ones first, the rest stay visible
+    shutil.rmtree(CACHE, ignore_errors=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    for i, c in enumerate(found[:8]):
+        c["art_file"] = ""
+        try:
+            data = get(c["art_url"]) if c["art_url"] else b""
+            if image_type(data):
+                p = CACHE / f"art{i}.{image_type(data)[6:]}"
+                p.write_bytes(data)
+                c["art_file"] = str(p)
+        except Exception:
+            pass  # many releases simply have no cover
+    return {"file": str(path), "current": tags, "query": {"artist": artist, "title": title},
+            "results": found[:8], "errors": errors}
+
+
+def write_into(path, tags, art):
+    a = mutagen.File(path, easy=True)
+    if a is None:
+        raise RuntimeError("unsupported audio file")
+    if a.tags is None:
+        a.add_tags()
+    for f in FIELDS:  # anything else (source, score, art_url) is ignored
+        v = str(tags.get(f) or "").strip()
+        if v:
+            a[f] = [v]
+    a.save()
+    if not art:
+        return
+    mime = image_type(art)
+    if not mime:
+        raise RuntimeError("the artwork is not a JPEG or PNG")
+    pic = Picture()
+    pic.data, pic.mime, pic.type = art, mime, 3
+    ext = path.suffix.lower()
+    if ext == ".mp3":
+        s = MP3(path)
+        if s.tags is None:
+            s.add_tags()
+        s.tags.delall("APIC")
+        s.tags.add(APIC(encoding=3, mime=mime, type=3, desc="", data=art))
+    elif ext == ".m4a":
+        s = MP4(path)
+        fmt = MP4Cover.FORMAT_PNG if mime == "image/png" else MP4Cover.FORMAT_JPEG
+        s["covr"] = [MP4Cover(art, imageformat=fmt)]
+    elif ext == ".flac":
+        s = FLAC(path)
+        s.clear_pictures()
+        s.add_picture(pic)
+    else:
+        s = OggOpus(path) if ext == ".opus" else OggVorbis(path)
+        s["metadata_block_picture"] = [base64.b64encode(pic.write()).decode("ascii")]
+    s.save()
+
+
+def apply(path, choice):
+    if mutagen is None:
+        raise RuntimeError("python3-mutagen is not installed")
+    if path.suffix.lower() not in AUDIO:
+        raise RuntimeError(f"can only write {', '.join(AUDIO)}")
+    tags = choice.get("tags") or {}
+    art = Path(choice["art_file"]).read_bytes() if choice.get("art_file") else b""
+    real = path.resolve()
+    fd, tmp = tempfile.mkstemp(prefix=".fetch-", suffix=real.suffix, dir=real.parent)
+    os.close(fd)
+    try:  # edit a copy, then swap it in: the original is never half written
+        shutil.copy2(real, tmp)
+        write_into(Path(tmp), tags, art)
+        os.utime(tmp)
+        os.replace(tmp, real)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return {"file": str(path), "written": True, "artwork": bool(art)}
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Online lyrics, details and art for ffplay-custom")
+    ap.add_argument("command", choices=("lyrics", "search", "apply"))
+    ap.add_argument("path")
+    ap.add_argument("--artist", default="")
+    ap.add_argument("--title", default="")
+    args = ap.parse_args()
+    path = Path(args.path).expanduser()
+    try:
+        if not path.exists():
+            raise RuntimeError("no such file")
+        if args.command == "lyrics":
+            out = lyrics(path)
+        elif args.command == "search":
+            out = search(path, args.artist, args.title)
+        else:
+            out = apply(path, json.load(sys.stdin))
+        out["ok"] = True
+    except Exception as e:
+        out = {"ok": False, "error": str(e)}
+    print(json.dumps(out, ensure_ascii=False))
+    sys.exit(0 if out["ok"] else 1)
+
+
+if __name__ == "__main__":
+    main()

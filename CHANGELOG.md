@@ -1,5 +1,10 @@
 # Changelog
 
+## v111
+
+- New optional helper, `ffplay-fetch`: online lyrics, song details and cover art, with nothing written to tags until applied.
+- Installers and packages include it; `python3-mutagen` is recommended.
+
 ## v110zz
 
 - Ripples are slower, fewer and lighter to draw, over a softer reflection with fewer blossoms.

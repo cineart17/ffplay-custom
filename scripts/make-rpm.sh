@@ -69,6 +69,7 @@ exec /usr/lib/ffplay-custom/ffplay-custom "$@"
 WRAP
 chmod 755 "$PKG/usr/bin/$NAME"
 install -m 755 "$REPO/tools/ffplay-mpris" "$PKG/usr/bin/ffplay-mpris"
+install -m 755 "$REPO/tools/ffplay-fetch" "$PKG/usr/bin/ffplay-fetch"
 install -m 644 "$REPO/assets/logo.png" "$PKG/usr/share/$NAME/logo.png"
 install -m 644 "$REPO/assets/logo.png" "$PKG/usr/share/icons/hicolor/512x512/apps/$NAME.png"
 
@@ -112,6 +113,7 @@ Requires:   python3-gobject
 Requires:   fontconfig
 Requires:   dejavu-sans-fonts
 Recommends: xdg-utils
+Recommends: python3-mutagen
 Recommends: udisks2
 Recommends: dbus-tools
 Recommends: glib2
@@ -132,6 +134,7 @@ cp -a "$PKG/." %{buildroot}/
 %doc /usr/share/doc/$NAME
 /usr/bin/$NAME
 /usr/bin/ffplay-mpris
+/usr/bin/ffplay-fetch
 /usr/lib/$NAME
 /usr/share/$NAME
 /usr/share/applications/$NAME.desktop

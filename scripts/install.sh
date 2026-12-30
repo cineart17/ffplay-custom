@@ -27,6 +27,7 @@ mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$CONF"
 
 cp --remove-destination "$BIN" "$HOME/.local/bin/ffplay-custom"
 install -m 755 "$REPO/tools/ffplay-mpris" "$HOME/.local/bin/ffplay-mpris"
+install -m 755 "$REPO/tools/ffplay-fetch" "$HOME/.local/bin/ffplay-fetch"
 echo "Installed the player and the media-controls helper in $HOME/.local/bin"
 
 # The logo is copied only when there is none yet, so a logo you changed yourself is kept

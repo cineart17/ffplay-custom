@@ -29,7 +29,7 @@ if [ ! -x "$BIN" ]; then
     echo "Build first (./scripts/build.sh), or give the folder you built in: ./scripts/make-deb.sh ~/build"
     exit 1
 fi
-for f in assets/logo.png tools/ffplay-mpris LICENSE NOTICE.md README.md patches/ffplay-custom.patch; do
+for f in assets/logo.png tools/ffplay-mpris tools/ffplay-fetch LICENSE NOTICE.md README.md patches/ffplay-custom.patch; do
     [ -f "$REPO/$f" ] || { echo "$f is missing from the repository."; exit 1; }
 done
 
@@ -68,6 +68,7 @@ WRAP
 chmod 755 "$PKG/usr/bin/$NAME"
 
 install -m 755 "$REPO/tools/ffplay-mpris" "$PKG/usr/bin/ffplay-mpris"
+install -m 755 "$REPO/tools/ffplay-fetch" "$PKG/usr/bin/ffplay-fetch"
 install -m 644 "$REPO/assets/logo.png" "$PKG/usr/share/$NAME/logo.png"
 install -m 644 "$REPO/assets/logo.png" "$PKG/usr/share/icons/hicolor/512x512/apps/$NAME.png"
 
@@ -133,7 +134,7 @@ Architecture: $ARCH
 Maintainer: cineart17 <https://github.com/cineart17/ffplay-custom>
 Installed-Size: $SIZE
 Depends: $SHLIBS, $EXTRA
-Recommends: udisks2, libglib2.0-bin, xdg-utils, dbus-bin
+Recommends: python3-mutagen, udisks2, libglib2.0-bin, xdg-utils, dbus-bin
 Suggests: playerctl
 Homepage: https://github.com/cineart17/ffplay-custom
 Description: Music and video player built by reworking FFmpeg's ffplay

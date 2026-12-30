@@ -8,7 +8,7 @@
 
 set -e
 
-RUN_PKGS="zenity fontconfig fonts-dejavu-core libsdl2-2.0-0 libsdl2-ttf-2.0-0 libdav1d7 python3 python3-gi gir1.2-glib-2.0 udisks2 libglib2.0-bin xdg-utils dbus-bin"
+RUN_PKGS="zenity fontconfig fonts-dejavu-core libsdl2-2.0-0 libsdl2-ttf-2.0-0 libdav1d7 python3 python3-gi python3-mutagen gir1.2-glib-2.0 udisks2 libglib2.0-bin xdg-utils dbus-bin"
 BUILD_PKGS="build-essential pkg-config nasm libsdl2-dev libsdl2-ttf-dev libdav1d-dev xz-utils curl patch diffutils git unzip"
 
 if ! command -v apt-get >/dev/null 2>&1; then

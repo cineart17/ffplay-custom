@@ -160,11 +160,30 @@ git pull
 (If you installed the `.deb`, it is just `sudo apt remove ffplay-custom`.)
 
 ```bash
-rm -f ~/.local/bin/ffplay-custom ~/.local/bin/ffplay-mpris ~/.local/share/applications/ffplay-custom.desktop
+rm -f ~/.local/bin/ffplay-custom ~/.local/bin/ffplay-mpris ~/.local/bin/ffplay-fetch ~/.local/share/applications/ffplay-custom.desktop
 rm -rf ~/.config/ffplay-custom ~/ffplay-custom-build
 ```
 
 That last line also removes your settings and playlists, so skip `~/.config/ffplay-custom` if you want to keep them.
+
+---
+
+## Online lyrics, details and artwork (optional)
+
+ffplay-custom works fully offline. `ffplay-fetch` is a separate helper that goes online **only when you run it**. It is not
+yet a button inside the player.
+
+```bash
+ffplay-fetch lyrics ~/Music/song.m4a      # or a whole folder
+ffplay-fetch search ~/Music/song.m4a      # list matches and covers, change nothing
+```
+
+Lyrics are saved beside the song as `.lrc` (timed) or `.txt`, which the player picks up the next time it opens the song.
+Existing lyrics are never replaced. `ffplay-fetch apply` writes your chosen details and cover into the file.
+
+**What is sent:** the artist, title, album and length of the song, to [LRCLIB](https://lrclib.net) for lyrics and to
+[MusicBrainz](https://musicbrainz.org) and Apple's iTunes Search for details. Covers come from Apple and the Cover Art
+Archive. Your audio is never uploaded. It needs `python3-mutagen`.
 
 ---
 
@@ -212,7 +231,7 @@ The tab keys work in the Tabs layout. If you prefer one plain window, switch to 
 | Cover art cache | `~/.cache/ffplay-custom/` |
 | A log you can attach to a bug report | `~/.cache/ffplay-custom/log.txt` |
 
-These all stay on your computer. **Preferences > General > Privacy** has switches and Clear buttons for your history.
+These files are stored on your computer (see above for what `ffplay-fetch` sends when you run it). **Preferences > General > Privacy** has switches and Clear buttons for your history.
 
 ## Something not working?
 
@@ -245,6 +264,7 @@ system. That is why the repo is shaped the way it is.
 | `src/fftools/ffplay.c` | The modified source file, always the current state of the project. |
 | `patches/ffplay-custom.patch` | Every change as a single patch against the original FFmpeg 6.1.1 `ffplay.c`. `build.sh` applies it. |
 | `patch_queue/` | The update scripts (`patch_queue_vN.py`) the project was built with, one per version. Kept as history. |
+| `tools/ffplay-fetch` | Optional Python helper for online lyrics, song details and cover art. |
 | `tools/ffplay-mpris` | Small Python helper that connects the player to your desktop's media controls. |
 | `scripts/` | `install-deps.sh`, `build.sh` and `install.sh` for visitors. `sync.sh`, `make-deb.sh` and `make-rpm.sh` (build the `.deb` and `.rpm` for a release) are for maintainers. |
 | `assets/logo.png` | The logo. |

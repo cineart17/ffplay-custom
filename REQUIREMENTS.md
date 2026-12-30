@@ -13,6 +13,7 @@ features we added. On Ubuntu or elementary OS, one command installs everything:
 | Tool | Package (apt) | What it is for |
 |---|---|---|
 | zenity | `zenity` | The file and folder dialogs (Open, Add to queue). Without it those buttons do nothing. |
+| python3-mutagen | `python3-mutagen` | Optional. Lets `ffplay-fetch` read tags and write details and artwork. |
 | python3 and python3-gi | `python3 python3-gi gir1.2-glib-2.0` | The `ffplay-mpris` helper, which shows the player in the desktop's sound menu and answers media keys. Without it everything else still works. |
 | SDL2 and SDL2_ttf | `libsdl2-2.0-0 libsdl2-ttf-2.0-0` | The window, the drawing and the text. |
 | fontconfig and a font | `fontconfig fonts-dejavu-core` | The text font. The player asks fontconfig for your system's sans-serif font and falls back to DejaVu Sans. You can set your own in `~/.config/ffplay-custom/settings.conf`. |
