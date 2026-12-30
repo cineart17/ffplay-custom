@@ -5567,6 +5567,7 @@ enum { UI_IC_OPEN, UI_IC_FOLDER, UI_IC_FILE, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR
        UI_IC_PENCIL,                            /* v108f */
        UI_IC_WHEN, UI_IC_PERSON, UI_IC_MEDAL,   /* v110n */
        UI_IC_REW10, UI_IC_FWD10,                /* v110ze */
+       UI_IC_HEART, UI_IC_HEART_ON,             /* v110zw: favourite: outline and solid */
        UI_IC_N };
 #define UI_IC_MAXS 80
 typedef struct { float a, b, c, d, e, f; int arc; } UiStroke;       /* a line (a,b to c,d) or an arc (centre a,b, radius c, angles e to f) */
@@ -5708,6 +5709,33 @@ static void ui_icon_build(int id)
         if (id == UI_IC_REPEAT1) {
             ic_seg(12.4f, 9.5f, 12.4f, 14.5f);
             ic_seg(10.9f, 10.8f, 12.4f, 9.5f);
+        }
+        break;
+    case UI_IC_HEART:                           /* v110zw: four curves; the solid one is then filled line by line */
+    case UI_IC_HEART_ON:
+        ic_bez(12, 19.5f, 7, 16, 3, 13, 3, 9.2f);
+        ic_bez(3, 9.2f, 3, 4.2f, 9.8f, 3.4f, 12, 7.6f);
+        ic_bez(12, 7.6f, 14.2f, 3.4f, 21, 4.2f, 21, 9.2f);
+        ic_bez(21, 9.2f, 21, 13, 17, 16, 12, 19.5f);
+        if (id == UI_IC_HEART_ON) {
+            int n = ui_is_n, i, hits;           /* n = the strokes of the outline */
+            float y, x[2 * 4], t;
+
+            for (y = 6.0f; y < 19.0f; y += 0.7f) {       /* 56 + 22 strokes: just inside UI_IC_MAXS */
+                hits = 0;
+                for (i = 0; i < n && hits < 8; i++) {   /* where this row crosses the outline */
+                    UiStroke *s = &ui_is[i];
+
+                    if ((s->b <= y) != (s->d <= y))
+                        x[hits++] = s->a + (y - s->b) * (s->c - s->a) / (s->d - s->b);
+                }
+                for (i = 1; i < hits; i++)              /* left to right */
+                    for (int j = i; j > 0 && x[j - 1] > x[j]; j--) {
+                        t = x[j]; x[j] = x[j - 1]; x[j - 1] = t;
+                    }
+                for (i = 0; i + 1 < hits; i += 2)       /* inside: first to second, third to fourth */
+                    ic_seg(x[i], y, x[i + 1], y);
+            }
         }
         break;
     case UI_IC_T_PREV:                          /* v101x: previous: a bar and a triangle pointing left */
@@ -25387,8 +25415,115 @@ static void ui_vol_line(int x, int cy, int len, double frac, int a)
     ui_bar_c(&t, frac, r, g, b);
 }
 
+/* v110zw: favourite songs, one full path per line in ~/.config/ffplay-custom/favorites.txt */
+static char **ui_fav;
+static int ui_fav_n, ui_fav_loaded;
+
+static void ui_fav_file(char *out, size_t size)
+{
+    const char *home = getenv("HOME");
+
+    snprintf(out, size, "%s/.config/ffplay-custom/favorites.txt", home ? home : "/tmp");
+}
+
+static void ui_fav_push(const char *path)
+{
+    char **list = av_realloc_array(ui_fav, ui_fav_n + 1, sizeof(*list));
+
+    if (!list)
+        return;
+    ui_fav = list;
+    if ((ui_fav[ui_fav_n] = av_strdup(path)))
+        ui_fav_n++;
+}
+
+static void ui_fav_load(void)                   /* reads the file again from the start */
+{
+    char name[PATH_MAX + 64], line[PATH_MAX + 2];
+    FILE *f;
+
+    while (ui_fav_n)
+        av_free(ui_fav[--ui_fav_n]);
+    ui_fav_loaded = 1;
+    ui_fav_file(name, sizeof(name));
+    if (!(f = fopen(name, "r")))
+        return;
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0])
+            ui_fav_push(line);
+    }
+    fclose(f);
+}
+
+/* the full path of what a tab plays, worked out once per song (each tab has its own: grid tiles draw them all) */
+static const char *ui_fav_key(const char *path)
+{
+    static char last[UI_TAB_MAX][PATH_MAX + 1], full[UI_TAB_MAX][PATH_MAX + 1];
+    int slot = (int)(cur_tab - ui_tabs);
+
+    if (strcmp(path, last[slot])) {
+        av_strlcpy(last[slot], path, sizeof(last[slot]));
+        full[slot][0] = 0;
+        ui_probe(path, NULL, NULL, full[slot]);     /* never waits long on a dead drive */
+        if (!full[slot][0])                         /* a web address stays as it is */
+            av_strlcpy(full[slot], path, sizeof(full[slot]));
+    }
+    return full[slot];
+}
+
+static int ui_fav_find(const char *key)         /* its place in the list, or -1 */
+{
+    int i;
+
+    if (!ui_fav_loaded)
+        ui_fav_load();
+    for (i = 0; i < ui_fav_n; i++)
+        if (!strcmp(ui_fav[i], key))
+            return i;
+    return -1;
+}
+
+static void ui_fav_toggle(const char *path)
+{
+    const char *key = ui_fav_key(path);
+    char name[PATH_MAX + 64], tmp[PATH_MAX + 80], *slash;
+    FILE *f;
+    int i, at, ok;
+
+    if (strchr(key, '\n') || !strcmp(key, "-") || !strncmp(key, "pipe:", 5))
+        return;
+    ui_fav_load();                              /* another window may have changed it */
+    at = ui_fav_find(key);
+    if (at < 0) {
+        ui_fav_push(key);
+    } else {
+        av_free(ui_fav[at]);
+        memmove(ui_fav + at, ui_fav + at + 1, (--ui_fav_n - at) * sizeof(*ui_fav));
+    }
+    ui_fav_file(name, sizeof(name));
+    av_strlcpy(tmp, name, sizeof(tmp));
+    if ((slash = strrchr(tmp, '/'))) {          /* a first run may not have the folder yet */
+        *slash = 0;
+        mkdir(tmp, 0755);
+    }
+    snprintf(tmp, sizeof(tmp), "%s.tmp", name); /* written beside, then swapped in: never half a list */
+    if (!(f = fopen(tmp, "w"))) {
+        ui_fav_loaded = 0;                      /* not saved: show what is really on disk */
+        return;
+    }
+    for (i = 0; i < ui_fav_n; i++)
+        fprintf(f, "%s\n", ui_fav[i]);
+    ok = !ferror(f);
+    ok &= !fclose(f);
+    if (!ok || rename(tmp, name)) {
+        remove(tmp);
+        ui_fav_loaded = 0;
+    }
+}
+
 /* v99: the music screen: cover and seek wave on the left, title and controls on the right */
-static SDL_Rect ui_ms_sk, ui_ms_bt[7], ui_ms_vl;     /* previous, play, next, speaker, queue, shuffle, repeat; volume line */
+static SDL_Rect ui_ms_sk, ui_ms_bt[8], ui_ms_vl;     /* previous, play, next, speaker, queue, shuffle, repeat, favourite; volume line */
 static SDL_Rect ui_ms_wv;                            /* v101l: the waveform under the card */
 static double ui_ms_u;                               /* how far the volume line is unfolded, 0 to 1 */
 
@@ -25960,7 +26095,7 @@ static void ui_ms_draw(VideoState *is)
         static int64_t t_ang;
         static const char *kpath;
         SDL_Rect old, cut;
-        int sw = FFMAX(side * 68 / 100, 64);
+        int sw = FFMAX(side * 88 / 100, 64);           /* v110zw: was 68, to make room for the heart */
         SDL_Rect line = { cx + (side - sw) / 2, sy - 3, sw, 6 };
         int clipped = SDL_RenderIsClipEnabled(renderer), sr, sg, sb, s;
 
@@ -26010,11 +26145,12 @@ static void ui_ms_draw(VideoState *is)
             ui_vwave(is, path, &ui_ms_wv, frac, 4, 8, 255, 1);
     }
 
-    {   /* v101r: everything inside the seek line's width: speaker at its left end, queue at its right end, shuffle /
-           previous / play / next evenly between. The short volume bar unfolds to the right over the shuffle button. */
+    {   /* v101r, v110zw: everything inside the seek line's width: speaker at its left end, queue at its right end, play
+           in the middle. Left of it: shuffle, previous. Right of it: next, repeat, favourite. The wider space beside the
+           speaker is where the short volume bar unfolds. */
         int lx0 = ui_ms_sk.x, lx1 = ui_ms_sk.x + ui_ms_sk.w;     /* the seek line's two ends */
         int mid_x = lx0 + ui_ms_sk.w / 2;
-        int cgap, bw_hit, prev_x, next_x, shuf_x, rep_x, queue_x, isz, tsz, psz;   /* v101s: sharp shuffle, repeat; v101x: transport */
+        int bw_hit, prev_x, next_x, shuf_x, rep_x, fav_x, queue_x, isz, tsz, psz;   /* v101s: sharp shuffle, repeat; v101x: transport */
         int vh = (int)(20 * k + 0.5);
         int vl_x, cur_len, strip_end, sa, few, room;
 
@@ -26022,35 +26158,50 @@ static void ui_ms_draw(VideoState *is)
         tsz = av_clip((int)(30 * k + 0.5), 14, 64);     /* v101x: previous and next */
         psz = av_clip((int)(34 * k + 0.5), 14, 64);     /* v101x: play and pause, a little larger */
         {
-            /* v110f: a button is shown only if every shown icon keeps UI_MS_AIR clear pixels around it.
-               Seven, then five (no shuffle and repeat), then three. The row may use the whole card. */
-            int air = 6, half, c7, c5, pass, need3 = psz / 2 + tsz / 2 + air;
-            int need7 = FFMAX3(need3, tsz / 2 + isz / 2 + air, isz + air);
+            /* v110f, v110zw: g1 = from play to previous and next, g2 = between the small buttons. Both are equal when
+               there is room. Tried on the seek line, then on the whole card, then with smaller icons; after that
+               shuffle and repeat go (few = 1), then everything but previous, play and next (few = 2). */
+            int air = 6, half, pass, g1 = 0, g2 = 0, need_p = 0, need_s = 0;
 
-            for (pass = 0; pass < 2; pass++) {
+            for (pass = 0; pass < 3; pass++) {
                 if (pass) {
                     lx0 = card.x + 6;
                     lx1 = card.x + card.w - 6;
                 }
+                if (pass == 2) {
+                    isz = FFMAX(isz * 4 / 5, 14);
+                    tsz = FFMAX(tsz * 4 / 5, 14);
+                    psz = FFMAX(psz * 4 / 5, 14);
+                    air = 4;
+                }
                 mid_x = lx0 + (lx1 - lx0) / 2;
-                half = (lx1 - lx0) / 2;
-                c7 = (half - (int)(22 * k) - isz / 2 - air) / 2;
-                c7 = FFMIN(c7, (half - (int)(10 * k) - isz - air) / 2);
-                c5 = half - FFMAX((int)(22 * k) + tsz / 2 + air, (int)(10 * k) + isz / 2 + tsz / 2 + air);
-                if (c7 >= need7)
+                queue_x = lx1 - (int)(10 * k);          /* its right edge sits on the row's end */
+                half = queue_x - mid_x;
+                need_p = (psz + tsz) / 2 + air;         /* play to previous or next */
+                need_s = (tsz + isz) / 2 + air;         /* between the others */
+                g1 = FFMAX(half / 4, need_p);
+                g2 = (half - g1) / 3;                   /* next, repeat, favourite, queue */
+                if (g2 >= need_s)
                     break;
             }
-            few = c7 >= need7 ? 0 : c5 >= need3 ? 1 : 2;
-            cgap = av_clip((lx1 - lx0) / (few ? 5 : 8), 24, 56);
-            cgap = FFMAX(FFMIN(cgap, few == 0 ? c7 : few == 1 ? c5 : cgap), few ? need3 : need7);
+            few = g2 >= need_s ? 0 : 1;
+            if (few) {                                  /* next, favourite, queue */
+                half = queue_x - mid_x;
+                g1 = FFMAX(half / 3, need_p);
+                g2 = (half - g1) / 2;
+                if (g2 < need_s) {
+                    few = 2;
+                    g1 = need_p;
+                }
+            }
+            prev_x = mid_x - g1;
+            next_x = mid_x + g1;
+            shuf_x = prev_x - g2;
+            rep_x = next_x + g2;
+            fav_x = few ? next_x + g2 : rep_x + g2;
+            bw_hit = FFMIN3(few == 2 ? g1 : g2, 40, tsz + 8);
         }
         spk = lx0 + (int)(12 * k);                      /* the speaker's centre */
-        bw_hit = FFMIN3(cgap, 40, tsz + 8);
-        prev_x = mid_x - cgap;
-        next_x = mid_x + cgap;
-        shuf_x = mid_x - 2 * cgap;
-        rep_x = mid_x + 2 * cgap;                       /* the mirror of shuffle, just before the queue button */
-        queue_x = lx1 - (int)(10 * k);                  /* its right edge sits on the row's end */
         vl_x = spk + (int)(14 * k);                     /* the bar's left edge (with its 8 px margin): it never moves */
         room = prev_x - tsz / 2 - 4 - vl_x - 16;        /* v110f: no room, no volume bar */
         ui_ms_vw = FFMAX(FFMIN(room, (int)(50 * k)), 24);
@@ -26063,11 +26214,12 @@ static void ui_ms_draw(VideoState *is)
         ui_ms_bt[4] = (SDL_Rect){ queue_x - isz / 2 - 4, by - 22, isz + 8, 44 };
         ui_ms_bt[5] = (SDL_Rect){ shuf_x - bw_hit / 2, by - 22, bw_hit, 44 };
         ui_ms_bt[6] = (SDL_Rect){ rep_x - bw_hit / 2, by - 22, bw_hit, 44 };
+        ui_ms_bt[7] = (SDL_Rect){ fav_x - isz / 2 - 4, by - 22, isz + 8, 44 };     /* v110zw */
 
         if (few)
             ui_ms_bt[5].w = ui_ms_bt[6].w = 0;
         if (few == 2) {
-            ui_ms_bt[3].w = ui_ms_bt[4].w = 0;
+            ui_ms_bt[3].w = ui_ms_bt[4].w = ui_ms_bt[7].w = 0;
             ui_ms_u = 0.0;
         }
 
@@ -26113,6 +26265,16 @@ static void ui_ms_draw(VideoState *is)
                                   av_clip(cfg_bar_g + 60, 0, 255), av_clip(cfg_bar_b + 60, 0, 255), 255);
             else
                 ui_repeat_icon_sz(rep_x, by, isz, 0, 235, 235, 235, hot ? 220 : 150);
+        }
+
+        if (few < 2) {                                  /* v110zw: favourite: a solid heart in the bar colour when on */
+            int hot = ui_hov_x >= 0 && ui_ms_in(&ui_ms_bt[7], ui_hov_x, ui_hov_y);
+
+            if (ui_fav_find(ui_fav_key(path)) >= 0)
+                ui_icon(UI_IC_HEART_ON, fav_x - isz / 2, by, isz, av_clip(cfg_bar_r + 60, 0, 255),
+                        av_clip(cfg_bar_g + 60, 0, 255), av_clip(cfg_bar_b + 60, 0, 255), 255);
+            else
+                ui_icon(UI_IC_HEART, fav_x - isz / 2, by, isz, 235, 235, 235, hot ? 220 : 150);
         }
 
         /* v101x: previous, play / pause and next, with the smooth icons (white, as before) */
@@ -26426,10 +26588,10 @@ static int ui_ms_mouse1(VideoState *is, SDL_Event *ev)
         ui_ms_set(is, x);
         return 1;
     }
-    for (i = 0; i < 7; i++)
+    for (i = 0; i < 8; i++)
         if (ui_ms_in(&ui_ms_bt[i], x, y))
             break;
-    if (i == 7) {
+    if (i == 8) {
         int line = ui_tv_on(is) ? -1 : ui_ly_line_at(x, y);             /* v103j */
 
         if (line >= 0 && is->ic && is->ic->duration > 0) {
@@ -26452,6 +26614,9 @@ static int ui_ms_mouse1(VideoState *is, SDL_Event *ev)
         queue_set_shuffle(!q_shuffle);
     } else if (i == 6) {                             /* v101s: repeat: off, all, one (as the other repeat buttons) */
         q_repeat = (q_repeat + 1) % 3;
+    } else if (i == 7) {                             /* v110zw: favourite on or off */
+        if (q_pos >= 0 && q_pos < q_count)
+            ui_fav_toggle(q_items[q_pos]);
     } else if (i == 4) {                             /* the queue: the same as Tab */
         if (ui_sf_active(is))
             ui_sf_level(is, 2);                      /* v100f: on from the strip */
@@ -44972,7 +45137,7 @@ static void ui_tg_ly_swap(UiTgLy *s)
 /* The tab's own music screen, drawn at no less than about 640 x 360 in the tile's shape and scaled into the tile.
    Returns 0 when it cannot be drawn (the cover is shown instead). */
 /* v110g: where each song tile's controls were drawn, in the music screen's own size */
-static struct { int live, vw, vh, vwid; SDL_Rect pic, bt[7], sk, wv, vl, cov; double u; } ui_tg_mv[UI_TAB_MAX];
+static struct { int live, vw, vh, vwid; SDL_Rect pic, bt[8], sk, wv, vl, cov; double u; } ui_tg_mv[UI_TAB_MAX];
 static UiTgLy ui_tg_lys[UI_TAB_MAX];
 
 static int ui_tg_ms_over(int slot, SDL_Point p)
@@ -45044,7 +45209,7 @@ static int ui_tg_music(int slot, const SDL_Rect *pic)
     VideoState *is = t->is;
     SDL_Renderer *ren = renderer, *old_ren;
     SDL_Texture *prev;
-    SDL_Rect vp, clip, sk, bt[7], wv, cov, vl;
+    SDL_Rect vp, clip, sk, bt[8], wv, cov, vl;
     SDL_Color dc;
     float sx, sy;
     double sc, u;
@@ -45492,7 +45657,7 @@ static int ui_tg_ms_send(int slot, const SDL_Event *ev, double dy)
 {
     Tab *t = &ui_tabs[slot], *keep = cur_tab;
     VideoState *is = t->is;
-    SDL_Rect sk = ui_ms_sk, wv = ui_ms_wv, vl = ui_ms_vl, cov = ui_ms_cov, bt[7];
+    SDL_Rect sk = ui_ms_sk, wv = ui_ms_wv, vl = ui_ms_vl, cov = ui_ms_cov, bt[8];
     double u = ui_ms_u, f = ui_ms_f, seek_f = ui_ms_seek_f;
     int64_t seek_t = ui_ms_seek_t;
     int iw, ih, vwid = ui_ms_vw, on = ui_ms_on, ox = ui_ms_ox, oy = ui_ms_oy, done = 0;

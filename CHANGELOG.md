@@ -1,5 +1,11 @@
 # Changelog
 
+## v110zw
+
+- Music screen: a favourite (heart) button between repeat and queue. Favourites are kept in
+  ~/.config/ffplay-custom/favorites.txt.
+- Music screen: a longer seek line, with the buttons spaced evenly under it.
+
 ## v110zv
 
 - ReCap: every song without cover art shows the Elementary music icon.
