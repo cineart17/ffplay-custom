@@ -1,5 +1,11 @@
 # Changelog
 
+## v110zx
+
+- ReCap is now called Listening activity.
+- A Favourites section there: play one, play all, see all, or remove one with its small heart.
+- The heart on the music screen springs and lets small hearts float up, with a short message.
+
 ## v110zw
 
 - Music screen: a favourite (heart) button between repeat and queue. Favourites are kept in

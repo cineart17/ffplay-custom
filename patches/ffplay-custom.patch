@@ -775,41 +775,22 @@
          decoder_destroy(&is->auddec);
          swr_free(&is->swr_ctx);
          av_freep(&is->audio_buf1);
-@@ -1266,94 +1886,25720 @@
-     packet_queue_destroy(&is->audioq);
-     packet_queue_destroy(&is->subtitleq);
- 
--    /* free all pictures */
--    frame_queue_destroy(&is->pictq);
--    frame_queue_destroy(&is->sampq);
--    frame_queue_destroy(&is->subpq);
--    SDL_DestroyCond(is->continue_read_thread);
--    sws_freeContext(is->sub_convert_ctx);
--    av_free(is->filename);
--    if (is->vis_texture)
--        SDL_DestroyTexture(is->vis_texture);
--    if (is->vid_texture)
--        SDL_DestroyTexture(is->vid_texture);
--    if (is->sub_texture)
--        SDL_DestroyTexture(is->sub_texture);
--    av_free(is);
-+    /* free all pictures */
-+    frame_queue_destroy(&is->pictq);
-+    frame_queue_destroy(&is->sampq);
-+    frame_queue_destroy(&is->subpq);
-+    SDL_DestroyCond(is->continue_read_thread);
-+    sws_freeContext(is->sub_convert_ctx);
+@@ -1272,6 +1892,7 @@
+     frame_queue_destroy(&is->subpq);
+     SDL_DestroyCond(is->continue_read_thread);
+     sws_freeContext(is->sub_convert_ctx);
 +    ui_st_free(is);                             /* v100d */
-+    av_free(is->filename);
-+    if (is->vis_texture)
-+        SDL_DestroyTexture(is->vis_texture);
-+    if (is->vid_texture)
-+        SDL_DestroyTexture(is->vid_texture);
-+    if (is->sub_texture)
-+        SDL_DestroyTexture(is->sub_texture);
-+    av_free(is);
-+}
-+
+     av_free(is->filename);
+     if (is->vis_texture)
+         SDL_DestroyTexture(is->vis_texture);
+@@ -1282,78 +1903,25749 @@
+     av_free(is);
+ }
+ 
+-static void do_exit(VideoState *is)
+-{
+-    if (is) {
+-        stream_close(is);
 +/* ---- settings file: ~/.config/ffplay-custom/settings.conf ---- */
 +#include <sys/stat.h>
 +
@@ -1131,7 +1112,7 @@
 +      "v108: 1 = plays are logged on this computer for ReCap, 0 = nothing is logged",
 +      "Record listening history", SC_PRIVACY, 37 },
 +    { "recap_folders", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Folders that count", SC_PRIVACY, 39 },
-+    { "recap_open", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Open ReCap", SC_PRIVACY, 40 },
++    { "recap_open", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Open listening activity", SC_PRIVACY, 40 },
 +    { "clear_recap", ST_BOOL, &cfg_privacy_button, 0, 0, 1, 0, NULL, "Listening history", SC_PRIVACY, 38 },
 +};
 +#define SETTINGS_N ((int)FF_ARRAY_ELEMS(settings_table))
@@ -6542,7 +6523,7 @@
 +    [24] = "Subtitle text size", [25] = "Subtitle background", [26] = "Subtitle position", [27] = "Subtitle text colour", [28] = "Load subtitle files found beside videos",
 +    [29] = "Subtitle background opacity", [30] = "Subtitle font", [31] = "Bold subtitles", [32] = "Subtitle outline",
 +    [33] = "Remember recent files", [34] = "Recent files and folders", [35] = "Resume positions", [36] = "Cached covers", [37] = "Record listening history", [38] = "Listening history",
-+    [39] = "Folders that count", [40] = "Open ReCap", [41] = "One instance mode"
++    [39] = "Folders that count", [40] = "Open listening activity", [41] = "One instance mode"
 +};
 +
 +/* v97: the line under the name of a row: what it does, in a few plain words (by row number, "" = none). It shows when the panel
@@ -6577,9 +6558,9 @@
 +    [34] = "Empties the recent files and recent folders lists.",
 +    [35] = "Forgets where every file was left.",
 +    [36] = "Deletes the artwork saved for the system's media controls.",
-+    [37] = "Logs plays for ReCap. Kept on this computer only.",
-+    [38] = "Erases the listening history that ReCap uses.",
-+    [39] = "Videos in these folders count as music in ReCap.",
++    [37] = "Logs plays for listening activity. Kept on this computer only.",
++    [38] = "Erases the listening history that listening activity uses.",
++    [39] = "Videos in these folders count as music in listening activity.",
 +    [40] = "Shows what you played. Ctrl+R does the same.",
 +    [41] = "Files from the file manager open in the Classic layout."
 +};
@@ -6589,7 +6570,7 @@
 +static const char *ui_pg_head(int row)
 +{
 +    if (row == 37)
-+        return "ReCap";
++        return "Listening activity";
 +    switch (row) {
 +    case 1:  return "Window";
 +    case 6:  return "Mouse and touchpad";
@@ -9005,7 +8986,7 @@
 +    { SC_GENERAL, CC_THEME, UI_CC_TH, -1, 4, "Theme", "Accent, glass, backdrop and font.", "M12 3C12 3 19 10 19 14A7 7 0 015 14C5 10 12 3 12 3z" },
 +    { SC_PRIVACY, CC_PV, 33, 34, 2, "Recent files", "Keeps a list of what was played.", "M3 6h6l2 3h10v10H3z" },
 +    { SC_PRIVACY, CC_PV, 37, 38, 2, "Listening history", "Stored on this computer only.", "M5 20V10M12 20V4M19 20v-7" },
-+    { SC_PRIVACY, CC_RECAP, 40, 39, 4, "ReCap", "A look back at what was played.", "M7 5l12 7-12 7z" },
++    { SC_PRIVACY, CC_RECAP, 40, 39, 4, "Listening activity", "What you played, and favourites.", "M7 5l12 7-12 7z" },
 +    { SC_PRIVACY, CC_CLEAR, 35, -1, 2, "Resume positions", "Where long files were left.", "M7 4h10v16l-5-4-5 4z" },
 +    { SC_PRIVACY, CC_CLEAR, 36, -1, 2, "Cached covers", "Pictures kept for the tiles.", "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4" },
 +};
@@ -10357,7 +10338,7 @@
 +            ui_label(r.x + 14, r.y + r.h - 26, cfg_rc_rec ? "Built from the listening history." : "History is off, so nothing new is counted.",
 +                     15, 228, 228, 228, 170);
 +            q = ui_cc_pill_rect(&r, c->kind, 0);
-+            ui_cc_button(&q, "Open ReCap", 0, 1, in);
++            ui_cc_button(&q, "Open activity", 0, 1, in);
 +            break;
 +        case CC_THEME:
 +            ui_cc_head(&r, c, 112, 245);
@@ -23690,7 +23671,7 @@
 +static char ui_tvc_path[4096];
 +static const char * const ui_tvc_label[16] = { "Play", "Play next", "Add to queue", "Remove from queue", "Add to playlist",
 +    "Move to end", "Pause", "Full window", "Picture in picture", "Playback...", "Media Info", "Show in Files", "Copy file path", "Play",
-+    "Count in ReCap", "Don't count in ReCap" };
++    "Count in listening activity", "Don't count in listening activity" };
 +static const int ui_tvc_icon[16] = { UI_IC_T_PLAY, UI_IC_T_NEXT, UI_IC_PLUS, UI_IC_TRASH, UI_IC_PLAYLIST,
 +    UI_IC_ARW_D, UI_IC_T_PAUSE, UI_IC_EXPAND, UI_IC_PIP, UI_IC_PLAY, UI_IC_INFO, UI_IC_FOLDER, UI_IC_COPY, UI_IC_T_PLAY,
 +    UI_IC_RECAP, UI_IC_RECAP };    /* v102c */
@@ -23921,7 +23902,7 @@
 +
 +        if (realpath(path, full)) {
 +            ui_rc_mk_want(full, 0, act == 14);
-+            ui_apl_say(act == 14 ? "Counts in ReCap" : "Not counted in ReCap");
++            ui_apl_say(act == 14 ? "Counts in listening activity" : "Not counted in listening activity");
 +        }
 +        break;
 +    }
@@ -24391,9 +24372,14 @@
 +    return -1;
 +}
 +
-+static void ui_fav_toggle(const char *path)
++/* v110zx: the heart's animation: when it was pressed, on which tab and song */
++#define UI_FAV_ANIM 700000              /* how long, in microseconds */
++static int64_t ui_fav_anim_t;
++static const void *ui_fav_anim_tab;
++static int ui_fav_anim_pos;
++
++static void ui_fav_flip(const char *key)        /* v110zx: in the list: take it out; not in it: add it */
 +{
-+    const char *key = ui_fav_key(path);
 +    char name[PATH_MAX + 64], tmp[PATH_MAX + 80], *slash;
 +    FILE *f;
 +    int i, at, ok;
@@ -24427,6 +24413,19 @@
 +        remove(tmp);
 +        ui_fav_loaded = 0;
 +    }
++}
++
++static void ui_fav_toggle(const char *path)     /* the heart button: flip, animate and say so */
++{
++    const char *key = ui_fav_key(path);
++    int on;
++
++    ui_fav_flip(key);
++    on = ui_fav_find(key) >= 0;
++    ui_fav_anim_t = av_gettime_relative();
++    ui_fav_anim_tab = cur_tab;
++    ui_fav_anim_pos = q_pos;
++    ui_apl_say(on ? "Added to favourites" : "Removed from favourites");
 +}
 +
 +/* v99: the music screen: cover and seek wave on the left, title and controls on the right */
@@ -25177,9 +25176,37 @@
 +        if (few < 2) {                                  /* v110zw: favourite: a solid heart in the bar colour when on */
 +            int hot = ui_hov_x >= 0 && ui_ms_in(&ui_ms_bt[7], ui_hov_x, ui_hov_y);
 +
-+            if (ui_fav_find(ui_fav_key(path)) >= 0)
-+                ui_icon(UI_IC_HEART_ON, fav_x - isz / 2, by, isz, av_clip(cfg_bar_r + 60, 0, 255),
-+                        av_clip(cfg_bar_g + 60, 0, 255), av_clip(cfg_bar_b + 60, 0, 255), 255);
++            int on = ui_fav_find(ui_fav_key(path)) >= 0;
++            int ar = av_clip(cfg_bar_r + 60, 0, 255), ag = av_clip(cfg_bar_g + 60, 0, 255), ab = av_clip(cfg_bar_b + 60, 0, 255);
++            double t = (now - ui_fav_anim_t) / (double)UI_FAV_ANIM;     /* v110zx: 0 to 1 after a press */
++            SDL_Texture *big = NULL;
++
++            if (t >= 0.0 && t < 1.0 && ui_fav_anim_tab == cur_tab && ui_fav_anim_pos == q_pos)
++                big = ui_icon_tex(on ? UI_IC_HEART_ON : UI_IC_HEART, 64);   /* one large picture, scaled smoothly */
++            if (big) {
++                /* on: it springs up from nothing and settles. off: it dips and comes back */
++                double s = on ? 1.0 - exp(-5.0 * t) * cos(14.0 * t) : 1.0 - 0.35 * sin(M_PI * FFMIN(t * 2.0, 1.0));
++                float d = (float)(isz * s);
++                SDL_FRect at = { fav_x - d / 2, by - d / 2, d, d };
++                int i;
++
++                SDL_SetTextureScaleMode(big, SDL_ScaleModeLinear);
++                SDL_SetTextureColorMod(big, on ? ar : 235, on ? ag : 235, on ? ab : 235);
++                SDL_SetTextureAlphaMod(big, on ? 255 : 150);
++                SDL_RenderCopyF(renderer, big, NULL, &at);
++                for (i = 0; on && i < 5; i++) {         /* five small hearts float up, spread out, and fade */
++                    double go = 1.0 - (1.0 - t) * (1.0 - t);            /* fast first, then slow */
++                    double sway = sin(t * 9.0 + i * 2.0) * isz * 0.15;
++                    float sd = (float)(isz * (i % 2 ? 0.38 : 0.52) * (1.0 - 0.4 * t));
++                    SDL_FRect h = { (float)(fav_x + (i - 2) * isz * 0.6 * go + sway - sd / 2),
++                                    (float)(by - isz * (0.4 + (i % 2 ? 1.5 : 2.2) * go) - sd / 2), sd, sd };
++
++                    SDL_SetTextureAlphaMod(big, (int)(255 * (1.0 - t)));
++                    SDL_RenderCopyF(renderer, big, NULL, &h);
++                }
++                ui_vi_until = now + 120000;             /* keep drawing, also while paused */
++            } else if (on)
++                ui_icon(UI_IC_HEART_ON, fav_x - isz / 2, by, isz, ar, ag, ab, 255);
 +            else
 +                ui_icon(UI_IC_HEART, fav_x - isz / 2, by, isz, 235, 235, 235, hot ? 220 : 150);
 +        }
@@ -26041,25 +26068,6 @@
 +            }
 +        }
 +        ui_flow_touch = now;
-+    }
-+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
- }
- 
--static void do_exit(VideoState *is)
-+/* Which queue item is under the mouse (the nearest cover), or -1 */
-+static int ui_flow_cover_at(VideoState *is, int x, int y)
- {
--    if (is) {
--        stream_close(is);
-+    int i;
-+
-+    if (!ui_flow_on(is) || ui_menu_open || ui_prefs_open)
-+        return -1;
-+    for (i = ui_flow_n - 1; i >= 0; i--) {      /* the last one drawn is the nearest */
-+        const SDL_Rect *r = &ui_flow_hit[i].r;
-+
-+        if (x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h)
-+            return ui_flow_hit[i].idx;
      }
 -    if (renderer)
 -        SDL_DestroyRenderer(renderer);
@@ -26073,19 +26081,31 @@
 -    SDL_Quit();
 -    av_log(NULL, AV_LOG_QUIET, "%s", "");
 -    exit(0);
-+    return -1;
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
  }
  
 -static void sigterm_handler(int sig)
++/* Which queue item is under the mouse (the nearest cover), or -1 */
++static int ui_flow_cover_at(VideoState *is, int x, int y)
+ {
+-    exit(123);
++    int i;
++
++    if (!ui_flow_on(is) || ui_menu_open || ui_prefs_open)
++        return -1;
++    for (i = ui_flow_n - 1; i >= 0; i--) {      /* the last one drawn is the nearest */
++        const SDL_Rect *r = &ui_flow_hit[i].r;
++
++        if (x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h)
++            return ui_flow_hit[i].idx;
++    }
++    return -1;
+ }
+ 
+-static void set_default_window_size(int width, int height, AVRational sar)
 +/* The mouse went down on a cover: it is a click if it comes up in the same place, a drag if it moves */
 +static int ui_flow_click(VideoState *is, int x, int y)
  {
--    exit(123);
--}
-+    int idx;
- 
--static void set_default_window_size(int width, int height, AVRational sar)
--{
 -    SDL_Rect rect;
 -    int max_width  = screen_width  ? screen_width  : INT_MAX;
 -    int max_height = screen_height ? screen_height : INT_MAX;
@@ -26094,6 +26114,8 @@
 -    calculate_display_rect(&rect, 0, 0, max_width, max_height, width, height, sar);
 -    default_width  = rect.w;
 -    default_height = rect.h;
++    int idx;
++
 +    if (ui_tv_on(is)) {
 +        if (ui_sf_lift_px && ui_bar_y(is, y))   /* v58: the bars are over the large tile: the tap is theirs */
 +            return 0;
@@ -26377,7 +26399,7 @@
 +        }
 +    }
 +}
- 
++
 +static void ui_seek_relative(VideoState *is, double incr);
 +
 +/* A click on an element that is a button. Returns 1 if it was one (the seek bar and the volume bar are dragged: ui_mouse). */
@@ -26389,7 +26411,7 @@
 +    n = ui_bar_place(is, x0, x1, pl);
 +    for (i = 0; i < n; i++) {
 +        const SDL_Rect *r = &pl[i].r;
-+
+ 
 +        if (!pl[i].shown || x < r->x - 6 || x > r->x + r->w + 6)
 +            continue;
 +        switch (pl[i].el.type) {
@@ -26560,7 +26582,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +27702,14 @@
+@@ -1456,9 +27748,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -26575,7 +26597,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +27718,20 @@
+@@ -1467,6 +27764,20 @@
      }
  }
  
@@ -26596,7 +26618,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +27759,10 @@
+@@ -1494,9 +27805,10 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -26610,7 +26632,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +27847,7 @@
+@@ -1581,7 +27893,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -26619,7 +26641,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +27865,12 @@
+@@ -1599,9 +27911,12 @@
              if (is->paused)
                  goto display;
  
@@ -26633,7 +26655,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +27889,7 @@
+@@ -1620,7 +27935,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -26642,7 +26664,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1638,10 +27907,10 @@
+@@ -1638,10 +27953,10 @@
                          sp2 = NULL;
  
                      if (sp->serial != is->subtitleq.serial
@@ -26656,7 +26678,7 @@
                              int i;
                              for (i = 0; i < sp->sub.num_rects; i++) {
                                  AVSubtitleRect *sub_rect = sp->sub.rects[i];
-@@ -1757,6 +28026,30 @@
+@@ -1757,6 +28072,30 @@
      return 0;
  }
  
@@ -26687,7 +26709,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +28065,11 @@
+@@ -1772,6 +28111,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -26699,7 +26721,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2031,6 +28329,7 @@
+@@ -2031,6 +28375,7 @@
      int last_serial = -1;
      int reconfigure;
      int got_frame = 0;
@@ -26707,7 +26729,7 @@
      AVRational tb;
      int ret = 0;
  
-@@ -2041,15 +28340,27 @@
+@@ -2041,15 +28386,27 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -26738,7 +26760,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,11 +28378,50 @@
+@@ -2067,11 +28424,50 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -26792,7 +26814,7 @@
                  goto the_end;
  
              while ((ret = av_buffersink_get_frame_flags(is->out_audio_filter, frame, 0)) >= 0) {
-@@ -2081,6 +28431,12 @@
+@@ -2081,6 +28477,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -26805,7 +26827,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2231,7 +28587,7 @@
+@@ -2231,7 +28633,7 @@
  
          pts = 0;
  
@@ -26814,7 +26836,7 @@
              if (sp->sub.pts != AV_NOPTS_VALUE)
                  pts = sp->sub.pts / (double)AV_TIME_BASE;
              sp->pts = pts;
-@@ -2410,9 +28766,10 @@
+@@ -2410,9 +28812,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -26826,7 +26848,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +28787,7 @@
+@@ -2430,7 +28833,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -26835,7 +26857,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2442,8 +28799,7 @@
+@@ -2442,8 +28845,7 @@
                 is->audio_buf = NULL;
                 is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
             } else {
@@ -26845,7 +26867,7 @@
                 is->audio_buf_size = audio_size;
             }
             is->audio_buf_index = 0;
-@@ -2451,12 +28807,24 @@
+@@ -2451,12 +28853,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -26872,7 +26894,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +28833,8 @@
+@@ -2465,7 +28879,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -26882,7 +26904,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +29038,8 @@
+@@ -2669,7 +29084,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -26892,7 +26914,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +29104,48 @@
+@@ -2734,6 +29150,48 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -26941,7 +26963,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +29261,7 @@
+@@ -2849,6 +29307,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -26949,7 +26971,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +29359,10 @@
+@@ -2946,6 +29405,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -26960,7 +26982,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +29382,19 @@
+@@ -2965,6 +29428,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -26980,7 +27002,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +29430,14 @@
+@@ -3000,8 +29476,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -26997,7 +27019,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +29493,11 @@
+@@ -3057,6 +29539,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -27009,7 +27031,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3065,6 +29506,170 @@
+@@ -3065,6 +29552,170 @@
      return 0;
  }
  
@@ -27180,7 +27202,7 @@
  static VideoState *stream_open(const char *filename,
                                 const AVInputFormat *iformat)
  {
-@@ -3110,9 +29715,18 @@
+@@ -3110,9 +29761,18 @@
      if (startup_volume > 100)
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
@@ -27201,7 +27223,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3121,10 +29735,11 @@
+@@ -3121,10 +29781,11 @@
          stream_close(is);
          return NULL;
      }
@@ -27214,7 +27236,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +29818,83 @@
+@@ -3203,13 +29864,83 @@
  }
  
  
@@ -27271,9 +27293,8 @@
 +        ui_pip_left_fs();
 +    if (!is_full_screen && ui_maxed)
 +        ui_max_set(1);
- }
- 
--static void toggle_audio_display(VideoState *is)
++}
++
 +/* A double tap in the picture: window or filled window -> complete full screen (no bars at all) -> the filled window,
 +   with the title bar and the panel of the window manager, where the corners can be dragged -> complete full screen... */
 +static void ui_fs_cycle(VideoState *is)
@@ -27294,13 +27315,14 @@
 +        is_full_screen = 1;
 +        SDL_SetWindowFullscreen(cur_tab->window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 +    }
-+}
-+
+ }
+ 
+-static void toggle_audio_display(VideoState *is)
 +static av_unused void toggle_audio_display(VideoState *is)
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +29906,10207 @@
+@@ -3221,24 +29952,10323 @@
      }
  }
  
@@ -31489,7 +31511,7 @@
 +            snprintf(path, sizeof(path), "%s", ui_pk_dir);
 +        if (realpath(path, full)) {
 +            ui_rc_mk_set(full, 1, 1);
-+            ui_apl_say("Folder added to ReCap");
++            ui_apl_say("Folder added to listening activity");
 +        }
 +        ui_pk_close(is);
 +        return;
@@ -31694,7 +31716,7 @@
 +            char full[PATH_MAX + 1];
 +            int on = realpath(ui_pk_cm_path, full) && ui_rc_mark(full) == 1;
 +
-+            ui_pk_cm_item(on ? "Don't count in ReCap" : "Count in ReCap", on ? UI_PK_A_RCOFF : UI_PK_A_RCON);
++            ui_pk_cm_item(on ? "Don't count in activity" : "Count in activity", on ? UI_PK_A_RCOFF : UI_PK_A_RCON);
 +        }
 +    } else if (ui_pk_is_sub(e->name, e->dir)) {         /* v110zu */
 +        ui_pk_cm_multi = 0;
@@ -31750,7 +31772,7 @@
 +
 +        if (realpath(ui_pk_cm_path, full)) {
 +            ui_rc_mk_want(full, 1, act == UI_PK_A_RCON);
-+            snprintf(ui_pk_note, sizeof(ui_pk_note), act == UI_PK_A_RCON ? "Counts in ReCap: %.100s" : "Not counted in ReCap: %.100s",
++            snprintf(ui_pk_note, sizeof(ui_pk_note), act == UI_PK_A_RCON ? "Counts in activity: %.100s" : "Not counted in activity: %.100s",
 +                     ui_pk_cm_nm);
 +            ui_pk_note_until = av_gettime_relative() + 2500000;
 +        }
@@ -35143,6 +35165,7 @@
 +#define UI_RC_STATH    UI_RS(44)
 +#define UI_RC_TILETXT  UI_RS(34)               /* the two lines under a Recently played tile */
 +enum { UI_RC_H_CLOSE, UI_RC_H_BACK, UI_RC_H_PER, UI_RC_H_MIX, UI_RC_H_SAVEPL, UI_RC_H_ALL, UI_RC_H_SONG, UI_RC_H_ART, UI_RC_H_MORE, UI_RC_H_CH, UI_RC_H_CHMORE, UI_RC_H_OLD, UI_RC_H_POP, UI_RC_H_LIB,
++       UI_RC_H_FAV, UI_RC_H_UNFAV, UI_RC_H_FAVALL, UI_RC_H_FAVMORE,     /* v110zx */
 +       UI_RC_H_EDIT, UI_RC_H_SAVE, UI_RC_H_CANCEL, UI_RC_H_RESET };
 +typedef struct { SDL_Rect r; int kind, idx; } UiRcHit;
 +static UiRcHit ui_rc_hit[UI_RC_HITS];
@@ -36042,7 +36065,7 @@
 +/* "Song on repeat": the top song, if it was played more than once; returns the y below it */
 +static int ui_rc_hero(int x, int y, int w)
 +{
-+    static const char *const when[4] = { "in the last 7 days", "in the last 30 days", "in the last year", "since ReCap started" };
++    static const char *const when[4] = { "in the last 7 days", "in the last 30 days", "in the last year", "since counting started" };
 +    char t[320];
 +    int i, hot, nud, tx = x + UI_RC_HERO + UI_RS(14), tw = w - UI_RC_HERO - UI_RS(14), cy = y + UI_RC_HERO / 2;
 +
@@ -36482,6 +36505,64 @@
 +static int ui_bd_popups = 1, ui_bd_seen = -1;   /* -1 = nothing announced yet */
 +static void ui_bd_save(void);
 +
++/* v110zx: the favourites, newest first: one row of tiles, or all of them after "See all" */
++static int ui_rc_favmore;
++#define UI_RC_FAVMAX 200                /* tiles drawn at most */
++
++static int ui_rc_favs(int x, int y, int w)
++{
++    int fits = FFMAX((w + UI_RC_GAP) / (UI_RC_TILE + UI_RC_GAP), 1);
++    int i, n, shown, tile, end = x + w;
++
++    if (!ui_fav_loaded)
++        ui_fav_load();
++    n = FFMIN(ui_fav_n, UI_RC_FAVMAX);
++    shown = ui_rc_favmore ? n : FFMIN(n, fits);
++    tile = n >= fits ? (w - (fits - 1) * UI_RC_GAP) / fits : UI_RC_TILE;
++
++    ui_rc_title(x, y + UI_RS(6), "Favourites", UI_IC_HEART_ON);
++    if (n) {
++        end -= UI_RS(23) + ui_text_width("Play all", UI_RC_PX_WORD);
++        ui_rc_iword(end, y + UI_RS(6), "Play all", UI_IC_PLAY, 1, 0, UI_RC_H_FAVALL, 0);
++    }
++    if (n > fits) {
++        const char *word = ui_rc_favmore ? "Show less" : "See all";
++
++        ui_rc_word(end - ui_text_width(word, UI_RC_PX_WORD) - UI_RC_WORDGAP, y + UI_RS(6), word, 0, UI_RC_H_FAVMORE, 0);
++    }
++    y += UI_RC_TITLEH + UI_RS(6);
++    if (!n) {
++        ui_rc_text(x, y + UI_RS(6), "Press the heart on the music screen to keep a song here.", UI_RC_PX_SUB, w, 150);
++        return y + UI_RS(20) + UI_RC_SECGAP;
++    }
++    for (i = 0; i < shown; i++) {
++        int at = ui_fav_n - 1 - i;                              /* the file has the newest last */
++        int tx = x + i % fits * (tile + UI_RC_GAP), ty = y + i / fits * (tile + UI_RC_TILETXT + UI_RC_GAP);
++        int hot, over, nud, badge = UI_RC_BADGE + UI_RS(4);
++        SDL_Rect b;
++        UiRcTop s;
++        char name[256];
++
++        if (ty > ui_rc_body.y + ui_rc_body.h || ty + tile + UI_RC_TILETXT < ui_rc_body.y)
++            continue;                                           /* scrolled out of sight */
++        memset(&s, 0, sizeof(s));
++        av_strlcpy(s.key, ui_fav[at], sizeof(s.key));
++        s.path = ui_fav[at];
++        ui_tv_name(ui_fav[at], name, sizeof(name));
++        /* the small heart first: a click on it must not also play the tile */
++        ui_rc_spot(tx + tile - badge - UI_RS(3), ty + UI_RS(3), badge, badge, UI_RC_H_UNFAV, at, &over);
++        nud = ui_rc_spot(tx, ty, tile, tile + UI_RC_TILETXT, UI_RC_H_FAV, at, &hot);
++        ui_rc_tile(tx, ty - nud / 2, tile, &s);
++        b = (SDL_Rect){ tx + tile - badge - UI_RS(3), ty - nud / 2 + UI_RS(3), badge, badge };
++        SDL_SetRenderDrawColor(renderer, 0, 0, 0, over ? 210 : 150);
++        ui_pill(&b);
++        ui_icon(UI_IC_HEART_ON, b.x + UI_RS(3), b.y + b.h / 2, badge - UI_RS(6), av_clip(cfg_bar_r + 60, 0, 255),
++                av_clip(cfg_bar_g + 60, 0, 255), av_clip(cfg_bar_b + 60, 0, 255), over ? 255 : 220);
++        ui_rc_text(tx, ty + tile + UI_RS(11), name, UI_RC_PX_SUB, tile, hot ? 255 : 230);
++    }
++    return y + ((shown + fits - 1) / fits) * (tile + UI_RC_TILETXT + UI_RC_GAP) - UI_RC_GAP + UI_RC_SECGAP;
++}
++
 +static int ui_rc_oldsec(int x, int y, int w)
 +{
 +    int i, hot, nud, size = FFMIN(UI_RC_TILE, (w - (UI_RC_NOLD - 1) * UI_RC_GAP) / UI_RC_NOLD);
@@ -36625,8 +36706,12 @@
 +    ui_rc_body = (SDL_Rect){ r.x, r.y + UI_RC_HEAD, r.w, FFMAX(r.h - UI_RC_HEAD - UI_RS(6), 1) };
 +
 +    /* one row: the name, the periods, what is counted; Back and Close at the right */
-+    ui_label(x0, y, "ReCap", UI_RC_PX_TITLE, 245, 245, 245, 255);
-+    x = x0 + ui_text_width("ReCap", UI_RC_PX_TITLE) + 2 * UI_RC_WORDGAP;
++    {
++        const char *title = w >= UI_RS(900) ? "Listening activity" : "Activity";   /* v110zx: short in a narrow window */
++
++        ui_label(x0, y, title, UI_RC_PX_TITLE, 245, 245, 245, 255);
++        x = x0 + ui_text_width(title, UI_RC_PX_TITLE) + 2 * UI_RC_WORDGAP;
++    }
 +    ui_icon(UI_IC_WHEN, x, y, UI_RS(19), 245, 245, 245, 200);     /* v110n: one for the four periods */
 +    x += UI_RS(27);
 +    for (i = 0; i < 4; i++)
@@ -36634,10 +36719,10 @@
 +    x += UI_RC_WORDGAP / 2;
 +    x += ui_rc_iword(x, y, ui_rc_all ? "Everything" : "Music only", ui_rc_all ? UI_IC_GRID : UI_IC_MUSIC, 1, 0,
 +                     UI_RC_H_ALL, 0) + 2 * UI_RC_WORDGAP;
-+    narrow = x + 2 * UI_RS(23) + ui_text_width("Play ReCap", UI_RC_PX_WORD) + UI_RC_WORDGAP +
++    narrow = x + 2 * UI_RS(23) + ui_text_width("Play top songs", UI_RC_PX_WORD) + UI_RC_WORDGAP +
 +             ui_text_width("Save as playlist", UI_RC_PX_WORD) >= x0 + w - UI_RS(130);    /* v110m: Close and Back need the end */
 +    if (ui_rc_nsong && !narrow) {              /* v110o */
-+        int pw = ui_rc_iword(x, y, "Play ReCap", UI_IC_PLAY, 1, 0, UI_RC_H_MIX, 0);
++        int pw = ui_rc_iword(x, y, "Play top songs", UI_IC_PLAY, 1, 0, UI_RC_H_MIX, 0);
 +
 +        ui_rc_iword(x + pw + UI_RC_WORDGAP, y, "Save as playlist", UI_IC_PLAYLIST, 1, 0, UI_RC_H_SAVEPL, 0);
 +    }
@@ -36654,6 +36739,7 @@
 +        a = ui_rc_open_ch ? &ui_rc_ch[ui_rc_art_open] : &ui_rc_art[ui_rc_art_open];
 +    if (!ui_rc_plays) {
 +        ui_label(x, y + UI_RS(24), "Nothing counted in this period yet.", UI_RC_PX_WORD, 245, 245, 245, 170);
++        y = ui_rc_favs(x, y + UI_RS(52), w) + UI_RC_SECGAP;     /* v110zx: favourites do not depend on the period */
 +    } else if (a) {                             /* one artist or channel: everything of theirs, in two columns if wide */
 +        int rank = 0, cols = w >= UI_RC_TWOCOL ? 2 : 1, cw = (w - (cols - 1) * UI_RC_COLGAP) / cols;
 +
@@ -36698,10 +36784,10 @@
 +
 +        ui_rc_title(x, y + UI_RS(6), "Recently played", UI_IC_CLOCK);
 +        if (narrow && y + UI_RS(6) >= ui_rc_body.y)    /* v110m: no room in the header: it goes here */
-+            ui_rc_iword(x + w - UI_RS(23) - ui_text_width("Play ReCap", UI_RC_PX_WORD), y + UI_RS(6), "Play ReCap",
++            ui_rc_iword(x + w - UI_RS(23) - ui_text_width("Play top songs", UI_RC_PX_WORD), y + UI_RS(6), "Play top songs",
 +                        UI_IC_PLAY, 1, 0, UI_RC_H_MIX, 0);
 +        if (narrow && y + UI_RS(6) >= ui_rc_body.y)     /* v110o */
-+            ui_rc_iword(x + w - 2 * UI_RS(23) - ui_text_width("Play ReCap", UI_RC_PX_WORD) - UI_RC_WORDGAP -
++            ui_rc_iword(x + w - 2 * UI_RS(23) - ui_text_width("Play top songs", UI_RC_PX_WORD) - UI_RC_WORDGAP -
 +                        ui_text_width("Save as playlist", UI_RC_PX_WORD), y + UI_RS(6), "Save as playlist",
 +                        UI_IC_PLAYLIST, 1, 0, UI_RC_H_SAVEPL, 0);
 +        y += UI_RC_TITLEH + UI_RS(6);
@@ -36724,6 +36810,7 @@
 +        }
 +        SDL_RenderSetClipRect(renderer, &ui_rc_body);
 +        y += tile + UI_RC_TILETXT + UI_RC_SECGAP + UI_RS(6);
++        y = ui_rc_favs(x, y, w);                                /* v110zx */
 +
 +        if (w >= UI_RC_THREE) {                 /* songs, people, charts: a big screen shows it all at once */
 +            int lw = (w - 2 * UI_RC_COLGAP) * 30 / 100, mw = w - 2 * UI_RC_COLGAP - lw - UI_RC_THIRD;
@@ -36777,6 +36864,8 @@
 +        cursor_hidden = 0;
 +        ui_rc_more = ui_rc_chmore = 0;
 +        ui_rc_art_forget();             /* v108c: try again for missing ones, and follow Roundness */
++        ui_fav_load();                  /* v110zx: another window may have changed the favourites */
++        ui_rc_favmore = 0;
 +        ui_rc_load();
 +    }
 +}
@@ -36842,7 +36931,7 @@
 +    q_forced = 0;
 +    ui_end_current(is);
 +    ui_rc_on = 0;
-+    ui_apl_say("Playing ReCap: %d %s", at, at == 1 ? "song" : "songs");
++    ui_apl_say("Playing top songs: %d %s", at, at == 1 ? "song" : "songs");
 +}
 +
 +/* v110m: the songs that are not there yet go to the end of the queue; what plays goes on, ReCap stays */
@@ -36952,7 +37041,7 @@
 +    if (ui_mx_old < 0) {
 +        int n = ui_mx_list(path);
 +
-+        snprintf(line, sizeof(line), "Play ReCap? %d %s", n, n == 1 ? "song" : "songs");
++        snprintf(line, sizeof(line), "Play top songs? %d %s", n, n == 1 ? "song" : "songs");
 +    } else
 +        snprintf(line, sizeof(line), "Play %.120s?", ui_mx_old < ui_rc_nold ? ui_rc_old[ui_mx_old].name : "");
 +    ui_fit_text(line, 17, FFMAX(yes.x - card.x - 36, 40));
@@ -37212,6 +37301,28 @@
 +}
 +
 +/* right-click: what is under the pointer gets its menu. 1 = opened */
++/* v110zx: every favourite that is there goes to the front of the queue, newest first, and the first one plays */
++static void ui_fav_play_all(VideoState *is)
++{
++    int i, j, front = 0;
++
++    for (i = ui_fav_n - 1; i >= 0; i--) {
++        if (!strstr(ui_fav[i], "://") && access(ui_fav[i], R_OK))
++            continue;
++        ui_rcm_queue(ui_fav[i], &j);
++        if (j >= front)
++            queue_move(j, front++);
++    }
++    if (!front) {
++        ui_apl_say("Those files are not there any more");
++        return;
++    }
++    q_forced = 0;
++    ui_end_current(is);
++    ui_rc_on = 0;
++    ui_apl_say("Playing favourites: %d %s", front, front == 1 ? "song" : "songs");
++}
++
 +static int ui_rcm_at(int x, int y)
 +{
 +    SDL_Point pt = { x, y };
@@ -37226,6 +37337,14 @@
 +        if (h->kind == UI_RC_H_LIB) {           /* v110o */
 +            if (!ui_al_path(h->idx, ui_rcm_path, sizeof(ui_rcm_path)))
 +                return 0;
++            ui_rcm_act[n++] = RCM_PLAY;
++            ui_rcm_act[n++] = RCM_NEXT;
++            ui_rcm_act[n++] = RCM_ADD;
++            ui_rcm_act[n++] = RCM_LIST;
++            ui_rcm_act[n++] = RCM_FILES;
++            ui_rcm_act[n++] = RCM_COPY;
++        } else if (h->kind == UI_RC_H_FAV && h->idx < ui_fav_n) {      /* v110zx */
++            av_strlcpy(ui_rcm_path, ui_fav[h->idx], sizeof(ui_rcm_path));
 +            ui_rcm_act[n++] = RCM_PLAY;
 +            ui_rcm_act[n++] = RCM_NEXT;
 +            ui_rcm_act[n++] = RCM_ADD;
@@ -37404,7 +37523,26 @@
 +            else if (h->kind == UI_RC_H_OLD) {
 +                if (h->idx < ui_rc_nold)
 +                    ui_mx_old = h->idx, ui_mx_until = av_gettime_relative() + UI_MX_SECS * INT64_C(1000000);
-+            } else if (h->kind == UI_RC_H_POP)
++            } else if (h->kind == UI_RC_H_FAV) {                /* v110zx: a favourite: play it */
++                if (h->idx < ui_fav_n) {
++                    if (!strstr(ui_fav[h->idx], "://") && access(ui_fav[h->idx], R_OK))
++                        ui_apl_say("That file is not there any more");
++                    else
++                        ui_rc_play(is, ui_fav[h->idx]);
++                }
++            } else if (h->kind == UI_RC_H_UNFAV) {
++                if (h->idx < ui_fav_n) {
++                    char key[PATH_MAX + 1];
++
++                    av_strlcpy(key, ui_fav[h->idx], sizeof(key));   /* a copy: the list is read again */
++                    ui_fav_flip(key);
++                    ui_apl_say("Removed from favourites");
++                }
++            } else if (h->kind == UI_RC_H_FAVALL)
++                ui_fav_play_all(is);
++            else if (h->kind == UI_RC_H_FAVMORE)
++                ui_rc_favmore ^= 1;
++            else if (h->kind == UI_RC_H_POP)
 +                ui_bd_popups ^= 1, ui_bd_save();
 +            else if (h->kind == UI_RC_H_ALL)
 +                ui_rc_all ^= 1, ui_rc_load();
@@ -37511,7 +37649,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +40134,7208 @@
+@@ -3266,6 +40296,7208 @@
  }
  
  /* handle an event sent by the GUI */
@@ -40511,10 +40649,10 @@
 +            for (i = 0; !(fresh >> i & 1); i++);
 +            if (ui_bd_seen < 0 && n > 1) {
 +                snprintf(ui_bd_title, sizeof(ui_bd_title), "%d badges already in the bag", n);
-+                snprintf(ui_bd_text, sizeof(ui_bd_text), "Open ReCap to see them. More are hiding.");
++                snprintf(ui_bd_text, sizeof(ui_bd_text), "Open listening activity to see them. More are hiding.");
 +            } else if (n > 1) {
 +                snprintf(ui_bd_title, sizeof(ui_bd_title), "%d new badges!", n);
-+                snprintf(ui_bd_text, sizeof(ui_bd_text), "On a roll! Open ReCap to see them.");
++                snprintf(ui_bd_text, sizeof(ui_bd_text), "On a roll! Open listening activity to see them.");
 +            } else {
 +                snprintf(ui_bd_title, sizeof(ui_bd_title), "New badge: %s", ui_bd_list[i].name);
 +                snprintf(ui_bd_text, sizeof(ui_bd_text), "%s", ui_bd_list[i].fun);
@@ -43444,7 +43582,7 @@
 +
 +        if (ui_tb_hover >= 1 && ui_tb_hover <= 7)
 +            ui_tip(&tr, ui_tb_hover == 7 ? "Tab grid (Ctrl+G)" : ui_tb_hover == 1 ? "Close" : ui_tb_hover == 2 ? "Full screen" : ui_tb_hover == 3 ? "Picture in picture" :
-+                        ui_tb_hover == 4 ? "Preferences" : ui_tb_hover == 6 ? "ReCap" : "Theme");
++                        ui_tb_hover == 4 ? "Preferences" : ui_tb_hover == 6 ? "Listening activity" : "Theme");
 +    }
 +
 +    SDL_SetRenderDrawColor(renderer, 245, 245, 245, ui_tb_hover == 1 ? 255 : 200);      /* close: a cross */
@@ -44720,7 +44858,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +47344,133 @@
+@@ -3274,86 +47506,133 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -44904,7 +45042,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +47487,86 @@
+@@ -3370,40 +47649,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -45003,7 +45141,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +47603,23 @@
+@@ -3440,9 +47765,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -45027,7 +45165,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +47629,32 @@
+@@ -3452,9 +47791,32 @@
              }
              break;
          case SDL_QUIT:
@@ -45061,7 +45199,7 @@
          default:
              break;
          }
-@@ -3524,17 +47724,70 @@
+@@ -3524,17 +47886,70 @@
      return 0;
  }
  
@@ -45139,7 +45277,7 @@
  
      return 0;
  }
-@@ -3678,13 +47931,7 @@
+@@ -3678,13 +48093,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -45154,7 +45292,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +47947,39 @@
+@@ -3700,13 +48109,39 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -45195,7 +45333,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +47990,158 @@
+@@ -3717,40 +48152,158 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
