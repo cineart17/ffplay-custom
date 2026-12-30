@@ -1,5 +1,10 @@
 # Changelog
 
+## v110zz
+
+- Ripples are slower, fewer and lighter to draw, over a softer reflection with fewer blossoms.
+- The pond floor is tinted with a light shade of the accent colour.
+
 ## v110zy
 
 - The volume strip on the music screen stays open in large windows.
