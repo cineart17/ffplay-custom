@@ -12634,6 +12634,7 @@ static void ui_prefs_draw(void)
         {
             SDL_RenderSetClipRect(renderer, &pane);
             ui_pv_draw(&ui_pv_r);
+            SDL_RenderSetClipRect(renderer, NULL);  /* v112c: don't leave the pane clip on */
         }
         else
             ui_pv_r.w = 0;
@@ -28456,6 +28457,7 @@ static void video_display(VideoState *is)
 
     if (ui_win_unseen())
         return;                     /* minimized or hidden: nothing to draw */
+    SDL_RenderSetClipRect(renderer, NULL);  /* v112c: no leftover clip survives into a new frame */
 
     {                                           /* the window's real size wins: a picture sized for an old window sits small in a corner */
         static int64_t since = 0;

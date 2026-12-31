@@ -1,5 +1,9 @@
 # Changelog
 
+## v112c
+
+- Fixed: the top bar and parts of the window could go missing after the subtitle preview showed in Preferences.
+
 ## v112b
 
 - The Accent, Seek bar and Volume bar buttons of the Colour card have an icon
