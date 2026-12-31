@@ -844,7 +844,7 @@
 +static char    cfg_bar_layout[256] = UI_BAR_DEF;
 +static int ui_bar_none(void) { return !strcmp(cfg_bar_layout, "none"); }   /* v110ze: emptied by hand: no strip */
 +enum { SC_GENERAL, SC_PLAYBACK, SC_CONTROLS, SC_SUBS, SC_PRIVACY, SC_APPEARANCE, SC_COLOURS, SC_BAR, SC_N };      /* the categories of the Preferences page (v96b: Playback) */
-+static const char *const ui_cat_name[SC_N] = { "Window", "Playback", "Controls", "Subtitles", "Privacy", "Appearance", "Colours", "Control bar" };
++static const char *const ui_cat_name[SC_N] = { "Window", "Playback", "Controls", "Subtitles", "Privacy", "Theme", "Colours", "Control bar" };
 +
 +/* v82: the red, green and blue of one of those colours (the accent if it has none of its own) */
 +static void ui_col_pick(int packed, int *r, int *g, int *b)
@@ -1762,19 +1762,19 @@
 +    {
 +        int tiled = 0, cw = 0, ch = 0;
 +        SDL_Rect ub;
-+
-+        if (ui_shown_once && !is_full_screen && SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(cur_tab->window), &ub) == 0) {
-+            SDL_GetWindowSize(cur_tab->window, &cw, &ch);
-+            tiled = ch >= ub.h - 8 || cw >= ub.w - 8;       /* maximized or tiled by the window manager: its size stays */
-+        }
-+        if (!ui_shown_once && !screen_width && SDL_GetDisplayUsableBounds(0, &ub) == 0) {
-+            double k = FFMIN((ub.w * 0.7) / FFMAX(w, 1), (ub.h * 0.7) / FFMAX(h, 1));      /* v40: not almost the whole screen */
  
 -    SDL_SetWindowSize(window, w, h);
 -    SDL_SetWindowPosition(window, screen_left, screen_top);
 -    if (is_full_screen)
 -        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 -    SDL_ShowWindow(window);
++        if (ui_shown_once && !is_full_screen && SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(cur_tab->window), &ub) == 0) {
++            SDL_GetWindowSize(cur_tab->window, &cw, &ch);
++            tiled = ch >= ub.h - 8 || cw >= ub.w - 8;       /* maximized or tiled by the window manager: its size stays */
++        }
++        if (!ui_shown_once && !screen_width && SDL_GetDisplayUsableBounds(0, &ub) == 0) {
++            double k = FFMIN((ub.w * 0.7) / FFMAX(w, 1), (ub.h * 0.7) / FFMAX(h, 1));      /* v40: not almost the whole screen */
++
 +            if (k < 1.0) {
 +                w = (int)(w * k) & ~1;
 +                h = (int)(h * k) & ~1;
@@ -1803,7 +1803,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,19 +2928,25038 @@
+@@ -1341,19 +2928,25613 @@
      return 0;
  }
  
@@ -6609,7 +6609,6 @@
 +#define UI_PREF_FOOT ui_pr_foot /* space for the hint at the bottom (none in a small window) */
 +static int ui_pr_row = 52, ui_pr_head = 76, ui_pr_foot = 52, ui_pr_px = 20, ui_pr_tpx = 28, ui_pr_mg = 32;
 +
-+static int ui_theme_mode = 0;       /* v103: 1 = the open panel is the Theme drop-down */
 +static int ui_prefs_open = 0;       /* 1 while the Preferences panel is showing */
 +static int ui_pk_open = 0;          /* v44: 1 while our file picker is showing */
 +static void ui_pk_draw(void);
@@ -7387,7 +7386,7 @@
 +        return;
 +    }
 +    ui_sl_geom(p, &x0, &x1, &xr);
-+    if (r == 1 && !ui_theme_mode) {             /* v103z: the short bar of the auto-hide card */
++    if (r == 1) {             /* v103z: the short bar of the auto-hide card */
 +        ui_hide_geom(p, &x0, &x1);              /* v103z6 */
 +    }
 +    t = av_clipd((double)(x - x0) / FFMAX(x1 - x0, 1), 0.0, 1.0);
@@ -7845,7 +7844,7 @@
 +    int cy, tx, room, on = ui_ps_active(), px = 15, ink = ui_ink_dark, i, sh;
 +    static int64_t last = 0;
 +    int64_t now = av_gettime_relative();
-+    double dt = now - last > 100000 ? 0.016 : (now - last) / 1000000.0, tg = on ? 1.0 : 0.0, veil = ui_theme_mode ? av_clipd(ui_pg_off / 30.0, 0.0, 1.0) : 0.0;  /* v103r: rows are cut at the header */
++    double dt = now - last > 100000 ? 0.016 : (now - last) / 1000000.0, tg = on ? 1.0 : 0.0, veil = 0.0;  /* v103r: rows are cut at the header */
 +
 +    last = now;
 +    ui_ps_t += (tg - ui_ps_t) * (1.0 - exp(-dt / 0.055));
@@ -7865,7 +7864,7 @@
 +    ui_ink_dark = 0;
 +    ui_ps_geom(p, &box, &xb);
 +    cy = box.y + box.h / 2;
-+    if (!ui_theme_mode && ui_ps_t < 0.01) {     /* v103z12 */
++    if (ui_ps_t < 0.01) {     /* v103z12 */
 +        ui_pr_glass(&box);
 +    } else {
 +        SDL_SetRenderDrawColor(renderer, 26, 29, 36, (int)(255.0 * av_clipd(ui_ps_t * 4.0, 0.0, 1.0)));
@@ -7951,7 +7950,6 @@
 +#define UI_CP_NREC 8                    /* recent colors kept */
 +#define UI_CP_S 148                     /* the side of the square */
 +#define UI_CP_TG 28                     /* the height of the row of targets */
-+static const char *const ui_cp_tname[4] = { "Accent", "Seek bar", "Volume bar", "Glass" };
 +static int ui_cp_drag = 0;                  /* 1 = the square is being dragged, 2 = the hue strip */
 +static double ui_cp_hue = 330.0, ui_cp_sat = 0.7, ui_cp_val = 0.9;      /* where the picker is (hue 0 to 360, the rest 0 to 1) */
 +static int ui_cp_last = -2;                 /* the color (0xRRGGBB) the picker put last: a different one in the setting was changed from outside */
@@ -7960,13 +7958,14 @@
 +static char ui_cp_hex[8] = "";              /* the text of the field */
 +
 +typedef struct {
-+    SDL_Rect tg[4], sq, hue, prev, hex, fol, rec[UI_CP_NREC], rst, sty[2], cpy;
++    SDL_Rect tg[3], sw[10], custom, sq, hue, hex, fol, rec[UI_CP_NREC], sty[2], cpy;
 +} UiCpGeom;
 +
-+static int ui_cp_height(int qw)             /* the picker needs more room in a narrow page (its right column wraps) */
-+{
-+    return qw < 446 ? 266 : 196;
-+}
++static void ui_path_icon(const char *d, double ox, double oy, double size, int c);
++static int ui_th_drops_h(int cardw);
++#define UI_SEL_A 120            /* v103z11: the one "selected" fill: the accent colour, this strong */
++static int ui_th_open = 0;                  /* v112: "Custom..." is open */
++static double ui_th_fold = 0.0;             /* v112: how far the picker is out, 0 to 1 */
 +
 +static void ui_cp_rgb2hsv(int r, int g, int b, double *h, double *s, double *v)
 +{
@@ -8175,70 +8174,70 @@
 +    ui_cp_dkey = (r << 16) | (g << 8) | b;
 +}
 +
-+/* Where everything of the picker goes, in the rectangle q of the page */
++/* v112: the colour card of Theme: what is coloured, the preset colours, and "Custom..." which opens the picker under them.
++   q is the whole card. */
++#define UI_TH_CHIP_H 40
++#define UI_TH_SW 30
++#define UI_TH_CUSTOM_W 96
++
++/* the preset circles and the Custom button: returns where the block ends, under q->y */
++static int ui_th_sw_layout(const SDL_Rect *q, SDL_Rect *sw, SDL_Rect *custom)
++{
++    int i, x0 = q->x + 14, x = x0, y = q->y + 96, right = q->x + q->w - 14;
++
++    for (i = 0; i < UI_NCOLORS; i++) {
++        if (x + UI_TH_SW > right) {
++            x = x0;
++            y += UI_TH_SW + 8;
++        }
++        sw[i] = (SDL_Rect){ x, y + 2, UI_TH_SW, UI_TH_SW };
++        x += UI_TH_SW + 8;
++    }
++    if (x + UI_TH_CUSTOM_W > right) {
++        x = x0;
++        y += UI_TH_SW + 8;
++    }
++    *custom = (SDL_Rect){ x, y, UI_TH_CUSTOM_W, 34 };
++    return y + 34 - q->y;
++}
++
++static int ui_th_pick_h(int cardw)      /* the picker: side by side, or one under the other in a narrow card */
++{
++    return cardw >= 560 ? 134 : 270;
++}
++
++static int ui_th_col_h(int cardw)
++{
++    SDL_Rect q = { 0, 0, cardw, 0 }, sw[UI_NCOLORS], cu;
++
++    return ui_th_sw_layout(&q, sw, &cu) + 14 + (int)(ui_th_fold * ui_th_pick_h(cardw) + 0.5);
++}
++
++/* Where everything of the colour card goes */
 +static void ui_cp_geom(const SDL_Rect *q, UiCpGeom *G)
 +{
-+    int i, x = q->x, by = q->y + UI_CP_TG + 10, rc, rw, y, per, fw;
++    int i, inner = q->w - 28, x = q->x + 14, wide = q->w >= 560, fw, lw, rx, ry, y;
 +
-+    for (i = 0; i < 3; i++) {
-+        G->tg[i].x = x;
-+        G->tg[i].y = q->y;
-+        G->tg[i].w = ui_text_width(ui_cp_tname[i], 15) + 26;
-+        G->tg[i].h = UI_CP_TG;
-+        x += G->tg[i].w + 6;
-+    }
-+    G->sq.x = q->x;
-+    G->sq.y = by;
-+    G->sq.w = G->sq.h = UI_CP_S;
-+    G->hue.x = q->x + UI_CP_S + 10;
-+    G->hue.y = by;
-+    G->hue.w = 14;
-+    G->hue.h = UI_CP_S;
-+    rc = G->hue.x + G->hue.w + 18;              /* the right column: preview, hex field, follow, recent, reset */
-+    rw = FFMAX(q->x + q->w - rc, 60);
-+    y = by;
-+    G->prev.x = rc;
-+    G->prev.y = y;
-+    G->prev.w = rw;
-+    G->prev.h = 36;
-+    y += 42;
-+    G->hex.x = rc;
-+    G->hex.y = y;
-+    G->hex.w = 100;
-+    G->hex.h = 26;
-+    fw = ui_text_width("Follow accent", 14) + 22;
-+    G->fol.w = fw;
-+    G->fol.h = 26;
-+    if (rc + 108 + fw <= q->x + q->w) {
-+        G->fol.x = rc + 108;
-+        G->fol.y = y;
-+    } else {                                    /* a narrow page: it goes under the field */
-+        y += 32;
-+        G->fol.x = rc;
-+        G->fol.y = y;
-+    }
-+    y += 32;
-+    per = FFMAX((rw + 4) / 24, 1);
-+    for (i = 0; i < UI_CP_NREC; i++) {
-+        G->rec[i].x = rc + (i % per) * 24;
-+        G->rec[i].y = y + (i / per) * 26;
-+        G->rec[i].w = G->rec[i].h = 20;
-+    }
-+    y += ((UI_CP_NREC + per - 1) / per) * 26 + 4;
-+    G->rst.x = rc;
-+    G->rst.y = y;
-+    G->rst.w = ui_text_width("Reset colours", 14) + 24;
-+    G->rst.h = 24;
-+    for (i = 0; i < 2; i++) {                   /* v103c: Dots | Smooth */
-+        G->sty[i].w = 62;
-+        G->sty[i].h = 24;
-+        G->sty[i].x = (q->w < 446 ? rc : G->rst.x + G->rst.w + 10) + i * 66;
-+        G->sty[i].y = q->w < 446 ? y + 28 : y;
-+    }
-+    G->cpy.x = G->hex.x + G->hex.w - 24;
-+    G->cpy.y = G->hex.y + 1;
-+    G->cpy.w = 22;
-+    G->cpy.h = 24;
++    for (i = 0; i < 3; i++)
++        G->tg[i] = (SDL_Rect){ x + i * (inner + 8) / 3, q->y + 44, (i + 1) * (inner + 8) / 3 - i * (inner + 8) / 3 - 8, UI_TH_CHIP_H };
++    y = q->y + ui_th_sw_layout(q, G->sw, &G->custom) + 14;
++    lw = wide ? inner * 55 / 100 : inner;
++    G->sq = (SDL_Rect){ x, y, lw - 24, 120 };
++    G->hue = (SDL_Rect){ G->sq.x + G->sq.w + 10, y, 14, 120 };
++    rx = wide ? x + lw + 18 : x;
++    ry = wide ? y : y + 134;
++    for (i = 0; i < 2; i++)                     /* Dots | Smooth */
++        G->sty[i] = (SDL_Rect){ rx + i * 80, ry, 74, 28 };
++    G->hex = (SDL_Rect){ rx, ry + 38, 112, 28 };
++    G->cpy = (SDL_Rect){ G->hex.x + G->hex.w - 24, G->hex.y + 2, 22, 24 };
++    y = ry + 76;
++    for (i = 0; i < UI_CP_NREC; i++)
++        G->rec[i] = (SDL_Rect){ rx + i * 27, y, 22, 22 };
++    fw = ui_text_width("Follow accent", 14) + 24;
++    if (rx + 122 + fw <= q->x + q->w - 14)
++        G->fol = (SDL_Rect){ rx + 122, ry + 38, fw, 28 };
++    else
++        G->fol = (SDL_Rect){ rx, y + 30, fw, 28 };
 +}
 +
 +static void ui_cp_vtx(SDL_Vertex *v, double x, double y, int r, int g, int b, int a)
@@ -8252,256 +8251,236 @@
 +    v->tex_coord.x = v->tex_coord.y = 0.0f;
 +}
 +
-+static void ui_cp_draw(const SDL_Rect *q)
++static void ui_th_quad(double x0, double y0, double x1, double y1, int tl, int tr, int bl, int br)
 +{
 +    static const int tri[6] = { 0, 1, 2, 1, 3, 2 };
-+    UiCpGeom G;
 +    SDL_Vertex v[4];
++
++    ui_cp_vtx(&v[0], x0, y0, (tl >> 16) & 255, (tl >> 8) & 255, tl & 255, 255);
++    ui_cp_vtx(&v[1], x1, y0, (tr >> 16) & 255, (tr >> 8) & 255, tr & 255, 255);
++    ui_cp_vtx(&v[2], x0, y1, (bl >> 16) & 255, (bl >> 8) & 255, bl & 255, 255);
++    ui_cp_vtx(&v[3], x1, y1, (br >> 16) & 255, (br >> 8) & 255, br & 255, 255);
++    SDL_RenderGeometry(renderer, NULL, v, 4, tri, 6);
++}
++
++static int ui_th_hsv(double h, double s, double v)
++{
++    int r, g, b;
++
++    ui_cp_hsv2rgb(h, s, v, &r, &g, &b);
++    return r << 16 | g << 8 | b;
++}
++
++static int ui_th_dot_cols(const SDL_Rect *sq)
++{
++    return av_clip(sq->w / 20, 8, 20);
++}
++#define UI_TH_DOT_ROWS 6
++
++/* the picker itself: colour field, brightness, Dots | Smooth, hex, recent colours, Follow accent */
++static void ui_cp_picker_draw(const UiCpGeom *G)
++{
 +    SDL_Rect m;
-+    int i, k, cr, cg, cb, hr, hg, hb, ar, ag, ab;
++    int i, cr, cg, cb, ar, ag, ab;
 +    char text[16];
-+    double hv;
 +
-+    ui_cp_geom(q, &G);
-+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++    ui_cp_hsl_sync();
 +    ui_cp_hsv2rgb(ui_cp_hue, ui_cp_sat, ui_cp_val, &cr, &cg, &cb);
-+    ui_cp_hsv2rgb(ui_cp_hue, 1.0, 1.0, &hr, &hg, &hb);
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++    if (!cfg_pick_style) {
++        int cols = ui_th_dot_cols(&G->sq), cx, cy;
++        int sc = (int)(ui_cp_hue / 360.0 * cols + 0.5) % cols, sr = (int)((1.0 - ui_cp_dsat) * (UI_TH_DOT_ROWS - 1) + 0.5);
++        float rad = FFMIN(G->sq.w / (float)cols, G->sq.h / (float)UI_TH_DOT_ROWS) * 0.34f;
 +
-+    for (i = 0; i < 3; i++) {                   /* what the picker edits */
-+        int on = i == ui_cp_target, hot = ui_pf_in(&G.tg[i], ui_prefs_mx, ui_prefs_my);
++        for (cy = 0; cy < UI_TH_DOT_ROWS; cy++)
++            for (cx = 0; cx < cols; cx++)
++                ui_theme_dot(G->sq.x + (cx + 0.5f) * G->sq.w / cols, G->sq.y + (cy + 0.5f) * G->sq.h / UI_TH_DOT_ROWS, rad,
++                             ui_th_hsv(cx * 360.0 / cols, 1.0 - cy / (double)(UI_TH_DOT_ROWS - 1), 0.92));
++        m.x = G->sq.x + (int)((sc + 0.5) * G->sq.w / cols) - (int)rad - 3;
++        m.y = G->sq.y + (int)((sr + 0.5) * G->sq.h / UI_TH_DOT_ROWS) - (int)rad - 3;
++        m.w = m.h = 2 * (int)rad + 7;
++        ui_rr_line(&m, m.w / 2, 235);
++    } else {                                    /* one smooth field: the hues across, fading to grey downwards */
++        for (i = 0; i < 6; i++) {
++            double x0 = G->sq.x + i * G->sq.w / 6.0, x1 = G->sq.x + (i + 1) * G->sq.w / 6.0;
 +
-+        if (on) {
-+            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 70);
-+            ui_pill(&G.tg[i]);
++            ui_th_quad(x0, G->sq.y, x1, G->sq.y + G->sq.h, ui_th_hsv(i * 60.0, 1.0, 0.92), ui_th_hsv((i + 1) * 60.0, 1.0, 0.92),
++                       0xEBEBEB, 0xEBEBEB);
 +        }
-+        ui_label_c(G.tg[i].x + G.tg[i].w / 2 + ui_bnudge(UI_BN_CP + i, hot && !on), G.tg[i].y + G.tg[i].h / 2, ui_cp_tname[i], 15,
-+                   on ? av_clip(cfg_bar_r + 40, 0, 255) : hot ? 255 : 215, on ? av_clip(cfg_bar_g + 40, 0, 255) : hot ? 255 : 215,
-+                   on ? av_clip(cfg_bar_b + 40, 0, 255) : hot ? 255 : 215, 255);
++        m.x = G->sq.x + (int)(ui_cp_hue / 360.0 * (G->sq.w - 1) + 0.5) - 7;
++        m.y = G->sq.y + (int)((1.0 - ui_cp_dsat) * (G->sq.h - 1) + 0.5) - 7;
++        m.w = m.h = 14;
++        ui_theme_dot(m.x + 7, m.y + 7, 8.0f, 0xF5F5F5);
++        ui_theme_dot(m.x + 7, m.y + 7, 5.5f, cr << 16 | cg << 8 | cb);
++    }
++    {                                           /* brightness: white, the colour, black */
++        int mid = G->hue.y + G->hue.h / 2;
++        int c = ui_th_hsv(ui_cp_hue, ui_cp_dsat * 2.0 / (1.0 + ui_cp_dsat), 0.5 * (1.0 + ui_cp_dsat));
++
++        ui_th_quad(G->hue.x, G->hue.y, G->hue.x + G->hue.w, mid, 0xFFFFFF, 0xFFFFFF, c, c);
++        ui_th_quad(G->hue.x, mid, G->hue.x + G->hue.w, G->hue.y + G->hue.h, c, c, 0, 0);
++        ui_theme_dot(G->hue.x + G->hue.w / 2.0f, G->hue.y + (float)((1.0 - ui_cp_light) * (G->hue.h - 1)), 9.0f, 0xF5F5F5);
++        ui_theme_dot(G->hue.x + G->hue.w / 2.0f, G->hue.y + (float)((1.0 - ui_cp_light) * (G->hue.h - 1)), 5.5f,
++                     cr << 16 | cg << 8 | cb);
 +    }
 +
-+    if (!cfg_pick_style) {                      /* v103c: dot grid and brightness strip */
-+        int cx, cy, sc, sr;
-+
-+        ui_cp_hsl_sync();
-+        sc = (int)(ui_cp_hue / 360.0 * UI_CP_DOTS + 0.5) % UI_CP_DOTS;
-+        sr = (int)((1.0 - ui_cp_dsat) * (UI_CP_DOTS - 1) + 0.5);
-+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 90);
-+        ui_rr_fill(&G.sq, 10);
-+        for (cy = 0; cy < UI_CP_DOTS; cy++)
-+            for (cx = 0; cx < UI_CP_DOTS; cx++) {
-+                float x = G.sq.x + (cx + 0.5f) * G.sq.w / UI_CP_DOTS, y = G.sq.y + (cy + 0.5f) * G.sq.h / UI_CP_DOTS;
-+                int r, g, b;
-+                double k = cx == sc || cy == sr ? 1.0 : 0.38;
-+
-+                ui_cp_hsv2rgb(cx * 360.0 / UI_CP_DOTS, 1.0 - cy / (double)(UI_CP_DOTS - 1), 0.9, &r, &g, &b);
-+                ui_theme_dot(x, y, 2.4f, ((int)(r * k) << 16) | ((int)(g * k) << 8) | (int)(b * k));
-+            }
-+        ui_theme_dot(G.sq.x + (sc + 0.5f) * G.sq.w / UI_CP_DOTS, G.sq.y + (sr + 0.5f) * G.sq.h / UI_CP_DOTS, 7.0f, 0xF5F5F5);
-+        ui_theme_dot(G.sq.x + (sc + 0.5f) * G.sq.w / UI_CP_DOTS, G.sq.y + (sr + 0.5f) * G.sq.h / UI_CP_DOTS, 5.0f,
-+                     (cr << 16) | (cg << 8) | cb);
-+        {
-+            int r1, g1, b1, mid = G.hue.y + G.hue.h / 2;
-+
-+            ui_cp_hsv2rgb(ui_cp_hue, ui_cp_dsat * 2.0 / (1.0 + ui_cp_dsat), 0.5 * (1.0 + ui_cp_dsat), &r1, &g1, &b1);
-+            ui_cp_vtx(&v[0], G.hue.x, G.hue.y, 255, 255, 255, 255);
-+            ui_cp_vtx(&v[1], G.hue.x + G.hue.w, G.hue.y, 255, 255, 255, 255);
-+            ui_cp_vtx(&v[2], G.hue.x, mid, r1, g1, b1, 255);
-+            ui_cp_vtx(&v[3], G.hue.x + G.hue.w, mid, r1, g1, b1, 255);
-+            SDL_RenderGeometry(renderer, NULL, v, 4, tri, 6);
-+            ui_cp_vtx(&v[0], G.hue.x, mid, r1, g1, b1, 255);
-+            ui_cp_vtx(&v[1], G.hue.x + G.hue.w, mid, r1, g1, b1, 255);
-+            ui_cp_vtx(&v[2], G.hue.x, G.hue.y + G.hue.h, 0, 0, 0, 255);
-+            ui_cp_vtx(&v[3], G.hue.x + G.hue.w, G.hue.y + G.hue.h, 0, 0, 0, 255);
-+            SDL_RenderGeometry(renderer, NULL, v, 4, tri, 6);
-+        }
-+        m.x = G.hue.x - 3; m.w = G.hue.w + 6; m.h = 7;
-+        m.y = G.hue.y + (int)((1.0 - ui_cp_light) * (G.hue.h - 1) + 0.5) - 3;
-+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 245);
-+        ui_pill(&m);
-+    } else {
-+    /* the square: white to the hue from left to right, then clear to black from top to bottom */
-+    ui_cp_vtx(&v[0], G.sq.x, G.sq.y, 255, 255, 255, 255);
-+    ui_cp_vtx(&v[1], G.sq.x + G.sq.w, G.sq.y, hr, hg, hb, 255);
-+    ui_cp_vtx(&v[2], G.sq.x, G.sq.y + G.sq.h, 255, 255, 255, 255);
-+    ui_cp_vtx(&v[3], G.sq.x + G.sq.w, G.sq.y + G.sq.h, hr, hg, hb, 255);
-+    SDL_RenderGeometry(renderer, NULL, v, 4, tri, 6);
-+    ui_cp_vtx(&v[0], G.sq.x, G.sq.y, 0, 0, 0, 0);
-+    ui_cp_vtx(&v[1], G.sq.x + G.sq.w, G.sq.y, 0, 0, 0, 0);
-+    ui_cp_vtx(&v[2], G.sq.x, G.sq.y + G.sq.h, 0, 0, 0, 255);
-+    ui_cp_vtx(&v[3], G.sq.x + G.sq.w, G.sq.y + G.sq.h, 0, 0, 0, 255);
-+    SDL_RenderGeometry(renderer, NULL, v, 4, tri, 6);
-+    m.w = m.h = 14;                             /* the ring on the square */
-+    m.x = G.sq.x + (int)(ui_cp_sat * (G.sq.w - 1) + 0.5) - 7;
-+    m.y = G.sq.y + (int)((1.0 - ui_cp_val) * (G.sq.h - 1) + 0.5) - 7;
-+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 130);
-+    ui_pill(&m);
-+    m.x += 1; m.y += 1; m.w -= 2; m.h -= 2;
-+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 245);
-+    ui_pill(&m);
-+    m.x += 2; m.y += 2; m.w -= 4; m.h -= 4;
-+    SDL_SetRenderDrawColor(renderer, cr, cg, cb, 255);
-+    ui_pill(&m);
-+
-+    for (k = 0; k < 6; k++) {                   /* the hue strip: six steps from red round to red */
-+        int r1, g1, b1, r2, g2, b2;
-+        double y0 = G.hue.y + k * G.hue.h / 6.0, y1 = G.hue.y + (k + 1) * G.hue.h / 6.0;
-+
-+        ui_cp_hsv2rgb(k * 60.0, 1.0, 1.0, &r1, &g1, &b1);
-+        ui_cp_hsv2rgb((k + 1) * 60.0, 1.0, 1.0, &r2, &g2, &b2);
-+        ui_cp_vtx(&v[0], G.hue.x, y0, r1, g1, b1, 255);
-+        ui_cp_vtx(&v[1], G.hue.x + G.hue.w, y0, r1, g1, b1, 255);
-+        ui_cp_vtx(&v[2], G.hue.x, y1, r2, g2, b2, 255);
-+        ui_cp_vtx(&v[3], G.hue.x + G.hue.w, y1, r2, g2, b2, 255);
-+        SDL_RenderGeometry(renderer, NULL, v, 4, tri, 6);
-+    }
-+    hv = G.hue.y + ui_cp_hue / 360.0 * (G.hue.h - 1);
-+    m.x = G.hue.x - 3;
-+    m.w = G.hue.w + 6;
-+    m.h = 7;
-+    m.y = (int)(hv + 0.5) - 3;
-+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 130);
-+    ui_pill(&m);
-+    m.x += 1; m.y += 1; m.w -= 2; m.h -= 2;
-+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 245);
-+    ui_pill(&m);
-+
-+    }                                           /* v103c: end of the classic square */
-+
-+    {                                           /* the preview card: the glass, the seek bar, the volume bar, the accent and the glass color */
-+        int fr, fg, fb, gr, gg, gb, sr, sg, sb, vr, vg, vb;
-+        SDL_Rect sb_r, vb_r, dot;
-+
-+        ui_col_pick(cfg_glassc, &gr, &gg, &gb);
-+        if (cfg_solid) {
-+            ui_solid_fill(&fr, &fg, &fb);
-+            SDL_SetRenderDrawColor(renderer, fr, fg, fb, 255);
-+        } else {
-+            SDL_SetRenderDrawColor(renderer, 22 + gr / 16, 24 + gg / 16, 28 + gb / 16, 235);
-+        }
-+        ui_rr_fill(&G.prev, (int)(10 * ui_round_k() + 0.5));
-+        ui_col_pick(cfg_seekc, &sr, &sg, &sb);
-+        ui_col_pick(cfg_volc, &vr, &vg, &vb);
-+        sb_r.x = G.prev.x + 12; sb_r.y = G.prev.y + 9; sb_r.w = (G.prev.w - 24) * 55 / 100; sb_r.h = 6;
-+        vb_r.x = G.prev.x + 12; vb_r.y = G.prev.y + 21; vb_r.w = (G.prev.w - 24) * 30 / 100; vb_r.h = 6;
-+        ui_bar_c(&sb_r, 0.62, sr, sg, sb);
-+        ui_bar_c(&vb_r, 0.8, vr, vg, vb);
-+        dot.w = dot.h = 12;
-+        dot.y = G.prev.y + 12;
-+        dot.x = G.prev.x + G.prev.w - 44;
-+        SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 255);
-+        ui_pill(&dot);
-+        dot.x += 20;
-+        SDL_SetRenderDrawColor(renderer, gr, gg, gb, 255);
-+        ui_pill(&dot);
++    for (i = 0; i < 2; i++) {
++        if (i == cfg_pick_style)
++            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, UI_SEL_A);
++        else
++            SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pf_in(&G->sty[i], ui_prefs_mx, ui_prefs_my) ? 34 : 18);
++        ui_pill(&G->sty[i]);
++        ui_label_c(G->sty[i].x + G->sty[i].w / 2, G->sty[i].y + G->sty[i].h / 2, i ? "Smooth" : "Dots", 14, 245, 245, 245, 255);
 +    }
 +
-+    SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, ui_cp_focus ? 90 : 0);     /* the hex field */
-+    if (ui_cp_focus)
-+        ui_pill(&G.hex);
++    if (ui_cp_focus) {                          /* the hex field */
++        SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 90);
++        ui_pill(&G->hex);
++    }
 +    SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_cp_focus ? 18 : 24);
-+    ui_pill(&G.hex);
-+    ui_ib_add(&G.hex);                          /* v90b */
++    ui_pill(&G->hex);
++    ui_ib_add(&G->hex);
 +    if (!ui_cp_focus)
 +        snprintf(ui_cp_hex, sizeof(ui_cp_hex), "%06X", (cr << 16) | (cg << 8) | cb);
 +    snprintf(text, sizeof(text), "#%s", ui_cp_hex);
-+    {                                           /* v103o */
-+        int hx = G.hex.x + 12 + ui_text_width("#", 15);
++    {
++        int hx = G->hex.x + 12 + ui_text_width("#", 15);
 +
 +        if (!ui_cp_focus)
 +            ui_tx[UI_TX_HEX].anc = -1;
-+        ui_tx_reg(UI_TX_HEX, ui_cp_hex, 6, &ui_hex_cur, &G.hex, hx, 0, 15, ui_cp_focus ? &ui_cp_fresh : NULL);
-+        ui_tx_sel(UI_TX_HEX, hx, G.hex.y + G.hex.h / 2, 15, 0, G.hex.w);
++        ui_tx_reg(UI_TX_HEX, ui_cp_hex, 6, &ui_hex_cur, &G->hex, hx, 0, 15, ui_cp_focus ? &ui_cp_fresh : NULL);
++        ui_tx_sel(UI_TX_HEX, hx, G->hex.y + G->hex.h / 2, 15, 0, G->hex.w);
 +    }
-+    ui_label(G.hex.x + 12, G.hex.y + G.hex.h / 2, text, 15, 235, 235, 235, 255);
++    ui_label(G->hex.x + 12, G->hex.y + G->hex.h / 2, text, 15, 245, 245, 245, 255);
 +    if (ui_cp_focus) {
 +        if ((av_gettime_relative() / 500000) & 1) {
 +            SDL_Rect caret = { ui_tx[UI_TX_HEX].tx + ui_ed_cx(ui_cp_hex, 0, av_clip(ui_hex_cur, 0, (int)strlen(ui_cp_hex)), 15) + 1,
-+                               G.hex.y + 5, 1, G.hex.h - 10 };
++                               G->hex.y + 6, 1, G->hex.h - 12 };
 +
 +            SDL_SetRenderDrawColor(renderer, 235, 235, 235, 255);
 +            SDL_RenderFillRect(renderer, &caret);
 +        }
 +        ui_prefs_anim = 1;                      /* the caret blinks */
 +    }
-+
-+    for (i = 0; i < 2; i++) {                   /* v103c: Dots | Smooth */
-+        int on = i == cfg_pick_style;
-+
-+        if (on)
-+            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 80);
-+        else
-+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pf_in(&G.sty[i], ui_prefs_mx, ui_prefs_my) ? 34 : 22);
-+        ui_pill(&G.sty[i]);
-+        ui_label_c(G.sty[i].x + G.sty[i].w / 2, G.sty[i].y + G.sty[i].h / 2, i ? "Smooth" : "Dots", 14, 225, 225, 225, 255);
-+    }
-+    {                                           /* v103c: copy the hex */
-+        SDL_Rect a = { G.cpy.x + 5, G.cpy.y + 5, 9, 11 }, b = { a.x + 3, a.y + 3, 9, 11 };
-+        int c = ui_pf_in(&G.cpy, ui_prefs_mx, ui_prefs_my) ? 255 : 160;
++    {                                           /* copy the hex */
++        SDL_Rect a = { G->cpy.x + 5, G->cpy.y + 5, 9, 11 }, b = { a.x + 3, a.y + 3, 9, 11 };
++        int c = ui_pf_in(&G->cpy, ui_prefs_mx, ui_prefs_my) ? 255 : 160;
 +
 +        SDL_SetRenderDrawColor(renderer, c, c, c, 255);
 +        SDL_RenderDrawRect(renderer, &a);
 +        SDL_RenderDrawRect(renderer, &b);
 +    }
 +
-+    if (ui_cp_target != 0) {                    /* the seek bar, the volume bar and the glass can follow the accent */
-+        int on = ui_cp_follows(), hot = ui_pf_in(&G.fol, ui_prefs_mx, ui_prefs_my);
-+
-+        if (on)
-+            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 80);
-+        else
-+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 22);
-+        ui_pill(&G.fol);
-+        ui_label_c(G.fol.x + G.fol.w / 2 + ui_bnudge(UI_BN_CP + 3, hot), G.fol.y + G.fol.h / 2, "Follow accent", 14,
-+                   on ? av_clip(cfg_bar_r + 40, 0, 255) : 215, on ? av_clip(cfg_bar_g + 40, 0, 255) : 215,
-+                   on ? av_clip(cfg_bar_b + 40, 0, 255) : 215, 255);
++    if (ui_cp_target != 0 && !ui_cp_follows()) {        /* only once the bar has a colour of its own */
++        SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pf_in(&G->fol, ui_prefs_mx, ui_prefs_my) ? 40 : 22);
++        ui_pill(&G->fol);
++        ui_label_c(G->fol.x + G->fol.w / 2, G->fol.y + G->fol.h / 2, "Follow accent", 14, 245, 245, 245, 255);
 +    }
 +
-+    for (i = 0; i < UI_CP_NREC; i++) {          /* the colors used lately */
++    for (i = 0; i < UI_CP_NREC; i++) {          /* the colours used lately */
 +        int c = ui_cp_recent_get(i);
++        float x = G->rec[i].x + 11.0f, y = G->rec[i].y + 11.0f;
 +
 +        if (c < 0) {
-+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 16);
-+            ui_pill(&G.rec[i]);
++            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 18);
++            ui_pill(&G->rec[i]);
 +            continue;
 +        }
-+        if (ui_pf_in(&G.rec[i], ui_prefs_mx, ui_prefs_my)) {
-+            SDL_Rect ring = { G.rec[i].x - 2, G.rec[i].y - 2, G.rec[i].w + 4, G.rec[i].h + 4 };
-+
-+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 130);
-+            ui_pill(&ring);
-+        }
 +        ui_col_pick(c, &ar, &ag, &ab);
-+        SDL_SetRenderDrawColor(renderer, ar, ag, ab, 255);
-+        ui_pill(&G.rec[i]);
++        ui_theme_dot(x, y, ui_pf_in(&G->rec[i], ui_prefs_mx, ui_prefs_my) ? 11.5f : 10.0f, ar << 16 | ag << 8 | ab);
++    }
++}
++
++static void ui_cp_draw(const SDL_Rect *q)
++{
++    static const char *const name[3] = { "Accent", "Seek bar", "Volume bar" };
++    UiCpGeom G;
++    int i, cr, cg, cb, now;
++
++    ui_cp_geom(q, &G);
++    ui_path_icon("M12 3C12 3 19 10 19 14A7 7 0 015 14C5 10 12 3 12 3z", q->x + 14, q->y + 10, 24, 245);
++    ui_label(q->x + 46, q->y + 22, "Colour", 17, 245, 245, 245, 255);
++
++    for (i = 0; i < 3; i++) {                   /* what is coloured, each with a dot of its colour */
++        int on = i == ui_cp_target, hot = ui_pf_in(&G.tg[i], ui_prefs_mx, ui_prefs_my), lw, left;
++        int rad = (int)(14 * ui_round_k() + 0.5);
++
++        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++        if (on)
++            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, 70);
++        else
++            SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 40 : 18);
++        ui_rr_fill(&G.tg[i], rad);
++        if (on)
++            ui_rr_line(&G.tg[i], rad, 170);
++        if (i == 1)
++            ui_col_pick(cfg_seekc, &cr, &cg, &cb);
++        else if (i == 2)
++            ui_col_pick(cfg_volc, &cr, &cg, &cb);
++        else
++            cr = cfg_bar_r, cg = cfg_bar_g, cb = cfg_bar_b;
++        lw = ui_text_width(name[i], 15);
++        left = G.tg[i].x + FFMAX((G.tg[i].w - lw - 24) / 2, 4);
++        ui_theme_dot(left + 8, G.tg[i].y + G.tg[i].h / 2.0f, 8.0f, cr << 16 | cg << 8 | cb);
++        ui_label(left + 24, G.tg[i].y + G.tg[i].h / 2, name[i], 15, 245, 245, 245, 255);
 +    }
 +
-+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pf_in(&G.rst, ui_prefs_mx, ui_prefs_my) ? 34 : 22);
-+    ui_pill(&G.rst);
-+    ui_label_c(G.rst.x + G.rst.w / 2, G.rst.y + G.rst.h / 2, "Reset colours", 14, 215, 215, 215, 255);
++    ui_cp_get(&cr, &cg, &cb);
++    now = cr << 16 | cg << 8 | cb;
++    for (i = 0; i < UI_NCOLORS; i++) {
++        float x = G.sw[i].x + UI_TH_SW / 2.0f, y = G.sw[i].y + UI_TH_SW / 2.0f;
++        int c = ui_colors[i].r << 16 | ui_colors[i].g << 8 | ui_colors[i].b, hot = ui_pf_in(&G.sw[i], ui_prefs_mx, ui_prefs_my);
++
++        ui_theme_dot(x, y, hot ? 15.5f : 14.0f, c);
++        if (c == now) {
++            SDL_Rect ring = { G.sw[i].x - 3, G.sw[i].y - 3, UI_TH_SW + 6, UI_TH_SW + 6 }, ring2 = { G.sw[i].x - 2, G.sw[i].y - 2, UI_TH_SW + 4, UI_TH_SW + 4 };
++
++            ui_rr_line(&ring, ring.w / 2, 235);
++            ui_rr_line(&ring2, ring2.w / 2, 235);
++        }
++    }
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++    if (ui_th_open)
++        SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, UI_SEL_A);
++    else
++        SDL_SetRenderDrawColor(renderer, 255, 255, 255, ui_pf_in(&G.custom, ui_prefs_mx, ui_prefs_my) ? 40 : 18);
++    ui_pill(&G.custom);
++    ui_label_c(G.custom.x + G.custom.w / 2, G.custom.y + G.custom.h / 2, "Custom\xe2\x80\xa6", 15, 245, 245, 245, 255);
++
++    if (ui_th_fold > 0.0) {                     /* the picker, cut off where the card ends while it opens */
++        SDL_Rect old, cut = { q->x, G.sq.y - 12, q->w, q->y + q->h - (G.sq.y - 12) - 2 };
++
++        SDL_RenderGetClipRect(renderer, &old);
++        if ((!old.w || SDL_IntersectRect(&cut, &old, &cut)) && cut.h > 0) {
++            SDL_RenderSetClipRect(renderer, &cut);
++            ui_cp_picker_draw(&G);
++            SDL_RenderSetClipRect(renderer, old.w ? &old : NULL);
++        }
++    }
 +}
 +
 +static void ui_cp_drag_to(const UiCpGeom *G, int x, int y)
 +{
-+    if (!cfg_pick_style) {                      /* v103c: snap to the dots; the strip is lightness */
-+        ui_cp_hsl_sync();
-+        if (ui_cp_drag == 1) {
-+            int cx = av_clip((x - G->sq.x) * UI_CP_DOTS / FFMAX(G->sq.w, 1), 0, UI_CP_DOTS - 1);
-+            int cy = av_clip((y - G->sq.y) * UI_CP_DOTS / FFMAX(G->sq.h, 1), 0, UI_CP_DOTS - 1);
++    ui_cp_hsl_sync();
++    if (ui_cp_drag == 1) {
++        double fx = av_clipd((double)(x - G->sq.x) / FFMAX(G->sq.w - 1, 1), 0.0, 1.0);
++        double fy = av_clipd((double)(y - G->sq.y) / FFMAX(G->sq.h - 1, 1), 0.0, 1.0);
 +
-+            ui_cp_hue = cx * 360.0 / UI_CP_DOTS;
-+            ui_cp_dsat = 1.0 - cy / (double)(UI_CP_DOTS - 1);
-+            if (ui_cp_light < 0.15 || ui_cp_light > 0.9)
-+                ui_cp_light = 0.6;              /* from black or white a dot would show nothing */
-+        } else if (ui_cp_drag == 2) {
-+            ui_cp_light = 1.0 - av_clipd((double)(y - G->hue.y) / FFMAX(G->hue.h - 1, 1), 0.0, 1.0);
++        if (!cfg_pick_style) {                  /* snap to the dots */
++            int cols = ui_th_dot_cols(&G->sq);
++
++            ui_cp_hue = FFMIN((int)(fx * cols), cols - 1) * 360.0 / cols;
++            ui_cp_dsat = 1.0 - FFMIN((int)(fy * UI_TH_DOT_ROWS), UI_TH_DOT_ROWS - 1) / (double)(UI_TH_DOT_ROWS - 1);
++        } else {
++            ui_cp_hue = 359.9 * fx;
++            ui_cp_dsat = 1.0 - fy;
 +        }
-+        ui_cp_hsl_put();
-+    } else if (ui_cp_drag == 1) {
-+        ui_cp_sat = av_clipd((double)(x - G->sq.x) / FFMAX(G->sq.w - 1, 1), 0.0, 1.0);
-+        ui_cp_val = 1.0 - av_clipd((double)(y - G->sq.y) / FFMAX(G->sq.h - 1, 1), 0.0, 1.0);
++        if (ui_cp_light < 0.15 || ui_cp_light > 0.9)
++            ui_cp_light = 0.6;                  /* from black or white the field would show nothing */
 +    } else if (ui_cp_drag == 2) {
-+        ui_cp_hue = 360.0 * av_clipd((double)(y - G->hue.y) / FFMAX(G->hue.h - 1, 1), 0.0, 0.9999);
++        ui_cp_light = 1.0 - av_clipd((double)(y - G->hue.y) / FFMAX(G->hue.h - 1, 1), 0.0, 1.0);
 +    }
++    ui_cp_hsl_put();
 +    ui_cp_apply();
 +}
 +
@@ -8575,10 +8554,11 @@
 +    return 1;
 +}
 +
-+/* A click in the picker (q = its rectangle on the screen). Returns 1 if it was used. */
++/* A click in the colour card (q = the card on the screen). Returns 1 if it was used. */
 +static int ui_cp_mouse(const SDL_Rect *q, int x, int y)
 +{
 +    UiCpGeom G;
++    SDL_Rect hit;
 +    int i, c;
 +
 +    ui_cp_geom(q, &G);
@@ -8590,7 +8570,25 @@
 +            settings_save();
 +            return 1;
 +        }
-+    for (i = 0; i < 2; i++)                     /* v103c */
++    for (i = 0; i < UI_NCOLORS; i++)
++        if (ui_pf_in(&G.sw[i], x, y)) {
++            ui_cp_blur();
++            ui_cp_set(ui_colors[i].r, ui_colors[i].g, ui_colors[i].b);
++            ui_cp_last = -2;
++            ui_cp_sync();
++            settings_save();
++            return 1;
++        }
++    if (ui_pf_in(&G.custom, x, y)) {
++        ui_cp_blur();
++        ui_th_open = !ui_th_open;
++        return 1;
++    }
++    if (!ui_th_open || ui_th_fold < 1.0) {
++        ui_cp_blur();
++        return 0;
++    }
++    for (i = 0; i < 2; i++)
 +        if (ui_pf_in(&G.sty[i], x, y)) {
 +            ui_cp_blur();
 +            cfg_pick_style = i;
@@ -8607,7 +8605,8 @@
 +        SDL_SetClipboardText(text);
 +        return 1;
 +    }
-+    if (ui_pf_in(&G.sq, x, y) || ui_pf_in(&G.hue, x, y)) {
++    hit = (SDL_Rect){ G.hue.x - 5, G.hue.y - 6, G.hue.w + 10, G.hue.h + 12 };
++    if (ui_pf_in(&G.sq, x, y) || ui_pf_in(&hit, x, y)) {
 +        ui_cp_blur();
 +        ui_cp_drag = ui_pf_in(&G.sq, x, y) ? 1 : 2;
 +        SDL_CaptureMouse(SDL_TRUE);             /* it takes the mouse until the button is let go */
@@ -8621,7 +8620,7 @@
 +        return 1;
 +    }
 +    ui_cp_blur();
-+    if (ui_cp_target != 0 && ui_pf_in(&G.fol, x, y)) {
++    if (ui_cp_target != 0 && !ui_cp_follows() && ui_pf_in(&G.fol, x, y)) {
 +        ui_cp_follow_toggle();
 +        return 1;
 +    }
@@ -8633,16 +8632,12 @@
 +            ui_cp_commit();
 +            return 1;
 +        }
-+    if (ui_pf_in(&G.rst, x, y)) {
-+        ui_cp_reset_all();
-+        return 1;
-+    }
 +    return 0;
 +}
 +
 +/* ----- the categories and the page ----- */
 +static void ui_fit_text(char *s, int px, int max_w);        /* v90c: the category names are fitted */
-+static const int ui_cat_ic[SC_N] = { UI_IC_EXPAND, UI_IC_PLAY, UI_IC_MOUSE, UI_IC_SUBS, UI_IC_TRASH, UI_IC_EYE, UI_IC_DROP, UI_IC_SKIP };      /* v90c, v96b: General, Playback, Appearance, Colours, Control bar */
++static const int ui_cat_ic[SC_N] = { UI_IC_EXPAND, UI_IC_PLAY, UI_IC_MOUSE, UI_IC_SUBS, UI_IC_TRASH, UI_IC_THEME, UI_IC_DROP, UI_IC_SKIP };      /* v90c, v96b: General, Playback, Appearance, Colours, Control bar */
 +
 +#define UI_CAT_PAD 6            /* v103z13: space between the edge of the pill and the categories */
 +#define UI_CAT_GAP 4            /* space between two categories */
@@ -8652,13 +8647,13 @@
 +
 +static int ui_cat_shown(int c)
 +{
-+    return c != SC_APPEARANCE && c != SC_COLOURS && c != SC_BAR;
++    return c != SC_COLOURS && c != SC_BAR;
 +}
 +
 +/* Width of one category: icon and name side by side, or the icon alone */
 +static int ui_cat_w(int c, int names)
 +{
-+    return names ? 16 + UI_CAT_ICON + 11 + ui_text_width(ui_cat_name[c], UI_CAT_TEXT) + 16 : 48;
++    return names ? 12 + UI_CAT_ICON + 8 + ui_text_width(ui_cat_name[c], UI_CAT_TEXT) + 12 : 48;
 +}
 +
 +/* Width of the whole pill */
@@ -8691,8 +8686,8 @@
 +}
 +
 +/* v110zl: the order of the sections, on the page and in the header */
-+#define UI_CC_SECS 5
-+static const int ui_cc_order[UI_CC_SECS] = { SC_PLAYBACK, SC_SUBS, SC_CONTROLS, SC_GENERAL, SC_PRIVACY };
++#define UI_CC_SECS 6
++static const int ui_cc_order[UI_CC_SECS] = { SC_APPEARANCE, SC_PLAYBACK, SC_SUBS, SC_CONTROLS, SC_GENERAL, SC_PRIVACY };
 +
 +static SDL_Rect ui_cat_rect(const SDL_Rect *p, int c)
 +{
@@ -8857,7 +8852,7 @@
 +    char store[10][32];
 +    int sel, n;
 +
-+    if (ui_theme_mode || ui_pref_scrolls(row) || row == UI_ROW_PICKER || row == UI_ROW_BAR)
++    if (ui_pref_scrolls(row) || row == UI_ROW_PICKER || row == UI_ROW_BAR)
 +        return 0;
 +    if (row == 0 || row == 1)
 +        return 1;
@@ -8911,7 +8906,7 @@
 +    char store[10][32];
 +    int sel;
 +
-+    if (row == UI_CH_ROW || ui_pref_dots(row) || ui_theme_mode || ui_pref_slider(row) || ui_pref_scrolls(row) || row == UI_ROW_PICKER || row == UI_ROW_BAR)
++    if (row == UI_CH_ROW || ui_pref_dots(row) || ui_pref_slider(row) || ui_pref_scrolls(row) || row == UI_ROW_PICKER || row == UI_ROW_BAR)
 +        return 0;
 +    return ui_pref_choices(row, names, store, &sel) >= 3;
 +}
@@ -8934,7 +8929,7 @@
 +/* The room it takes: none on other pages, while searching, or in a short window */
 +static int ui_pv_room(const SDL_Rect *view)
 +{
-+    return !ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0] &&
++    return ui_pref_sub < 0 && !ui_ps_q[0] &&
 +           view->h >= 380 ? UI_PV_H + 8 : 0;
 +}
 +
@@ -9097,14 +9092,21 @@
 +}
 +
 +/* ---- v110zl: the control centre: every setting is a card, in one scrolling page ---- */
-+enum { CC_SW, CC_CHOICE, CC_RESUME, CC_SLIDE, CC_BG, CC_PREVIEW, CC_BAR, CC_PV, CC_RECAP, CC_CLEAR, CC_THEME };
++enum { CC_SW, CC_CHOICE, CC_RESUME, CC_SLIDE, CC_BG, CC_PREVIEW, CC_BAR, CC_PV, CC_RECAP, CC_CLEAR, CC_TPV, CC_GLASS, CC_COLOUR, CC_DROPS, CC_FONTS };
 +#define UI_CC_OWN 200           /* cards without a row of the settings table */
 +#define UI_CC_PV 201
-+#define UI_CC_TH 202
++#define UI_CC_TPV 203
++#define UI_CC_DROPS 204
++#define UI_CC_UIFONT 205
 +
 +typedef struct { int sec, kind, row, row2, span; const char *name, *line, *path; } UiCcCard;
 +
 +static const UiCcCard ui_cc[] = {
++    { SC_APPEARANCE, CC_TPV, UI_CC_TPV, -1, 3, "", "", "" },           /* v112: the Theme section */
++    { SC_APPEARANCE, CC_GLASS, 11, -1, 1, "Glass Look", "", "" },
++    { SC_APPEARANCE, CC_COLOUR, 3, 12, 4, "Colour", "", "" },
++    { SC_APPEARANCE, CC_DROPS, UI_CC_DROPS, -1, 4, "Backdrop", "", "" },
++    { SC_APPEARANCE, CC_FONTS, UI_CC_UIFONT, -1, 4, "Font", "", "" },
 +    { SC_PLAYBACK, CC_RESUME, 17, 18, 2, "Resume", "Reopening a file part-way through.", "M4 12a8 8 0 108-8 8 8 0 00-6 3M5 3v4h4M10 9l5 3-5 3z" },
 +    { SC_PLAYBACK, CC_SLIDE, 19, -1, 2, "Resume files over", "Shorter files start from the beginning.", "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l4 2" },
 +    { SC_PLAYBACK, CC_CHOICE, 5, -1, 2, "When the queue ends", "After the last item plays.", "M4 5h16v14H4zM9 12h6" },
@@ -9118,7 +9120,7 @@
 +    { SC_SUBS, CC_BG, 25, 29, 2, "Background", "A dim box behind the text.", "M3 5h18v14H3zM7 14h4M13 14h4" },
 +    { SC_SUBS, CC_CHOICE, 26, -1, 2, "Position", "Where the line sits.", "M3 4h18v16H3zM8 17h8" },
 +    { SC_SUBS, CC_CHOICE, 27, -1, 2, "Colour", "Colour of the text.", "M5 6h14M12 6v13" },
-+    { SC_SUBS, CC_CHOICE, 30, -1, 4, "Font", "Installed opens the fonts on this computer.", "M5 6h14M12 6v13" },
++    { SC_SUBS, CC_FONTS, 30, -1, 4, "Font", "", "" },
 +    { SC_SUBS, CC_SW, 31, -1, 1, "Bold", "Thicker, heavier letters.", "M7 5h6a3.5 3.5 0 010 7H7zM7 12h7a3.5 3.5 0 010 7H7z" },
 +    { SC_SUBS, CC_SW, 32, -1, 1, "Outline", "A dark edge around letters.", "M5 19L12 5l7 14M8 14h8" },
 +    { SC_SUBS, CC_SW, UI_CC_OWN, -1, 1, "Use subtitle fonts", "A font named by the file wins.", "M5 6h14M12 6v13" },
@@ -9130,7 +9132,6 @@
 +    { SC_GENERAL, CC_SW, 2, -1, 1, "Start fullscreen", "Opens filling the screen.", "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" },
 +    { SC_GENERAL, CC_SW, 15, -1, 1, "Home button", "Returns to the start screen.", "M4 11l8-7 8 7v9H4z" },
 +    { SC_GENERAL, CC_SW, 41, -1, 1, "One instance", "For files from file manager.", "M4 4h16v16H4zM8 8h8v8H8z" },
-+    { SC_GENERAL, CC_THEME, UI_CC_TH, -1, 4, "Theme", "Accent, glass, backdrop and font.", "M12 3C12 3 19 10 19 14A7 7 0 015 14C5 10 12 3 12 3z" },
 +    { SC_PRIVACY, CC_PV, 33, 34, 2, "Recent files", "Keeps a list of what was played.", "M3 6h6l2 3h10v10H3z" },
 +    { SC_PRIVACY, CC_PV, 37, 38, 2, "Listening history", "Stored on this computer only.", "M5 20V10M12 20V4M19 20v-7" },
 +    { SC_PRIVACY, CC_RECAP, 40, 39, 4, "Listening activity", "What you played, and favourites.", "M7 5l12 7-12 7z" },
@@ -9146,7 +9147,7 @@
 +
 +static int ui_cc_on(void)
 +{
-+    return !ui_theme_mode && ui_pref_sub < 0 && !ui_ps_q[0];
++    return ui_pref_sub < 0 && !ui_ps_q[0];
 +}
 +
 +static int ui_cc_bar_h(int cardw)
@@ -9206,7 +9207,9 @@
 +
 +            if (c->sec != ui_cc_order[s])
 +                continue;
-+            h = c->kind == CC_CLEAR || c->kind == CC_THEME ? 70 : c->kind == CC_BAR ? ui_cc_bar_h(wide) :
++            h = c->kind == CC_CLEAR ? 70 : c->kind == CC_BAR ? ui_cc_bar_h(wide) :
++                c->kind == CC_TPV ? 190 : c->kind == CC_COLOUR ? ui_th_col_h(wide) : c->kind == CC_DROPS ? ui_th_drops_h(wide) :
++                c->kind == CC_FONTS ? 128 :
 +                c->kind == CC_CHOICE || c->kind == CC_RESUME ? 126 : c->kind == CC_RECAP ? ui_rc_card_h(wide) : 118;
 +            if (c->kind == CC_PREVIEW) {
 +                if (!ui_pv_room(view))
@@ -9259,7 +9262,7 @@
 +{
 +    int i, n = 0, y = UI_PREF_HEAD - UI_PG_INSET;       /* v90c: the first row starts under the header; the rows scroll behind it */
 +
-+    if (ui_pref_sub >= 0 && !ui_theme_mode && max > 0) {        /* v103r: one card, a line for each choice */
++    if (ui_pref_sub >= 0 && max > 0) {        /* v103r: one card, a line for each choice */
 +        const char *names[10];
 +        char store[10][32];
 +        int sel;
@@ -9274,29 +9277,27 @@
 +
 +    if (ui_cc_on())
 +        return ui_cc_build(view, it, max, total);        /* v110zl */
-+    for (int c = 0; c < (ui_theme_mode || ui_ps_q[0] ? 1 : SC_N); c++) {
-+    if (!ui_theme_mode && !ui_ps_q[0] && (c == SC_APPEARANCE || c == SC_COLOURS))
-+        continue;                       /* these live in Theme */
++    for (int c = 0; c < (ui_ps_q[0] ? 1 : SC_N); c++) {
++    if (!ui_ps_q[0] && (c == SC_APPEARANCE || c == SC_COLOURS))
++        continue;                       /* these are cards of the Theme section */
 +    for (i = 0; i < SETTINGS_N && n < max; i++) {
 +        const Setting *s = &settings_table[i];
 +
-+        if (!s->label || (ui_theme_mode ? s->cat != SC_APPEARANCE && s->cat != SC_COLOURS :
-+                         ui_ps_q[0] ? !ui_ps_match(s) : s->cat != c))
++        if (!s->label || s->row == UI_ROW_PICKER || (ui_ps_q[0] ? !ui_ps_match(s) : s->cat != c))
 +            continue;                           /* v83: while something is typed, the page shows what matches, whatever the category */
-+        if (!ui_theme_mode && !ui_ps_q[0] && ui_pg_head(s->row))
++        if (!ui_ps_q[0] && ui_pg_head(s->row))
 +            y += UI_PG_GRP;                     /* v103q: the title of the card goes here */
 +        it[n].col = it[n].cols = it[n].span = it[n].card = 0;
 +        it[n].row = s->row;
 +        it[n].y = y;
-+        it[n].h = s->row == UI_ROW_PICKER ? ui_cp_height(view->w - 2 * ui_pr_mg) :
-+                  s->row == UI_ROW_BAR ? ui_be_height(view->w - 2 * ui_pr_mg) :
++        it[n].h = s->row == UI_ROW_BAR ? ui_be_height(view->w - 2 * ui_pr_mg) :
 +                  ui_pref_dots(s->row) ? (s->row == UI_CH_ROW ? UI_CH_H : s->row == UI_FONT_ROW ? UI_FONT_H : s->row == 26 ? UI_POS_H : s->row <= 1 ? UI_DOT_H : 84) : UI_PREF_ROW;
 +        if (ui_pg_hinted(s->row) && s->row != 0)        /* v105d: the volume step card has its line already */
 +            it[n].h += UI_HINT_ADD;
 +        y += it[n++].h;
 +    }
 +    }
-+    *total = y + (ui_theme_mode ? 0 : 10);      /* v103q: air under the last card */
++    *total = y + 10;      /* v103q: air under the last card */
 +    return n;
 +}
 +
@@ -9336,22 +9337,7 @@
 +    ui_pg_off = ui_pg_tgt = f * ui_pg_max;
 +}
 +
-+/* v103: every size of the Theme panel */
-+#define UI_TH_W     600                 /* width */
-+#define UI_TH_HEAD  132                 /* title, "Backdrops" with its choices (v103z7), then "Font" (v107) */
-+#define UI_TH_FONTY 88                  /* v107: the Font row: its top and height */
-+#define UI_TH_FONTH 34
-+#define UI_TH_LBL   92                  /* room for the word "Backdrops" */
 +#define UI_TH_BD    7
-+#define UI_TH_BDW   84                  /* width of one backdrop choice */
-+#define UI_TH_ARW   22                  /* room for a chevron at each side */
-+#define UI_TH_ROW   40
-+#define UI_TH_MG    14
-+#define UI_TH_EDGE  8                   /* gap to the window's edges */
-+#define UI_TH_TOP   34                  /* just under the top bar (its height is 30) */
-+#define UI_TH_DOT   5.0f                /* v103b: the preset's dot: radius */
-+#define UI_TH_DOTX  11                  /* its centre, from the chip's left edge */
-+#define UI_TH_DOTGAP 8                  /* the name moves right by this */
 +#define UI_TH_SEG   24
 +
 +static void ui_theme_dot(float cx, float cy, float rad, int rgb)
@@ -9387,62 +9373,11 @@
 +
 +static const char *const ui_bd_name[UI_TH_BD] = { "Snow", "Bokeh", "Stars", "Rain", "Fireflies", "Ripples", "None" };
 +static const int ui_bd_val[UI_TH_BD] = { 1, 2, 3, 4, 5, 6, 8 };     /* v103k: what settings.conf holds for each */
-+static double ui_bd_x, ui_bd_to;        /* how far the choices are scrolled: shown, and where it is heading */
-+
-+static SDL_Rect ui_theme_strip(const SDL_Rect *p)       /* the window the choices scroll in */
-+{
-+    SDL_Rect r = { p->x + UI_TH_MG + UI_TH_LBL + UI_TH_ARW, p->y + 48,
-+                   p->w - 2 * (UI_TH_MG + UI_TH_ARW) - UI_TH_LBL, 32 };
-+
-+    return r;
-+}
-+
-+static double ui_theme_bd_max(const SDL_Rect *p)
-+{
-+    return FFMAX(0, UI_TH_BD * UI_TH_BDW - ui_theme_strip(p).w);
-+}
-+
-+static void ui_theme_bd_scroll(const SDL_Rect *p, double by)
-+{
-+    ui_bd_to = av_clipd(ui_bd_to + by, 0.0, ui_theme_bd_max(p));
-+}
-+
-+static SDL_Rect ui_theme_bd(const SDL_Rect *p, int i)
-+{
-+    SDL_Rect s = ui_theme_strip(p), r = { s.x + i * UI_TH_BDW - (int)ui_bd_x, s.y, UI_TH_BDW, s.h };
-+
-+    return r;
-+}
-+
 +static SDL_Rect ui_prefs_rect(int ww, int wh)
 +{
 +    SDL_Rect p;                                 /* v103z5 */
 +    int avail;
 +
-+    if (ui_theme_mode) {                /* v103: a drop-down under the top bar, at the right */
-+        SDL_Rect d, view;
-+        UiPgItem it[64];
-+        int total;
-+
-+        ui_pr_head = UI_TH_HEAD;
-+        ui_pr_dock = 0;
-+        ui_pr_foot = 0;
-+        ui_pr_row = UI_TH_ROW;
-+        ui_pr_px = 16;
-+        ui_pr_tpx = 20;
-+        ui_pr_mg = UI_TH_MG;
-+        ui_pr_cw = 0;
-+        d.w = FFMIN(UI_TH_W, ww - 2 * UI_TH_EDGE);
-+        d.x = ww - d.w - UI_TH_EDGE;
-+        d.y = UI_TH_TOP;
-+        view.x = d.x;
-+        view.y = d.y + UI_PG_INSET;
-+        view.w = d.w;
-+        view.h = 0;
-+        ui_pg_build(&view, it, 64, &total);
-+        d.h = FFMAX(FFMIN(total + UI_PG_INSET, wh - d.y - UI_TH_EDGE), UI_TH_HEAD + UI_TH_ROW);
-+        return d;
-+    }
 +    avail = wh - 16;
 +
 +    if (avail >= 560) {                                 /* v103z2 */         /* v103r: full size: the bar has icons and names */
@@ -9488,22 +9423,21 @@
 +}
 +
 +/* Where the picker is on the screen now. Returns 0 if the page that shows has none. */
-+static int ui_pg_picker_rect(SDL_Rect *q)
++static int ui_pg_picker_rect(SDL_Rect *q)           /* v112: the colour card */
 +{
 +    SDL_Rect p, view;
 +    UiPgItem it[64];
 +    int ww, wh, n, total, i;
 +
++    if (!ui_cc_on())
++        return 0;
 +    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
 +    p = ui_prefs_rect(ww, wh);
 +    view = ui_pg_view(&p);
 +    n = ui_pg_build(&view, it, 64, &total);
 +    for (i = 0; i < n; i++)
-+        if (it[i].row == UI_ROW_PICKER) {
-+            q->x = view.x + ui_pr_mg;
-+            q->w = view.w - 2 * ui_pr_mg;
-+            q->y = view.y + it[i].y - (int)(ui_pg_off + 0.5);
-+            q->h = it[i].h;
++        if (ui_cc[it[i].card].kind == CC_COLOUR) {
++            *q = ui_card_rect(&view, &it[i]);
 +            return 1;
 +        }
 +    return 0;
@@ -10062,10 +9996,7 @@
 +    ui_cp_blur();
 +    ui_ps_close();
 +    ui_pref_sub = -1;
-+    if (cat == SC_APPEARANCE || cat == SC_COLOURS)
-+        ui_theme_mode = 1;
-+    else
-+        ui_prefs_cat = cat;
++    ui_prefs_cat = cat == SC_COLOURS ? SC_APPEARANCE : cat;
 +    SDL_GetWindowSize(cur_tab->window, &ww, &wh);
 +    p = ui_prefs_rect(ww, wh);
 +    view = ui_pg_view(&p);
@@ -10075,6 +10006,337 @@
 +            ui_pg_off = ui_pg_tgt = av_clip(it[k].y + it[k].h - view.h + 12, 0, FFMAX(total - view.h, 0));
 +    ui_flash_row = row;
 +    ui_flash_t0 = av_gettime_relative();
++}
++
++static void ui_font_apply(const char *name, const char *file);
++static struct UiFr { double x, v; int show; } ui_fr[2];    /* the two font rows: scroll, speed */
++static int ui_fr_drag = -1;                                 /* the row that is being dragged */
++static void ui_fr_draw(const SDL_Rect *r, int k, int in, double dt);
++static void ui_fr_down(const SDL_Rect *r, int k, int x, int y);
++
++/* ---- v112: the Theme section: preview, Glass Look and Backdrop (the colour card is with the picker, the font rows with
++   the installed fonts) ---- */
++
++/* a rounded box with its colour running from the top left (c0) to the bottom right (c1) */
++static void ui_th_round(const SDL_Rect *t, int r, SDL_Color c0, SDL_Color c1)
++{
++    enum { SEG = 12, NP = 4 * (SEG + 1) };
++    SDL_Vertex v[NP + 1];
++    int idx[NP * 3], c, i, n = 1;
++
++    r = (int)ui_sq_r(FFMIN(r, FFMIN(t->w, t->h) / 2), t->w, t->h);
++    v[0].position.x = t->x + t->w / 2.0f;
++    v[0].position.y = t->y + t->h / 2.0f;
++    for (c = 0; c < 4; c++) {
++        float cx = (c == 1 || c == 2) ? t->x + t->w - r : t->x + r;
++        float cy = c >= 2 ? t->y + t->h - r : t->y + r;
++
++        for (i = 0; i <= SEG; i++, n++) {
++            double ang = M_PI + (c + (double)i / SEG) * M_PI / 2.0;
++
++            v[n].position.x = cx + (float)(r * ui_sq_c(cos(ang)));
++            v[n].position.y = cy + (float)(r * ui_sq_c(sin(ang)));
++        }
++    }
++    for (i = 0; i <= NP; i++) {
++        double k = ((v[i].position.x - t->x) / FFMAX(t->w, 1) + (v[i].position.y - t->y) / FFMAX(t->h, 1)) / 2.0;
++
++        v[i].color.r = (Uint8)(c0.r + (c1.r - c0.r) * k);
++        v[i].color.g = (Uint8)(c0.g + (c1.g - c0.g) * k);
++        v[i].color.b = (Uint8)(c0.b + (c1.b - c0.b) * k);
++        v[i].color.a = (Uint8)(c0.a + (c1.a - c0.a) * k);
++        v[i].tex_coord.x = v[i].tex_coord.y = 0;
++    }
++    for (i = 0; i < NP; i++) {
++        idx[3 * i] = 0;
++        idx[3 * i + 1] = 1 + i;
++        idx[3 * i + 2] = 1 + (i + 1) % NP;
++    }
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++    SDL_RenderGeometry(renderer, NULL, v, NP + 1, idx, NP * 3);
++}
++
++/* the chosen backdrop, small */
++static void ui_th_scene(const SDL_Rect *r)
++{
++    double t = av_gettime_relative() / 1000000.0, h, sat, val, m = FFMAX(r->h * 2.2, 200.0);
++    SDL_Color pale, deep;
++    SDL_Rect old, cut = { r->x + 3, r->y + 3, r->w - 6, r->h - 6 };
++    int i;
++
++    if (!ui_fl_prepare())
++        return;
++    ui_rgb2hsv(cfg_bar_r, cfg_bar_g, cfg_bar_b, &h, &sat, &val);
++    ui_hsv2rgb(h, sat * 0.18, 1.0, &pale);
++    ui_hsv2rgb(h, sat * 0.70, 1.0, &deep);
++    SDL_RenderGetClipRect(renderer, &old);
++    if (old.w && !SDL_IntersectRect(&cut, &old, &cut))
++        return;
++    SDL_RenderSetClipRect(renderer, &cut);
++    t = fmod(t, 3600.0);
++    if (cfg_backdrop == 2) {
++        for (i = 0; i < 16; i++) {
++            double r1 = ui_fl_rand(i + 1), r2 = ui_fl_rand(i + 300), r3 = ui_fl_rand(i + 700);
++            double up = fmod(r2 + t * (0.02 + 0.03 * r1), 1.0);
++
++            ui_fl_put(FL_DISC, r->x + r->w * r3, r->y + r->h * (1.2 - 1.4 * up), m * (0.04 + 0.12 * r1 * r1), 0,
++                      i % 3 ? deep : pale, (40 + 60 * r2) * sin(3.14159265 * up));
++        }
++    } else if (cfg_backdrop == 3) {
++        for (i = 0; i < 70; i++) {
++            double r1 = ui_fl_rand(i + 11), r2 = ui_fl_rand(i + 411), r3 = ui_fl_rand(i + 811);
++
++            ui_fl_put(FL_DOT, r->x + r->w * r1, r->y + r->h * r2 * r2, m * (0.010 + 0.016 * r3), 0, pale,
++                      230 * (0.55 + 0.45 * sin(t * (0.8 + 2.0 * r3) + i)));
++        }
++    } else if (cfg_backdrop == 4) {
++        for (i = 0; i < 46; i++) {
++            double r1 = ui_fl_rand(i + 31), r2 = ui_fl_rand(i + 531), r3 = ui_fl_rand(i + 931);
++            double down = fmod(r2 + t * (0.5 + 0.5 * r1), 1.0), len = m * (0.05 + 0.07 * r1);
++            SDL_FRect d = { (float)(r->x + r->w * r3), (float)(r->y - len + (r->h + len) * down), 2.0f, (float)len };
++
++            SDL_SetTextureColorMod(ui_fl_tex[FL_DOT], pale.r, pale.g, pale.b);
++            SDL_SetTextureAlphaMod(ui_fl_tex[FL_DOT], (Uint8)(90 + 110 * r1));
++            SDL_RenderCopyExF(renderer, ui_fl_tex[FL_DOT], NULL, &d, 7.0, NULL, SDL_FLIP_NONE);
++        }
++    } else if (cfg_backdrop == 5) {
++        for (i = 0; i < 16; i++) {
++            double r1 = ui_fl_rand(i + 41), r2 = ui_fl_rand(i + 541), r3 = ui_fl_rand(i + 941);
++            double x = r->x + r->w * r1 + 18 * sin(t * (0.15 + 0.3 * r3) + i);
++            double y = r->y + r->h * r2 + 14 * cos(t * (0.2 + 0.25 * r1) + i * 2);
++            double on = 0.5 + 0.5 * sin(t * (0.6 + r3) + i * 3);
++
++            ui_fl_put(FL_DOT, x, y, m * 0.08 * (0.6 + r3), 0, deep, 140 * on);
++            ui_fl_put(FL_DOT, x, y, m * 0.022, 0, pale, 255 * on);
++        }
++    } else if (cfg_backdrop == 6) {
++        for (i = 0; i < 6; i++) {
++            double at = t / 6.0 + i / 6.0, age = at - floor(at);
++            int seed = (int)floor(at) * 6 + i;
++
++            ui_fl_put(FL_RING, r->x + r->w * ui_fl_rand(seed * 7 + 13), r->y + r->h * ui_fl_rand(seed * 11 + 517),
++                      m * (0.05 + 0.40 * age), 0, pale, 150 * (1.0 - age));
++        }
++    } else if (cfg_backdrop != 8) {             /* Snow */
++        for (i = 0; i < 60; i++) {
++            double r1 = ui_fl_rand(i + 21), r2 = ui_fl_rand(i + 521), r3 = ui_fl_rand(i + 921);
++            double down = fmod(r2 + t * (0.03 + 0.07 * r1), 1.0);
++
++            ui_fl_put(i % 7 ? FL_DOT : FL_FLAKE, r->x + r->w * r3 + 4 * sin(t * (0.3 + r1) + i), r->y + r->h * (down * 1.1 - 0.05),
++                      i % 7 ? m * (0.010 + 0.014 * r1) : m * (0.04 + 0.04 * r1), t * 25 * (r2 - 0.5) + i * 17, pale, 210);
++        }
++    }
++    SDL_RenderSetClipRect(renderer, old.w ? &old : NULL);
++    if (cfg_backdrop != 8)
++        ui_prefs_anim = 1;
++}
++
++/* the preview: the backdrop, and a small player on glass of the chosen look */
++static void ui_th_preview(const SDL_Rect *r, int rad)
++{
++    double h, sat, val;
++    SDL_Color c0, c1;
++    SDL_Rect g, bar;
++    int sr, sg, sb, vr, vg, vb, tw, cy, ink;
++    SDL_Vertex tri[3];
++
++    ui_rgb2hsv(cfg_bar_r, cfg_bar_g, cfg_bar_b, &h, &sat, &val);
++    ui_hsv2rgb(h, sat * 0.75, 0.34, &c0);
++    ui_hsv2rgb(h, sat * 0.85, 0.09, &c1);
++    c0.a = c1.a = 255;
++    ui_th_round(r, rad, c0, c1);
++    ui_th_scene(r);
++    ui_rr_line(r, rad, 38);
++
++    g.w = FFMIN(r->w - 24, 430);
++    g.h = 104;
++    g.x = r->x + (r->w - g.w) / 2;
++    g.y = r->y + r->h - g.h - 12;
++    if (cfg_light)
++        c0 = (SDL_Color){ 255, 255, 255, 205 };
++    else
++        c0 = (SDL_Color){ 22, 22, 28, 190 };
++    ui_th_round(&g, (int)(16 * ui_round_k() + 0.5), c0, c0);
++    ink = ui_ink_dark;
++    ui_ink_dark = cfg_light;            /* dark words on the light glass, whatever the panel around it does */
++    ui_rr_line(&g, (int)(16 * ui_round_k() + 0.5), 60);
++
++    cy = g.y + 24;
++    ui_theme_dot(g.x + 27, cy, 14.0f, cfg_bar_r << 16 | cfg_bar_g << 8 | cfg_bar_b);
++    memset(tri, 0, sizeof(tri));
++    ui_cp_vtx(&tri[0], g.x + 23, cy - 6, 255, 255, 255, 255);
++    ui_cp_vtx(&tri[1], g.x + 34, cy, 255, 255, 255, 255);
++    ui_cp_vtx(&tri[2], g.x + 23, cy + 6, 255, 255, 255, 255);
++    SDL_RenderGeometry(renderer, NULL, tri, 3, NULL, 0);
++    ui_label(g.x + 50, cy, "Sample track", 15, 245, 245, 245, 255);
++
++    ui_col_pick(cfg_seekc, &sr, &sg, &sb);
++    ui_col_pick(cfg_volc, &vr, &vg, &vb);
++    cy = g.y + 56;
++    tw = ui_text_width("3:30", 13);
++    ui_label(g.x + 13, cy, "1:24", 13, 245, 245, 245, 220);
++    ui_label(g.x + g.w - 13 - tw, cy, "3:30", 13, 245, 245, 245, 220);
++    bar = (SDL_Rect){ g.x + 21 + tw, cy - 3, g.w - 42 - 2 * tw, 6 };
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++    ui_bar_c(&bar, 0.4, sr, sg, sb);
++    cy = g.y + 82;
++    ui_icon(UI_IC_VOLUME, g.x + 13, cy, 16, 245, 245, 245, 255);
++    bar = (SDL_Rect){ g.x + 36, cy - 3, FFMIN(120, g.w - 50), 6 };
++    ui_bar_c(&bar, 0.7, vr, vg, vb);
++    ui_ink_dark = ink;
++}
++
++/* Glass Look: a switch with a moon and a sun drawn in dots; the dots move from one picture to the other */
++static SDL_Rect ui_th_orb(const SDL_Rect *r)
++{
++    SDL_Rect q = { r->x + FFMAX((r->w - 88 - 10 - ui_text_width("Light", 16)) / 2, 8), r->y + FFMAX((r->h - 48) / 2 + 8, 46), 88, 48 };
++
++    return q;
++}
++
++static void ui_th_glass_card(const SDL_Rect *r)
++{
++    static float moon[150][3], sun[150][3];
++    static int nm = 0, ns = 0;
++    static double pos = 0.0, from = 0.0, to = -1.0;
++    static int64_t t0 = 0;
++    SDL_Rect o = ui_th_orb(r), k = { o.x + 6, o.y + 6, 36, 36 };
++    double u, e, burst;
++    int i, n;
++
++    if (!nm) {                                  /* the two pictures, each sorted by angle so dots travel a short way */
++        int x, y, pass;
++
++        for (y = -6; y <= 6; y++)
++            for (x = -6; x <= 6; x++) {
++                if (x * x + y * y <= 27 && (x - 3) * (x - 3) + (y + 2) * (y + 2) > 15)
++                    moon[nm][0] = x - 1, moon[nm][1] = y + 1, moon[nm][2] = 1.0f, nm++;
++                if (x * x + y * y <= 8)
++                    sun[ns][0] = x, sun[ns][1] = y, sun[ns][2] = 1.0f, ns++;
++            }
++        {
++            static const int star[5][2] = { { 4, -5 }, { 3, -5 }, { 5, -5 }, { 4, -6 }, { 4, -4 } };
++
++            for (i = 0; i < 5; i++)
++                moon[nm][0] = star[i][0], moon[nm][1] = star[i][1], moon[nm][2] = 0.8f, nm++;
++        }
++        for (i = 0; i < 16; i++) {
++            double ang = (i / 2) * M_PI / 4.0, rr = i & 1 ? 6.3 : 5.0;
++
++            sun[ns][0] = (float)(cos(ang) * rr), sun[ns][1] = (float)(sin(ang) * rr), sun[ns][2] = 0.9f, ns++;
++        }
++        for (pass = 0; pass < 2; pass++) {
++            float (*a)[3] = pass ? sun : moon;
++            int len = pass ? ns : nm, j;
++
++            for (i = 1; i < len; i++) {
++                float v0 = a[i][0], v1 = a[i][1], v2 = a[i][2];
++
++                for (j = i - 1; j >= 0 && atan2f(a[j][1], a[j][0]) > atan2f(v1, v0); j--)
++                    memcpy(a[j + 1], a[j], sizeof(a[0]));
++                a[j + 1][0] = v0, a[j + 1][1] = v1, a[j + 1][2] = v2;
++            }
++        }
++    }
++    if (to < 0.0)
++        pos = from = to = cfg_light;
++    if (to != cfg_light) {
++        from = pos;
++        to = cfg_light;
++        t0 = av_gettime_relative();
++    }
++    u = av_clipd((av_gettime_relative() - t0) / 750000.0, 0.0, 1.0);
++    e = u < 0.5 ? 4 * u * u * u : 1 - pow(-2 * u + 2, 3) / 2;
++    pos = from + (to - from) * e;
++    if (pos != to)
++        ui_prefs_anim = 1;
++    burst = sin(M_PI * pos);
++
++    ui_path_icon("M12 3a9 9 0 100 18 9 9 0 000-18zM12 3v18", r->x + 14, r->y + 10, 24, 245);
++    ui_label(r->x + 46, r->y + 22, "Glass Look", 17, 245, 245, 245, 255);
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++    (SDL_SetRenderDrawColor)(renderer, (int)(150 + (cfg_bar_r - 150) * pos), (int)(150 + (cfg_bar_g - 150) * pos),
++                             (int)(150 + (cfg_bar_b - 150) * pos), (int)(90 + 165 * pos));
++    ui_rr_fill(&o, (int)(18 * ui_round_k() + 0.5));
++    k.x += (int)(40 * pos + 0.5);
++    (SDL_SetRenderDrawColor)(renderer, 255, 255, 255, 255);
++    ui_rr_fill(&k, (int)(12 * ui_round_k() + 0.5));
++    n = FFMAX(nm, ns);
++    for (i = 0; i < n; i++) {
++        const float *p = moon[i % nm], *q = sun[i % ns];
++        double x = p[0] + (q[0] - p[0]) * pos + sin(i * 12.9898) * 4 * burst;
++        double y = p[1] + (q[1] - p[1]) * pos + cos(i * 78.233) * 4 * burst;
++        double a = p[2] + (q[2] - p[2]) * pos;
++        int cr = (int)(255 - (255 - 43) * a), cg = (int)(255 - (255 - 35) * a), cb = (int)(255 - (255 - 43) * a);
++
++        ui_theme_dot(k.x + 18 + (float)(x * 2.0), k.y + 18 + (float)(y * 2.0), 1.05f, cr << 16 | cg << 8 | cb);
++    }
++    ui_label(o.x + o.w + 10, o.y + o.h / 2, cfg_light ? "Light" : "Dark", 16, 245, 245, 245, 255);
++}
++
++/* Backdrop: a tile for each, in one row when there is room, otherwise two */
++static int ui_th_bd_cols(int cardw)
++{
++    return cardw - 28 >= UI_TH_BD * 84 ? UI_TH_BD : 4;
++}
++
++static int ui_th_drops_h(int cardw)
++{
++    int rows = (UI_TH_BD + ui_th_bd_cols(cardw) - 1) / ui_th_bd_cols(cardw);
++
++    return 44 + rows * 70 - 6 + 14;
++}
++
++static SDL_Rect ui_th_bd_rect(const SDL_Rect *r, int i)
++{
++    int cols = ui_th_bd_cols(r->w), inner = r->w - 28 + 8, c = i % cols;
++    SDL_Rect q = { r->x + 14 + c * inner / cols, r->y + 44 + i / cols * 70,
++                   (c + 1) * inner / cols - c * inner / cols - 8, 64 };
++
++    return q;
++}
++
++static void ui_th_drops(const SDL_Rect *r, int in)
++{
++    static const char *const icon[UI_TH_BD] = {
++        "M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9 4l3 3 3-3M9 20l3-3 3 3",
++        "M9 8a5 5 0 100 10 5 5 0 000-10zM17 4a3 3 0 100 6 3 3 0 000-6zM18 15a2 2 0 100 4 2 2 0 000-4z",
++        "M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6-5.3-3-5.3 3 1.2-6-4.5-4.1 6-.7z",
++        "M8 4L5 11M14 4l-3 7M20 4l-3 7M8 14l-3 7M14 14l-3 7M20 14l-3 7",
++        "M5 7h2M17 5h2M11 12h2M18 14h2M6 17h2M13 19h2M9 4h2",
++        "M12 10a2 2 0 100 4 2 2 0 000-4zM12 6a6 6 0 100 12 6 6 0 000-12zM12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19z",
++        "M12 4a8 8 0 100 16 8 8 0 000-16zM6.5 6.5l11 11" };
++    int i, rad = (int)(14 * ui_round_k() + 0.5);
++
++    ui_path_icon("M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6", r->x + 14, r->y + 10, 24, 245);
++    ui_label(r->x + 46, r->y + 22, "Backdrop", 17, 245, 245, 245, 255);
++    for (i = 0; i < UI_TH_BD; i++) {
++        SDL_Rect q = ui_th_bd_rect(r, i);
++        int on = ui_bd_val[i] == FFMAX(cfg_backdrop, 1), hot = in && ui_pf_in(&q, ui_prefs_mx, ui_prefs_my);
++
++        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++        if (on)
++            SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, UI_SEL_A);
++        else
++            SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 40 : 18);
++        ui_rr_fill(&q, rad);
++        if (on)
++            ui_rr_line(&q, rad, 120);
++        ui_path_icon(icon[i], q.x + q.w / 2 - 12, q.y + 10, 24, 245);
++        ui_label_c(q.x + q.w / 2, q.y + 49, ui_bd_name[i], 14, 245, 245, 245, 255);
++    }
++}
++
++static void ui_th_reset(void)           /* the Reset of the Theme section */
++{
++    ui_cp_blur();
++    ui_cp_reset_all();
++    cfg_light = 0;
++    cfg_backdrop = 1;
++    cfg_pick_style = 0;
++    ui_cp_target = 0;
++    ui_th_open = 0;
++    ui_font_apply("", "");              /* it saves the file */
 +}
 +
 +/* ---- v110zl: drawing the cards ---- */
@@ -10240,7 +10502,7 @@
 +    int w = slot ? 118 : kind == CC_CLEAR || kind == CC_PV ? 92 : 100;
 +    SDL_Rect q = { r->x + r->w - 14 - w - (slot ? 108 : 0), r->y + r->h - 40, w, 28 };
 +
-+    if (kind == CC_CLEAR || kind == CC_THEME)
++    if (kind == CC_CLEAR)
 +        q.y = r->y + (r->h - q.h) / 2;
 +    return q;
 +}
@@ -10487,10 +10749,20 @@
 +            q = ui_cc_pill_rect(&r, c->kind, 0);
 +            ui_cc_button(&q, "Open activity", 0, 1, in);
 +            break;
-+        case CC_THEME:
-+            ui_cc_head(&r, c, 112, 245);
-+            q = ui_cc_pill_rect(&r, c->kind, 0);
-+            ui_cc_button(&q, "Open", 0, 0, in);
++        case CC_TPV:
++            ui_th_preview(&r, rad);
++            break;
++        case CC_GLASS:
++            ui_th_glass_card(&r);
++            break;
++        case CC_COLOUR:
++            ui_cp_draw(&r);
++            break;
++        case CC_DROPS:
++            ui_th_drops(&r, in);
++            break;
++        case CC_FONTS:
++            ui_fr_draw(&r, c->row == 30, in, dt);
 +            break;
 +        }
 +    }
@@ -10501,6 +10773,10 @@
 +{
 +    int i, j, k;
 +
++    if (sec == SC_APPEARANCE) {
++        ui_th_reset();
++        return;
++    }
 +    for (i = 0; i < UI_CC_N; i++) {
 +        const UiCcCard *c = &ui_cc[i];
 +
@@ -10651,7 +10927,7 @@
 +                if (!ui_pf_in(&f[k], x, y))
 +                    continue;
 +                if (mark[k] < 0) {                          /* the picker takes over */
-+                    ui_panel_toggle(ui_theme_mode);
++                    ui_panel_toggle(0);
 +                    ui_pk_start(5);
 +                } else if (x >= f[k].x + f[k].w - 30)       /* only the cross removes */
 +                    ui_rc_mk_set(ui_rc_mk[mark[k]].path, 1, -1);
@@ -10659,10 +10935,26 @@
 +            }
 +        }
 +        break;
-+    case CC_THEME:
-+        q = ui_cc_pill_rect(&r, c->kind, 0);
++    case CC_GLASS:
++        q = ui_th_orb(&r);
++        q.w += 60;                      /* the word beside it counts too */
 +        if (ui_pf_in(&q, x, y))
-+            ui_panel_toggle(1);
++            ui_pref_choose(11, !cfg_light);
++        break;
++    case CC_COLOUR:
++        ui_cp_mouse(&r, x, y);
++        break;
++    case CC_DROPS:
++        for (i = 0; i < UI_TH_BD; i++) {
++            q = ui_th_bd_rect(&r, i);
++            if (ui_pf_in(&q, x, y)) {
++                cfg_backdrop = ui_bd_val[i];
++                settings_save();
++            }
++        }
++        break;
++    case CC_FONTS:
++        ui_fr_down(&r, c->row == 30, x, y);
 +        break;
 +    }
 +}
@@ -10694,6 +10986,11 @@
 +        ui_cp_focus = 0;
 +        ui_cp_drag = 0;
 +        ui_cp_last = -2;
++        ui_th_open = 0;
++        ui_th_fold = 0.0;
++        ui_fr_drag = -1;
++        ui_fr[0].v = ui_fr[1].v = 0.0;
++        ui_fr[0].show = ui_fr[1].show = 1;
 +        ui_be_drag = 0;
 +        ui_ps_q[0] = 0;                         /* the search is put away with the panel */
 +        ui_ps_t = 0.0;
@@ -10710,6 +11007,15 @@
 +        ui_pref_hv[i] += (tgt - ui_pref_hv[i]) * (1.0 - exp(-dt / 0.07));     /* the title of the row under the mouse nudges */
 +        if (fabs(tgt - ui_pref_hv[i]) < 0.005)
 +            ui_pref_hv[i] = tgt;
++        else
++            ui_prefs_anim = 1;
++    }
++    {                                           /* v112: "Custom..." slides open and shut */
++        double to = ui_th_open ? 1.0 : 0.0;
++
++        ui_th_fold += (to - ui_th_fold) * (1.0 - exp(-dt / 0.08));
++        if (fabs(to - ui_th_fold) < 0.004)
++            ui_th_fold = to;
 +        else
 +            ui_prefs_anim = 1;
 +    }
@@ -10767,14 +11073,12 @@
 +        body.h = p.h - UI_PREF_HEAD - UI_PREF_FOOT;
 +    }
 +    pane = body;
-+    if (!ui_theme_mode) {                       /* v103z12: the whole panel, under the header and the bar */
-+        pane.y = p.y + 3;
-+        pane.h = p.h - 6;
-+    }
++    pane.y = p.y + 3;                           /* v103z12: the whole panel, under the header and the bar */
++    pane.h = p.h - 6;
 +    SDL_RenderSetClipRect(renderer, &pane);
 +    if (ui_cc_on())
 +        ui_cc_draw(&p, &view, &body, it, n, dt);       /* v110zl */
-+    for (k = 0; k < n && !ui_theme_mode && !ui_cc_on(); k++) {   /* v103q: the cards, under the rows */
++    for (k = 0; k < n && !ui_cc_on(); k++) {   /* v103q: the cards, under the rows */
 +        int last_k = k, top, bot, m;
 +        SDL_Rect card;
 +        const char *head = ui_ps_q[0] ? NULL : ui_pg_head(it[k].row);
@@ -10805,16 +11109,6 @@
 +        k = last_k;
 +    }
 +    for (k = 0; k < n && !ui_cc_on(); k++) {
-+        static const int pic[UI_PREF_ROWS] = { UI_IC_VOLUME, UI_IC_EYE, UI_IC_EXPAND, UI_IC_DROP,
-+                                               UI_IC_BOOKMARK, UI_IC_EXIT, UI_IC_MOUSE, UI_IC_FADE, UI_IC_MOON,
-+                                               UI_IC_DROP, UI_IC_EXPAND, UI_IC_GEAR, UI_IC_DROP, UI_IC_SKIP, UI_IC_FILE,
-+                                               UI_IC_HOME, UI_IC_OPEN, UI_IC_BOOKMARK, UI_IC_BOOKMARK, UI_IC_VIDEO,
-+                                               UI_IC_POWER, UI_IC_MOON, UI_IC_PIP, UI_IC_PIP,
-+    [24] = UI_IC_EXPAND, [25] = UI_IC_DROP, [26] = UI_IC_VIDEO, [27] = UI_IC_DROP, [28] = UI_IC_FILE,
-+    [29] = UI_IC_DROP, [30] = UI_IC_TSIZE, [31] = UI_IC_TSIZE, [32] = UI_IC_SUBS,
-+    [33] = UI_IC_CLOCK, [34] = UI_IC_TRASH, [35] = UI_IC_TRASH, [36] = UI_IC_TRASH,
-+    [37] = UI_IC_CLOCK, [38] = UI_IC_TRASH, [39] = UI_IC_FOLDER, [40] = UI_IC_RECAP, [41] = UI_IC_FILE
-+};       /* v96b: the three tab defaults */    /* v96: row 15 (Home button) is the house */
 +        double hv;
 +        int nudge, gr;
 +
@@ -11004,7 +11298,7 @@
 +                ui_label(x0, top + 88, ui_pref_hint[i], UI_HINT_PX, 235, 235, 235, 180);
 +            continue;
 +        }
-+        if (i == ui_pref_sub && !ui_theme_mode) {       /* v103r: the choices, a line each; a tick on the one that is on */
++        if (i == ui_pref_sub) {       /* v103r: the choices, a line each; a tick on the one that is on */
 +            static double nv[10];
 +            const char *names[10];
 +            char store[10][32];
@@ -11033,16 +11327,6 @@
 +            }
 +            continue;
 +        }
-+        if (i == UI_ROW_PICKER) {
-+            SDL_Rect q;
-+
-+            q.x = view.x + ui_pr_mg;
-+            q.y = cy - it[k].h / 2;
-+            q.w = view.w - 2 * ui_pr_mg;
-+            q.h = it[k].h;
-+            ui_cp_draw(&q);
-+            continue;
-+        }
 +        if (i == UI_ROW_BAR) {                  /* v84: the control bar editor */
 +            SDL_Rect q;
 +
@@ -11068,14 +11352,12 @@
 +            ui_fit_text(help, UI_HINT_PX, view.w - 2 * ui_pr_mg);
 +            ui_label(view.x + ui_pr_mg + nudge, cy + 24, help, UI_HINT_PX, 235, 235, 235, gr ? 70 : 180);
 +        }
-+        if (ui_theme_mode)                      /* v103r: the Preferences rows are names only */
-+            ui_icon(pic[i], view.x + ui_pr_mg + nudge, cy, av_clip(ui_pr_px, 14, 22), 245, 245, 245, gr ? 70 : (i == ui_prefs_hover ? 255 : 170));
 +        {                                       /* v103s: a name that search jumped to is bright for a moment */
 +            double f = ui_flash(i);
 +
 +            if (f > 0.0)
 +                ui_prefs_anim = 1;
-+            ui_label(view.x + ui_pr_mg + (ui_theme_mode ? UI_PREF_ICW : 0) + nudge, cy, ui_pref_title(i), ui_pr_px,
++            ui_label(view.x + ui_pr_mg + nudge, cy, ui_pref_title(i), ui_pr_px,
 +                     245 + (int)((av_clip(cfg_bar_r + 70, 0, 255) - 245) * f), 245 + (int)((av_clip(cfg_bar_g + 70, 0, 255) - 245) * f),
 +                     245 + (int)((av_clip(cfg_bar_b + 70, 0, 255) - 245) * f),
 +                     gr ? 80 : (i == ui_prefs_hover || f > 0.0 ? 255 : 210));
@@ -11203,17 +11485,17 @@
 +        else
 +            ui_pv_r.w = 0;
 +    }
-+    if (!ui_theme_mode) {                       /* v105h: between the round corners */
++    {                                           /* v105h: between the round corners */
 +        int rad = (int)(28 * ui_round_k() + 0.5) + 2;
 +        SDL_Rect reg = { p.x + 3, p.y + rad, p.w - 6, p.h - 2 * rad };
 +
 +        ui_sw_page(UI_SW_PREFS, &reg);
 +    }
-+    if (!ui_theme_mode) {                       /* v103z12 */
++    {                                           /* v103z12 */
 +        ui_pr_fb = NULL;
 +        if (!cfg_solid)
 +            ui_pr_grab(&p);
-+        if (!ui_theme_mode) {                       /* v103r: the header: back, the page name, a line under it */
++        {                                       /* v103r: the header: back, the page name, a line under it */
 +            int bs = FFMIN(40, UI_TITLE_H - 10), tx, room, tpx = ui_pr_tpx;
 +            SDL_Rect back = { p.x + 18, p.y + (UI_TITLE_H - bs) / 2, bs, bs };
 +            const char *tt = ui_pref_head_title(&p), *under = "Preferences";
@@ -11240,7 +11522,7 @@
 +            if (ui_text_width(tt, tpx) <= room)         /* hidden in a narrow window */
 +                ui_label(tx, p.y + UI_PREF_HEAD / 2, tt, tpx, 245, 245, 245, 255);
 +        }
-+        if (!ui_theme_mode) {                   /* v103z14: the accent fill glides to the category that shows */
++        {                                       /* v103z14: the accent fill glides to the category that shows */
 +            static double gx, gw;               /* where it is now: from the pill's left edge, and its width */
 +            SDL_Rect d = ui_cat_dock(&p), to = ui_cat_rect(&p, ui_prefs_cat);
 +
@@ -11278,7 +11560,7 @@
 +                ui_rr_fill(&fill, (int)(10 * ui_round_k() + 0.5));      /* v110ze */
 +            }
 +        }
-+        for (c = 0; c < SC_N && !ui_theme_mode; c++) {      /* v103r: the categories, along the bottom */
++        for (c = 0; c < SC_N; c++) {      /* v103r: the categories, along the bottom */
 +            SDL_Rect r = ui_cat_rect(&p, c), mark;
 +            int on, hot, nud, ix, cy;
 +
@@ -11294,58 +11576,17 @@
 +            nud = ui_nudge(&ui_cat_nud[c & 15], hot, dt) / 2;
 +            mark = r;                               /* v103z13: the fill holds icon and name */
 +            mark.x += nud;
-+            ix = mark.x + (ui_cat_names(&p) ? 16 + UI_CAT_ICON / 2 : mark.w / 2);       /* middle of the icon */
++            ix = mark.x + (ui_cat_names(&p) ? 12 + UI_CAT_ICON / 2 : mark.w / 2);       /* middle of the icon */
 +            cy = mark.y + mark.h / 2;
 +            if (on)
 +                ui_icon(ui_cat_ic[c], ix - UI_CAT_ICON / 2, cy, UI_CAT_ICON, 255, 255, 255, 255);
 +            else
 +                ui_icon(ui_cat_ic[c], ix - UI_CAT_ICON / 2, cy, UI_CAT_ICON, 245, 245, 245, hot ? 255 : 200);
 +            if (ui_cat_names(&p))
-+                ui_label(ix + UI_CAT_ICON / 2 + 11, cy, ui_cat_name[c], UI_CAT_TEXT, 245, 245, 245, on || hot ? 255 : 180);
++                ui_label(ix + UI_CAT_ICON / 2 + 8, cy, ui_cat_name[c], UI_CAT_TEXT, 245, 245, 245, on || hot ? 255 : 180);
 +        }
 +
 +    }
-+    if (ui_theme_mode) {                        /* v103: title and presets */
-+        ui_label(p.x + UI_TH_MG, p.y + 24, "Theme", ui_pr_tpx, 245, 245, 245, 255);
-+        {                                       /* the Backdrops row */
-+            SDL_Rect s = ui_theme_strip(&p);
-+            double max = ui_theme_bd_max(&p);
-+
-+            ui_bd_to = av_clipd(ui_bd_to, 0.0, max);
-+            ui_bd_x += (ui_bd_to - ui_bd_x) * 0.25;         /* glide */
-+            if (fabs(ui_bd_to - ui_bd_x) > 0.5)
-+                ui_prefs_anim = 1;
-+            else
-+                ui_bd_x = ui_bd_to;
-+            ui_label(p.x + UI_TH_MG, p.y + 64, "Backdrops", 16, 245, 245, 245, 180);
-+            SDL_RenderSetClipRect(renderer, &s);
-+            for (i = 0; i < UI_TH_BD; i++) {
-+                SDL_Rect r = ui_theme_bd(&p, i);
-+                int on = ui_bd_val[i] == FFMAX(cfg_backdrop, 1);
-+                int w = ui_pf_in(&r, ui_prefs_mx, ui_prefs_my) && ui_pf_in(&s, ui_prefs_mx, ui_prefs_my) ? 255 : 180;
-+
-+                ui_label_c(r.x + r.w / 2, r.y + r.h / 2, ui_bd_name[i], 15,
-+                           on ? av_clip(cfg_bar_r + 40, 0, 255) : w, on ? av_clip(cfg_bar_g + 40, 0, 255) : w,
-+                           on ? av_clip(cfg_bar_b + 40, 0, 255) : w, 255);
-+            }
-+            SDL_RenderSetClipRect(renderer, NULL);
-+            {                                               /* v107: the Font row */
-+                SDL_Rect fr = { p.x + UI_TH_MG, p.y + UI_TH_FONTY, p.w - 2 * UI_TH_MG, UI_TH_FONTH };
-+                int a = ui_pf_in(&fr, ui_prefs_mx, ui_prefs_my) ? 255 : 180;
-+                char now_name[128];
-+
-+                snprintf(now_name, sizeof(now_name), "%s", cfg_font_family[0] ? cfg_font_family : cfg_font[0] ? "Custom file" : "System font");
-+                ui_fit_text(now_name, 15, fr.w - UI_TH_LBL - 40);
-+                ui_label(fr.x, fr.y + fr.h / 2, "Font", 16, 245, 245, 245, 180);
-+                ui_label(fr.x + UI_TH_LBL + UI_TH_ARW, fr.y + fr.h / 2, now_name, 15, 245, 245, 245, a);
-+                ui_icon(UI_IC_CHEV_R, fr.x + fr.w - 12, fr.y + fr.h / 2, 16, 245, 245, 245, a);
-+            }
-+            if (ui_bd_to > 0.5)                             /* more to the left */
-+                ui_icon(UI_IC_CHEV_L, s.x - UI_TH_ARW / 2, s.y + s.h / 2, 16, 245, 245, 245, 230);
-+            if (ui_bd_to < max - 0.5)                       /* more to the right */
-+                ui_icon(UI_IC_CHEV_R, s.x + s.w + UI_TH_ARW / 2, s.y + s.h / 2, 16, 245, 245, 245, 230);
-+        }
-+    } else
 +    ui_ps_draw(&p);                             /* v90b: the search pill floats over the page: the rows scroll under it */
 +    if (ui_ps_q[0] && n == 0) {                 /* v83: nothing matches */
 +        ui_label_c(view.x + view.w / 2, p.y + UI_PREF_HEAD + 36, "No matching settings", 20, 245, 245, 245, 210);
@@ -11389,7 +11630,7 @@
 +        return 1;                               /* v110ze */
 +    dock = ui_cat_dock(&p);                     /* v103z13 */
 +    if (x >= view.x && x < view.x + view.w && y >= p.y + UI_PREF_HEAD && y < p.y + p.h - 3 &&
-+        (ui_theme_mode ? y < view.y + view.h : !ui_pf_in(&dock, x, y)))     /* v103r, v103z13 */
++        !ui_pf_in(&dock, x, y))     /* v103r, v103z13 */
 +        for (k = 0; k < n; k++)
 +            if (y >= ui_pg_cy(&view, &it[k]) - it[k].h / 2 && y < ui_pg_cy(&view, &it[k]) - it[k].h / 2 + it[k].h) {
 +                if (it[k].cols) {
@@ -11415,36 +11656,11 @@
 +            y < p.y || y >= p.y + p.h) {
 +            ui_cp_blur();
 +            ui_prefs_open = 0;                  /* right-click or a click outside closes it */
-+        } else if (ui_theme_mode && y < p.y + UI_PREF_HEAD) {     /* v103: a preset */
-+            int t;
-+
-+            ui_cp_blur();
-+            if (y >= p.y + UI_TH_FONTY && y < p.y + UI_TH_FONTY + UI_TH_FONTH)
-+                ui_fn_open(1);                  /* v107 */
-+            {
-+                SDL_Rect s = ui_theme_strip(&p);
-+
-+                if (y >= s.y && y < s.y + s.h) {
-+                    if (x < s.x)                                /* the chevrons move two choices along */
-+                        ui_theme_bd_scroll(&p, -2 * UI_TH_BDW);
-+                    else if (x >= s.x + s.w)
-+                        ui_theme_bd_scroll(&p, 2 * UI_TH_BDW);
-+                    else
-+                        for (t = 0; t < UI_TH_BD; t++) {
-+                            SDL_Rect r = ui_theme_bd(&p, t);
-+
-+                            if (ui_pf_in(&r, x, y)) {
-+                                cfg_backdrop = ui_bd_val[t];
-+                                settings_save();
-+                            }
-+                        }
-+                }
-+            }
-+        } else if (!ui_theme_mode && ui_ps_click(&p, x, y)) {
++        } else if (ui_ps_click(&p, x, y)) {
 +            ui_cp_blur();                       /* v83: the search box or its x took the click */
 +            if (ui_ps_focus)
 +                ui_pref_sub = -1;
-+        } else if (!ui_theme_mode && cat < 0 && y < p.y + UI_PREF_HEAD) {  /* v103r: the header: only Back does something */
++        } else if (cat < 0 && y < p.y + UI_PREF_HEAD) {  /* v103r: the header: only Back does something */
 +            int bs = FFMIN(40, UI_TITLE_H - 10);
 +            SDL_Rect back = { p.x + 18, p.y + (UI_TITLE_H - bs) / 2, bs, bs };
 +
@@ -11490,18 +11706,13 @@
 +            ui_cp_blur();
 +            if (ui_pg_bar_rect(&q))
 +                ui_be_mouse(&q, x, y);
-+        } else if (row == UI_ROW_PICKER) {
-+            SDL_Rect q;
-+
-+            if (ui_pg_picker_rect(&q))
-+                ui_cp_mouse(&q, x, y);
-+        } else if (ui_ps_q[0] && !ui_theme_mode && row >= 0 && row != UI_ROW_PICKER && row != UI_ROW_BAR &&
++        } else if (ui_ps_q[0] && row >= 0 && row != UI_ROW_PICKER && row != UI_ROW_BAR &&
 +                   x < view.x + ui_pr_mg + ui_text_width(ui_pref_title(row), ui_pr_px) + 12) {
 +            ui_cp_blur();
 +            ui_pref_jump(row);                  /* v103s: the name of a result: go to the row on its page */
 +        } else {
 +            ui_cp_blur();
-+            if (row >= 0 && row == ui_pref_sub && !ui_theme_mode) {     /* v103r: a choice on its page */
++            if (row >= 0 && row == ui_pref_sub) {     /* v103r: a choice on its page */
 +                int m = (y - (cy - it[k].h / 2)) / FFMAX(UI_PREF_ROW, 1);
 +
 +                ui_pref_choose(row, m);
@@ -11603,13 +11814,9 @@
 +    SDL_GetMouseState(&mx, &my);
 +    if (!ui_pf_in(&G.hue, mx, my))
 +        return 0;
-+    if (cfg_pick_style) {
-+        ui_cp_hue = av_clipd(ui_cp_hue - ay * 6.0, 0.0, 359.99);
-+    } else {                                    /* v103c: the wheel changes brightness */
-+        ui_cp_hsl_sync();
-+        ui_cp_light = av_clipd(ui_cp_light + ay * 0.03, 0.0, 1.0);
-+        ui_cp_hsl_put();
-+    }
++    ui_cp_hsl_sync();                           /* the wheel changes brightness */
++    ui_cp_light = av_clipd(ui_cp_light + ay * 0.03, 0.0, 1.0);
++    ui_cp_hsl_put();
 +    ui_cp_apply();
 +    settings_save();
 +    return 1;
@@ -11816,6 +12023,355 @@
 +    settings_save();
 +}
 +
++static Uint32 ui_cc_page_t = 0;         /* when the page last scrolled */
++
++/* ---- v112: a font row: "Aa" tiles in their own typeface, scrolling sideways. Row 0 = the interface font (Theme), row 1 =
++   the subtitle font. Wheel, drag and the chevrons push it; it glides to a stop ---- */
++#define UI_FR_W 112
++#define UI_FR_H 68
++#define UI_FR_GAP 8
++#define UI_FR_CACHE 64
++
++static int ui_fr_downx, ui_fr_lastx, ui_fr_lastd, ui_fr_moved;
++static Uint32 ui_fr_lastt;
++
++static int ui_fr_count(int k)
++{
++    ui_fn_load();
++    return (k ? 4 : 1) + FFMAX(ui_fn_n, 0);
++}
++
++static SDL_Rect ui_fr_view(const SDL_Rect *r)           /* where the tiles show, in a card */
++{
++    SDL_Rect q = { r->x + 42, r->y + 46, r->w - 84, UI_FR_H };
++
++    return q;
++}
++
++static double ui_fr_max(int k, int vw)
++{
++    return FFMAX(ui_fr_count(k) * (UI_FR_W + UI_FR_GAP) - UI_FR_GAP - vw, 0);
++}
++
++static const char *ui_fr_name(int k, int i)
++{
++    static const char *const sub[4] = { "Player", "Sans", "Serif", "Mono" };
++
++    if (!k)
++        return i ? ui_fn[i - 1].name : "System";
++    return i < 4 ? sub[i] : ui_fn[i - 4].name;
++}
++
++static int ui_fr_on(int k, int i)
++{
++    if (!k)
++        return i ? cfg_font[0] && !strcmp(ui_fn[i - 1].name, cfg_font_family) : !cfg_font[0];
++    return i < 4 ? cfg_sub_font == i : cfg_sub_font == 4 && !strcmp(ui_fn[i - 4].name, cfg_sub_family);
++}
++
++static void ui_fr_file(int k, int i, char *out, size_t size)
++{
++    int keep = cfg_sub_font;
++
++    if (k ? i >= 4 : i >= 1) {
++        snprintf(out, size, "%s", ui_fn[i - (k ? 4 : 1)].file);
++        return;
++    }
++    cfg_sub_font = k ? i : 1;           /* ask for the file of this kind, then put the setting back */
++    snprintf(out, size, "%s", ui_st_font_file());
++    cfg_sub_font = keep;
++}
++
++static void ui_fr_pick(int k, int i)
++{
++    if (i < 0 || i >= ui_fr_count(k))
++        return;
++    if (!k) {
++        if (i)
++            ui_font_apply(ui_fn[i - 1].name, ui_fn[i - 1].file);
++        else
++            ui_font_apply("", "");
++        return;
++    }
++    cfg_sub_font = i < 4 ? i : 4;
++    if (i >= 4)
++        snprintf(cfg_sub_family, sizeof(cfg_sub_family), "%s", ui_fn[i - 4].name);
++    settings_save();
++}
++
++/* the two pictures of a tile, "Aa" and the name, both in the font of the tile. Only a few are made in one frame. */
++typedef struct {
++    char file[512], name[128];
++    SDL_Texture *aa, *nm;
++    SDL_Renderer *made_for;
++    int aw, ah, nw, nh;
++    unsigned used;
++} UiFrTex;
++
++static unsigned ui_fr_tick;
++
++static UiFrTex *ui_fr_tex(const char *file, const char *name, int *budget)
++{
++    static UiFrTex c[UI_FR_CACHE];
++    SDL_Color white = { 255, 255, 255, 255 };
++    int i, old = 0, px;
++
++    for (i = 0; i < UI_FR_CACHE; i++) {
++        if (c[i].made_for == renderer && !strcmp(c[i].file, file) && !strcmp(c[i].name, name)) {
++            c[i].used = ++ui_fr_tick;
++            return &c[i];
++        }
++        if (c[i].used < c[old].used)
++            old = i;
++    }
++    if (*budget <= 0) {
++        ui_prefs_anim = 1;              /* the rest follow in the next frames */
++        return NULL;
++    }
++    (*budget)--;
++    if (c[old].made_for == renderer) {
++        if (c[old].aa)
++            SDL_DestroyTexture(c[old].aa);
++        if (c[old].nm)
++            SDL_DestroyTexture(c[old].nm);
++    }
++    memset(&c[old], 0, sizeof(c[old]));
++    snprintf(c[old].file, sizeof(c[old].file), "%s", file);
++    snprintf(c[old].name, sizeof(c[old].name), "%s", name);
++    c[old].made_for = renderer;
++    c[old].used = ++ui_fr_tick;
++    for (px = 0; px < 2; px++) {
++        TTF_Font *f = TTF_OpenFont(file, px ? 13 : 24);
++        SDL_Surface *sf;
++        char text[136];
++        size_t n;
++        int w = 0;
++
++        snprintf(text, sizeof(text), "%s", px ? name : "Aa");
++        for (n = strlen(text); px && f && !TTF_SizeUTF8(f, text, &w, NULL) && w > UI_FR_W - 14 && n > 1;) {
++            do                                  /* a long name ends in an ellipsis */
++                n--;
++            while (n > 1 && (name[n] & 0xC0) == 0x80);
++            snprintf(text, sizeof(text), "%.*s\xe2\x80\xa6", (int)n, name);
++        }
++        sf = f ? TTF_RenderUTF8_Blended(f, text, white) : NULL;
++
++        if (sf) {
++            SDL_Texture *t = SDL_CreateTextureFromSurface(renderer, sf);
++
++            if (px)
++                c[old].nm = t, c[old].nw = sf->w, c[old].nh = sf->h;
++            else
++                c[old].aa = t, c[old].aw = sf->w, c[old].ah = sf->h;
++            SDL_FreeSurface(sf);
++        }
++        if (f)
++            TTF_CloseFont(f);
++    }
++    return &c[old];
++}
++
++static void ui_fr_blit(SDL_Texture *t, int w, int h, int cx, int cy, int maxw)
++{
++    SDL_Rect src = { 0, 0, FFMIN(w, maxw), h }, dst = { cx - FFMIN(w, maxw) / 2, cy - h / 2, FFMIN(w, maxw), h };
++    int r = 245, g = 245, b = 245;
++
++    ui_ink(&r, &g, &b);
++    SDL_SetTextureColorMod(t, r, g, b);
++    SDL_RenderCopy(renderer, t, &src, &dst);
++}
++
++static void ui_fr_draw(const SDL_Rect *r, int k, int in, double dt)
++{
++    SDL_Rect view = ui_fr_view(r), old, cut;
++    double max = ui_fr_max(k, view.w);
++    int i, n = ui_fr_count(k), budget = 3, rad = (int)(14 * ui_round_k() + 0.5);
++
++    ui_path_icon("M5 6h14M12 6v13", r->x + 14, r->y + 10, 24, 245);
++    ui_label(r->x + 46, r->y + 22, "Font", 17, 245, 245, 245, 255);
++    if (ui_fr[k].show) {                        /* opens at the font that is on */
++        for (i = 0; i < n && !ui_fr_on(k, i); i++)
++            ;
++        if (i < n)
++            ui_fr[k].x = i * (UI_FR_W + UI_FR_GAP) - (view.w - UI_FR_W) / 2;
++        ui_fr[k].show = 0;
++    }
++    if (ui_fr[k].v != 0.0 && ui_fr_drag != k) {
++        double frames = dt * 60.0;
++
++        ui_fr[k].x += ui_fr[k].v * frames;
++        ui_fr[k].v *= pow(0.93, frames);
++        if (fabs(ui_fr[k].v) < 0.4 || ui_fr[k].x <= 0.0 || ui_fr[k].x >= max)
++            ui_fr[k].v = 0.0;
++        ui_prefs_anim = 1;
++    }
++    ui_fr[k].x = av_clipd(ui_fr[k].x, 0.0, max);
++
++    SDL_RenderGetClipRect(renderer, &old);
++    cut = view;
++    if (!old.w || SDL_IntersectRect(&view, &old, &cut)) {
++        SDL_RenderSetClipRect(renderer, &cut);
++        for (i = (int)ui_fr[k].x / (UI_FR_W + UI_FR_GAP); i < n; i++) {
++            SDL_Rect q = { view.x + i * (UI_FR_W + UI_FR_GAP) - (int)(ui_fr[k].x + 0.5), view.y, UI_FR_W, UI_FR_H };
++            int on = ui_fr_on(k, i), hot = in && ui_pf_in(&q, ui_prefs_mx, ui_prefs_my) && ui_pf_in(&view, ui_prefs_mx, ui_prefs_my);
++            char file[512];
++            UiFrTex *t;
++
++            if (q.x >= view.x + view.w)
++                break;
++            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++            if (on)
++                SDL_SetRenderDrawColor(renderer, cfg_bar_r, cfg_bar_g, cfg_bar_b, UI_SEL_A);
++            else
++                SDL_SetRenderDrawColor(renderer, 255, 255, 255, hot ? 40 : 18);
++            ui_rr_fill(&q, rad);
++            if (on)
++                ui_rr_line(&q, rad, 120);
++            ui_fr_file(k, i, file, sizeof(file));
++            t = ui_fr_tex(file, ui_fr_name(k, i), &budget);
++            if (t && t->aa)
++                ui_fr_blit(t->aa, t->aw, t->ah, q.x + q.w / 2, q.y + 25, q.w - 10);
++            if (t && t->nm)
++                ui_fr_blit(t->nm, t->nw, t->nh, q.x + q.w / 2, q.y + 53, q.w - 14);
++        }
++        {                                       /* a shade on the side that has more: over this row only */
++            SDL_Color dark = { 14, 12, 18, 170 };
++            static const int idx[6] = { 0, 1, 2, 1, 3, 2 };
++            int side;
++
++            for (side = 0; side < 2; side++) {
++                SDL_Vertex v[4];
++                int j;
++                float x0 = side ? view.x + view.w - 46 : view.x, x1 = x0 + 46;
++
++                if (side ? ui_fr[k].x > max - 1.0 : ui_fr[k].x < 1.0)
++                    continue;
++                for (j = 0; j < 4; j++) {
++                    v[j].position.x = j & 1 ? x1 : x0;
++                    v[j].position.y = j & 2 ? view.y + view.h : view.y;
++                    v[j].color = dark;
++                    if (((j & 1) != 0) != (side != 0))
++                        v[j].color.a = 0;
++                    v[j].tex_coord.x = v[j].tex_coord.y = 0;
++                }
++                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++                SDL_RenderGeometry(renderer, NULL, v, 4, idx, 6);
++            }
++        }
++        SDL_RenderSetClipRect(renderer, old.w ? &old : NULL);
++    }
++    for (i = 0; i < 2; i++) {                   /* the chevrons */
++        SDL_Rect c = { i ? r->x + r->w - 38 : r->x + 8, view.y, 30, view.h };
++        int can = i ? ui_fr[k].x < max - 1.0 : ui_fr[k].x > 1.0;
++        int hot = can && in && ui_pf_in(&c, ui_prefs_mx, ui_prefs_my);
++
++        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++        if (hot) {
++            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 30);
++            ui_rr_fill(&c, rad);
++        }
++        ui_icon(i ? UI_IC_CHEV_R : UI_IC_CHEV_L, c.x + 7, c.y + c.h / 2, 16, 245, 245, 245, can ? (hot ? 255 : 200) : 60);
++    }
++}
++
++static void ui_fr_push(int k, double d)
++{
++    if (d * ui_fr[k].v < 0)
++        ui_fr[k].v = 0.0;
++    ui_fr[k].v = av_clipd(ui_fr[k].v + d, -80.0, 80.0);
++}
++
++/* a press in a font card */
++static void ui_fr_down(const SDL_Rect *r, int k, int x, int y)
++{
++    SDL_Rect view = ui_fr_view(r);
++
++    if (y < view.y || y >= view.y + view.h)
++        return;
++    if (x < view.x)
++        ui_fr_push(k, -22.0);
++    else if (x >= view.x + view.w)
++        ui_fr_push(k, 22.0);
++    else {
++        ui_fr[k].v = 0.0;
++        ui_fr_drag = k;
++        ui_fr_downx = ui_fr_lastx = x;
++        ui_fr_lastd = ui_fr_moved = 0;
++        ui_fr_lastt = SDL_GetTicks();
++        SDL_CaptureMouse(SDL_TRUE);
++    }
++}
++
++static void ui_fr_motion(int x)
++{
++    int d = ui_fr_lastx - x;
++
++    ui_fr[ui_fr_drag].x += d;
++    ui_fr_lastd = d;
++    ui_fr_lastx = x;
++    ui_fr_lastt = SDL_GetTicks();
++    ui_fr_moved = FFMAX(ui_fr_moved, FFABS(x - ui_fr_downx));
++}
++
++/* the button is let go: a drag flings, a plain click picks the tile (card = that row's card) */
++static void ui_fr_up(const SDL_Rect *r, int x)
++{
++    int k = ui_fr_drag;
++    SDL_Rect view = ui_fr_view(r);
++
++    ui_fr_drag = -1;
++    SDL_CaptureMouse(SDL_FALSE);
++    if (ui_fr_moved > 5) {
++        if (SDL_GetTicks() - ui_fr_lastt < 80)
++            ui_fr_push(k, ui_fr_lastd * 1.6);
++    } else if (x >= view.x && x < view.x + view.w) {
++        int at = (int)(x - view.x + ui_fr[k].x + 0.5);
++
++        if (at % (UI_FR_W + UI_FR_GAP) < UI_FR_W)
++            ui_fr_pick(k, at / (UI_FR_W + UI_FR_GAP));
++    }
++}
++
++/* the card of font row k on the screen */
++static int ui_fr_card(const SDL_Rect *p, int k, SDL_Rect *out)
++{
++    SDL_Rect view = ui_pg_view(p);
++    UiPgItem it[64];
++    int i, n, total;
++
++    if (!ui_cc_on())
++        return 0;
++    n = ui_pg_build(&view, it, 64, &total);
++    for (i = 0; i < n; i++)
++        if (ui_cc[it[i].card].kind == CC_FONTS && ui_cc[it[i].card].row == (k ? 30 : UI_CC_UIFONT)) {
++            *out = ui_card_rect(&view, &it[i]);
++            return 1;
++        }
++    return 0;
++}
++
++/* wheel and two finger swipes over a font row scroll that row. Returns 1 if they did. */
++static int ui_fr_wheel(const SDL_Rect *p, double ax, double ay, Uint32 now)
++{
++    int k, mx, my;
++
++    SDL_GetMouseState(&mx, &my);
++    if (my < p->y + UI_PREF_HEAD || (fabs(ay) >= fabs(ax) && now - ui_cc_page_t < 350))     /* a page that is moving goes on */
++        return 0;
++    for (k = 0; k < 2; k++) {
++        SDL_Rect r, view;
++
++        if (!ui_fr_card(p, k, &r))
++            continue;
++        view = ui_fr_view(&r);
++        if (mx >= r.x && mx < r.x + r.w && my >= view.y && my < view.y + view.h) {
++            ui_fr_push(k, (fabs(ax) > fabs(ay) ? ax : -ay) * 9.0);
++            return 1;
++        }
++    }
++    return 0;
++}
++
 +static SDL_Rect ui_fn_rect(const SDL_Rect *p, int wh)
 +{
 +    SDL_Rect q = *p;
@@ -11891,7 +12447,7 @@
 +
 +    if (row == 0) {                             /* Add folder: the picker takes over */
 +        ui_fn_close();
-+        ui_panel_toggle(ui_theme_mode);
++        ui_panel_toggle(0);
 +        ui_pk_start(5);
 +        return;
 +    }
@@ -12077,7 +12633,6 @@
 +}
 +
 +/* v110zq: the slider card under the cursor takes a vertical scroll. Returns 1 if it did */
-+static Uint32 ui_cc_page_t = 0;         /* when the page last scrolled */
 +
 +static int ui_cc_wheel(const SDL_Rect *p, double ay, Uint32 now)
 +{
@@ -12154,8 +12709,6 @@
 +            is->force_refresh = 1;
 +        return ui_cp_hex_event(ev);
 +    }
-+    if (ui_theme_mode && ev->type == SDL_TEXTINPUT)
-+        return 1;                               /* v103: the Theme panel has no search */
 +    if (ui_pref_sub >= 0 && ev->type == SDL_KEYDOWN &&          /* v103r: Esc or Backspace goes back a page */
 +        (ev->key.keysym.sym == SDLK_ESCAPE || ev->key.keysym.sym == SDLK_BACKSPACE)) {
 +        ui_pref_sub = -1;
@@ -12213,7 +12766,7 @@
 +        } else if (ui_ps_q[0] && sk == SDLK_ESCAPE) {
 +            ui_ps_close();                      /* Esc puts the search away first; the next one closes the panel */
 +            used = 1;
-+        } else if (sk == SDLK_f && (mod & KMOD_CTRL) && !ui_theme_mode) {
++        } else if (sk == SDLK_f && (mod & KMOD_CTRL)) {
 +            ui_ps_focus = 1;
 +            used = 1;
 +        } else if (plain && ((sk >= SDLK_a && sk <= SDLK_z) || (sk >= SDLK_0 && sk <= SDLK_9))) {
@@ -12285,6 +12838,24 @@
 +            is->force_refresh = 1;
 +        return 1;
 +    }
++    if (ev->type == SDL_MOUSEMOTION && ui_fr_drag >= 0) {       /* v112: a font row is dragged */
++        ui_fr_motion(ev->motion.x);
++        ui_wake();
++        if (is)
++            is->force_refresh = 1;
++        return 1;
++    }
++    if (ev->type == SDL_MOUSEBUTTONUP && ui_fr_drag >= 0) {
++        SDL_Rect q;
++
++        if (ui_fr_card(&p, ui_fr_drag, &q))
++            ui_fr_up(&q, ev->button.x);
++        else
++            ui_fr_drag = -1;
++        if (is)
++            is->force_refresh = 1;
++        return 1;
++    }
 +    if (ev->type == SDL_MOUSEMOTION && ui_pref_drag >= 0) {
 +        ui_sl_drag_to(&view, ui_pref_drag, ev->motion.x);
 +        ui_wake();
@@ -12308,18 +12879,22 @@
 +            ay = -ay;
 +            ax = -ax;
 +        }
-+        if (!ui_theme_mode && ui_pref_drag < 0 && !ui_be_drag && ui_sw_wheel(UI_SW_PREFS, &p, ev)) {    /* v105f */
++        if (ui_fr_wheel(&p, ax, ay, ev->wheel.timestamp)) {      /* v112: before the page swipe */
 +            ui_wake();
 +            if (is)
 +                is->force_refresh = 1;
 +            return 1;
 +        }
-+        if (ui_theme_mode && ui_prefs_my >= ui_theme_strip(&p).y && ui_prefs_my < ui_theme_strip(&p).y + 32) {   /* Backdrops */
-+            ui_theme_bd_scroll(&p, fabs(ax) > fabs(ay) ? ax * 52.0 : -ay * 52.0);
-+        } else if (r >= 0 && ui_pref_scrolls(r)) {
++        if (ui_pref_drag < 0 && !ui_be_drag && ui_sw_wheel(UI_SW_PREFS, &p, ev)) {    /* v105f */
++            ui_wake();
++            if (is)
++                is->force_refresh = 1;
++            return 1;
++        }
++        if (ui_th_open && ui_cp_wheel_hue(ay)) {
++            ;                                   /* v112: the wheel on the brightness strip */
++        } else if (!ui_cc_on() && r >= 0 && ui_pref_scrolls(r)) {
 +            ui_sr_scroll(&ui_pref_sr[r], fabs(ax) > fabs(ay) ? ax * 52.0 : -ay * 52.0);     /* sideways, by a swipe or by the wheel */
-+        } else if (r >= 0 && r == UI_ROW_PICKER && ui_cp_wheel_hue(ay)) {
-+            ;                                   /* v96: the wheel on the hue strip turns the hue */
 +        } else if (fabs(ay) > fabs(ax) && ui_cc_wheel(&p, ay, ev->wheel.timestamp)) {
 +            ;                                   /* v110zq: a slider card took it */
 +        } else if (!ui_cc_on() && r >= 0 && ui_pref_slider(r) && ev->wheel.timestamp - ui_cc_page_t >= 350) {      /* v110zt */   /* v96: a slider under the mouse always takes the wheel (the page scrolls anywhere else) */
@@ -12356,7 +12931,7 @@
 +                    is->force_refresh = 1;
 +                return 1;
 +            }
-+        } else if (r >= 0 && ui_pref_scrolls(r) && (k == SDLK_LEFT || k == SDLK_RIGHT)) {
++        } else if (!ui_cc_on() && r >= 0 && ui_pref_scrolls(r) && (k == SDLK_LEFT || k == SDLK_RIGHT)) {
 +            ui_sr_scroll(&ui_pref_sr[r], k == SDLK_RIGHT ? 80.0 : -80.0);
 +            ui_wake();
 +            if (is)
@@ -26849,7 +27424,7 @@
  }
  
  static double get_clock(Clock *c)
-@@ -1456,9 +28062,14 @@
+@@ -1456,9 +28637,14 @@
  /* seek in the stream */
  static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
  {
@@ -26864,7 +27439,7 @@
          is->seek_flags &= ~AVSEEK_FLAG_BYTE;
          if (by_bytes)
              is->seek_flags |= AVSEEK_FLAG_BYTE;
-@@ -1467,6 +28078,20 @@
+@@ -1467,6 +28653,20 @@
      }
  }
  
@@ -26885,7 +27460,7 @@
  /* pause or resume the video */
  static void stream_toggle_pause(VideoState *is)
  {
-@@ -1494,9 +28119,10 @@
+@@ -1494,9 +28694,10 @@
  
  static void update_volume(VideoState *is, int sign, double step)
  {
@@ -26899,7 +27474,7 @@
  }
  
  static void step_to_next_frame(VideoState *is)
-@@ -1581,7 +28207,7 @@
+@@ -1581,7 +28782,7 @@
          if (frame_queue_nb_remaining(&is->pictq) == 0) {
              // nothing to do, no picture to display in the queue
          } else {
@@ -26908,7 +27483,7 @@
              Frame *vp, *lastvp;
  
              /* dequeue the picture */
-@@ -1599,9 +28225,12 @@
+@@ -1599,9 +28800,12 @@
              if (is->paused)
                  goto display;
  
@@ -26922,7 +27497,7 @@
  
              time= av_gettime_relative()/1000000.0;
              if (time < is->frame_timer + delay) {
-@@ -1620,7 +28249,7 @@
+@@ -1620,7 +28824,7 @@
  
              if (frame_queue_nb_remaining(&is->pictq) > 1) {
                  Frame *nextvp = frame_queue_peek_next(&is->pictq);
@@ -26931,7 +27506,7 @@
                  if(!is->step && (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) && time > is->frame_timer + duration){
                      is->frame_drops_late++;
                      frame_queue_next(&is->pictq);
-@@ -1638,10 +28267,10 @@
+@@ -1638,10 +28842,10 @@
                          sp2 = NULL;
  
                      if (sp->serial != is->subtitleq.serial
@@ -26945,7 +27520,7 @@
                              int i;
                              for (i = 0; i < sp->sub.num_rects; i++) {
                                  AVSubtitleRect *sub_rect = sp->sub.rects[i];
-@@ -1757,6 +28386,30 @@
+@@ -1757,6 +28961,30 @@
      return 0;
  }
  
@@ -26976,7 +27551,7 @@
  static int get_video_frame(VideoState *is, AVFrame *frame)
  {
      int got_picture;
-@@ -1772,6 +28425,11 @@
+@@ -1772,6 +29000,11 @@
  
          frame->sample_aspect_ratio = av_guess_sample_aspect_ratio(is->ic, is->video_st, frame);
  
@@ -26988,7 +27563,7 @@
          if (framedrop>0 || (framedrop && get_master_sync_type(is) != AV_SYNC_VIDEO_MASTER)) {
              if (frame->pts != AV_NOPTS_VALUE) {
                  double diff = dpts - get_master_clock(is);
-@@ -2031,6 +28689,7 @@
+@@ -2031,6 +29264,7 @@
      int last_serial = -1;
      int reconfigure;
      int got_frame = 0;
@@ -26996,7 +27571,7 @@
      AVRational tb;
      int ret = 0;
  
-@@ -2041,15 +28700,27 @@
+@@ -2041,15 +29275,27 @@
          if ((got_frame = decoder_decode_frame(&is->auddec, frame, NULL)) < 0)
              goto the_end;
  
@@ -27027,7 +27602,7 @@
  
                  if (reconfigure) {
                      char buf1[1024], buf2[1024];
-@@ -2067,11 +28738,50 @@
+@@ -2067,11 +29313,50 @@
                      is->audio_filter_src.freq           = frame->sample_rate;
                      last_serial                         = is->auddec.pkt_serial;
  
@@ -27081,7 +27656,7 @@
                  goto the_end;
  
              while ((ret = av_buffersink_get_frame_flags(is->out_audio_filter, frame, 0)) >= 0) {
-@@ -2081,6 +28791,12 @@
+@@ -2081,6 +29366,12 @@
                      goto the_end;
  
                  af->pts = (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
@@ -27094,7 +27669,7 @@
                  af->pos = fd ? fd->pkt_pos : -1;
                  af->serial = is->auddec.pkt_serial;
                  af->duration = av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
-@@ -2231,7 +28947,7 @@
+@@ -2231,7 +29522,7 @@
  
          pts = 0;
  
@@ -27103,7 +27678,7 @@
              if (sp->sub.pts != AV_NOPTS_VALUE)
                  pts = sp->sub.pts / (double)AV_TIME_BASE;
              sp->pts = pts;
-@@ -2410,9 +29126,10 @@
+@@ -2410,9 +29701,10 @@
      audio_clock0 = is->audio_clock;
      /* update the audio clock with the pts */
      if (!isnan(af->pts))
@@ -27115,7 +27690,7 @@
      is->audio_clock_serial = af->serial;
  #ifdef DEBUG
      {
-@@ -2430,7 +29147,7 @@
+@@ -2430,7 +29722,7 @@
  static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
  {
      VideoState *is = opaque;
@@ -27124,7 +27699,7 @@
  
      audio_callback_time = av_gettime_relative();
  
-@@ -2442,8 +29159,7 @@
+@@ -2442,8 +29734,7 @@
                 is->audio_buf = NULL;
                 is->audio_buf_size = SDL_AUDIO_MIN_BUFFER_SIZE / is->audio_tgt.frame_size * is->audio_tgt.frame_size;
             } else {
@@ -27134,7 +27709,7 @@
                 is->audio_buf_size = audio_size;
             }
             is->audio_buf_index = 0;
-@@ -2451,12 +29167,24 @@
+@@ -2451,12 +29742,24 @@
          len1 = is->audio_buf_size - is->audio_buf_index;
          if (len1 > len)
              len1 = len;
@@ -27161,7 +27736,7 @@
          }
          len -= len1;
          stream += len1;
-@@ -2465,7 +29193,8 @@
+@@ -2465,7 +29768,8 @@
      is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
      /* Let's assume the audio driver that is used by SDL has two periods. */
      if (!isnan(is->audio_clock)) {
@@ -27171,7 +27746,7 @@
          sync_clock_to_slave(&is->extclk, &is->audclk);
      }
  }
-@@ -2669,7 +29398,8 @@
+@@ -2669,7 +29973,8 @@
          }
          if ((ret = decoder_start(&is->auddec, audio_thread, "audio_decoder", is)) < 0)
              goto out;
@@ -27181,7 +27756,7 @@
          break;
      case AVMEDIA_TYPE_VIDEO:
          is->video_stream = stream_index;
-@@ -2734,6 +29464,48 @@
+@@ -2734,6 +30039,48 @@
  }
  
  /* this thread gets the stream from the disk or the network */
@@ -27230,7 +27805,7 @@
  static int read_thread(void *arg)
  {
      VideoState *is = arg;
-@@ -2849,6 +29621,7 @@
+@@ -2849,6 +30196,7 @@
      }
  
      is->realtime = is_realtime(ic);
@@ -27238,7 +27813,7 @@
  
      if (show_status)
          av_dump_format(ic, 0, is->filename, 0);
-@@ -2946,6 +29719,10 @@
+@@ -2946,6 +30294,10 @@
              int64_t seek_target = is->seek_pos;
              int64_t seek_min    = is->seek_rel > 0 ? seek_target - is->seek_rel + 2: INT64_MIN;
              int64_t seek_max    = is->seek_rel < 0 ? seek_target - is->seek_rel - 2: INT64_MAX;
@@ -27249,7 +27824,7 @@
  // FIXME the +-2 is due to rounding being not done in the correct direction in generation
  //      of the seek_pos/seek_rel variables
  
-@@ -2965,6 +29742,19 @@
+@@ -2965,6 +30317,19 @@
                  } else {
                     set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
                  }
@@ -27269,7 +27844,7 @@
              }
              is->seek_req = 0;
              is->queue_attachments_req = 1;
-@@ -3000,8 +29790,14 @@
+@@ -3000,8 +30365,14 @@
              if (loop != 1 && (!loop || --loop)) {
                  stream_seek(is, start_time != AV_NOPTS_VALUE ? start_time : 0, 0, 0);
              } else if (autoexit) {
@@ -27286,7 +27861,7 @@
              }
          }
          ret = av_read_frame(ic, pkt);
-@@ -3057,6 +29853,11 @@
+@@ -3057,6 +30428,11 @@
      if (ret != 0) {
          SDL_Event event;
  
@@ -27298,7 +27873,7 @@
          event.type = FF_QUIT_EVENT;
          event.user.data1 = is;
          SDL_PushEvent(&event);
-@@ -3065,6 +29866,170 @@
+@@ -3065,6 +30441,170 @@
      return 0;
  }
  
@@ -27469,7 +28044,7 @@
  static VideoState *stream_open(const char *filename,
                                 const AVInputFormat *iformat)
  {
-@@ -3110,9 +30075,18 @@
+@@ -3110,9 +30650,18 @@
      if (startup_volume > 100)
          av_log(NULL, AV_LOG_WARNING, "-volume=%d > 100, setting to 100\n", startup_volume);
      startup_volume = av_clip(startup_volume, 0, 100);
@@ -27490,7 +28065,7 @@
      is->av_sync_type = av_sync_type;
      is->read_tid     = SDL_CreateThread(read_thread, "read_thread", is);
      if (!is->read_tid) {
-@@ -3121,10 +30095,11 @@
+@@ -3121,10 +30670,11 @@
          stream_close(is);
          return NULL;
      }
@@ -27503,7 +28078,7 @@
  {
      AVFormatContext *ic = is->ic;
      int start_index, stream_index;
-@@ -3203,13 +30178,83 @@
+@@ -3203,13 +30753,83 @@
  }
  
  
@@ -27589,7 +28164,7 @@
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +30266,10957 @@
+@@ -3221,24 +30841,10957 @@
      }
  }
  
@@ -30775,7 +31350,7 @@
 +/* v105j: slide to a category that was clicked. 0 = cannot, the caller changes it at once */
 +static av_unused int ui_sw_click(const SDL_Rect *p, int cat)
 +{
-+    if (ui_theme_mode || (ui_sw.phase && !ui_sw.click))     /* not while fingers hold a page */
++    if (ui_sw.phase && !ui_sw.click)     /* not while fingers hold a page */
 +        return 0;
 +    if (ui_sw.phase)
 +        ui_sw_end();                /* another click during a slide: start again from here */
@@ -31066,7 +31641,7 @@
 +        return;
 +    }
 +    if (ui_sw.pg && ui_sw.phase != UI_SW_GRAB &&    /* v105j: the pages are gone, nothing would finish the slide */
-+        (ui_sw.kind == UI_SW_PREFS ? !ui_prefs_open || ui_theme_mode : !ui_pk_open)) {
++        (ui_sw.kind == UI_SW_PREFS ? !ui_prefs_open : !ui_pk_open)) {
 +        ui_sw_end();
 +        return;
 +    }
@@ -37757,7 +38332,7 @@
 +    ui_rc_ed_close();                           /* v108f */
 +    if (ui_rc_on) {
 +        if (ui_prefs_open)
-+            ui_panel_toggle(ui_theme_mode);
++            ui_panel_toggle(0);
 +        ui_menu_open = ui_q_open = ui_info_open = 0;
 +        SDL_ShowCursor(1);
 +        cursor_hidden = 0;
@@ -38550,7 +39125,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +41244,7208 @@
+@@ -3266,6 +41819,7209 @@
  }
  
  /* handle an event sent by the GUI */
@@ -40908,16 +41483,17 @@
 +
 +/* v91: the Preferences window opens over the tab that is shown (the idle screen or a playing one) and closes again. The tiled
 +   view is left first, as the Home button does: it has no menus or panels of its own over it. */
-+static void ui_panel_toggle(int theme)
++static void ui_panel_toggle(int theme)      /* v112: theme = 1 goes to the Theme section, at the top of Preferences */
 +{
 +    VideoState *is = cur_tab->is;
 +
 +    ui_fn_close();                              /* v107 */
-+    if (ui_prefs_open && ui_theme_mode != theme) {      /* v103: from one panel straight to the other */
-+        ui_cp_blur();
++    if (ui_prefs_open && theme && (ui_prefs_cat != SC_APPEARANCE || ui_pref_sub >= 0 || ui_ps_q[0])) {
++        ui_cp_blur();                           /* open somewhere else: go up to Theme */
 +        ui_ps_close();
-+        ui_theme_mode = theme;
-+        ui_pg_off = ui_pg_tgt = 0.0;
++        ui_pref_sub = -1;
++        ui_prefs_cat = SC_APPEARANCE;
++        ui_pg_tgt = 0.0;
 +        ui_prefs_hover = -1;
 +        ui_wake();
 +        if (is)
@@ -40925,7 +41501,7 @@
 +        return;
 +    }
 +    if (!ui_prefs_open) {
-+        ui_theme_mode = theme;
++        ui_prefs_cat = SC_APPEARANCE;           /* the page opens at its top */
 +        ui_menu_open = 0;
 +        ui_menu_hover = -1;
 +        ui_q_open = 0;
@@ -43375,7 +43951,7 @@
 +    if (!cfg_tabs || ui_ntabs < 2 || ui_pk_open)
 +        return;
 +    if (ui_prefs_open)
-+        ui_panel_toggle(ui_theme_mode);
++        ui_panel_toggle(0);
 +    ui_menu_open = ui_q_open = ui_info_open = ui_ctx_open = 0;
 +    ui_rc_on = 0;
 +    memset(ui_tg_an, 0, sizeof(ui_tg_an));
@@ -44508,14 +45084,14 @@
 +
 +    }
 +    ui_icon(UI_IC_GEAR, cx2 - (cfg_tabs ? 1 : 2) * UI_TB_BTN - 8 + ui_bnudge(UI_BN_TB + 4, ui_tb_hover == 4), cy, 16, 245, 245, 245,      /* v91: the Preferences window; lit while it is open */
-+            (ui_tb_hover == 4 || (ui_prefs_open && !ui_theme_mode)) ? 255 : 200);
++            (ui_tb_hover == 4 || (ui_prefs_open && ui_prefs_cat != SC_APPEARANCE)) ? 255 : 200);
 +    ui_icon(UI_IC_RECAP, cx2 - (ui_tb_nbtn() - 1) * UI_TB_BTN - 8 + ui_bnudge(UI_BN_TB + 6, ui_tb_hover == 6), cy, 16, 245, 245, 245,
 +            (ui_tb_hover == 6 || ui_rc_on) ? 255 : 200);
 +    if (cfg_tabs && ui_ntabs > 1)               /* v109: the tab grid, lit while it is open */
 +        ui_icon(UI_IC_GRID, cx2 - 3 * UI_TB_BTN - 8 + ui_bnudge(UI_BN_TB + 7, ui_tb_hover == 7), cy, 16, 245, 245, 245,
 +                (ui_tb_hover == 7 || ui_tg_on) ? 255 : 200);
 +    ui_icon(UI_IC_THEME, cx2 - (cfg_tabs ? 2 : ui_tb_nbtn() - 2) * UI_TB_BTN - 8 + ui_bnudge(UI_BN_TB + 5, ui_tb_hover == 5), cy, 16, 245, 245, 245,
-+            (ui_tb_hover == 5 || (ui_prefs_open && ui_theme_mode)) ? 255 : 200);
++            (ui_tb_hover == 5 || (ui_prefs_open && ui_prefs_cat == SC_APPEARANCE)) ? 255 : 200);
 +    if (!cfg_tabs) {                            /* picture in picture of the whole window (Classic: v95: in the tabs layout each tab has its own) */
 +        int px = cx2 - UI_TB_BTN + ui_bnudge(UI_BN_TB + 3, ui_tb_hover == 3);
 +        SDL_Rect corner;
@@ -45759,7 +46335,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +48454,135 @@
+@@ -3274,86 +49030,135 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -45945,7 +46521,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +48599,86 @@
+@@ -3370,40 +49175,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -46044,7 +46620,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +48715,23 @@
+@@ -3440,9 +49291,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -46068,7 +46644,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +48741,32 @@
+@@ -3452,9 +49317,32 @@
              }
              break;
          case SDL_QUIT:
@@ -46102,7 +46678,7 @@
          default:
              break;
          }
-@@ -3524,17 +48836,70 @@
+@@ -3524,17 +49412,70 @@
      return 0;
  }
  
@@ -46180,7 +46756,7 @@
  
      return 0;
  }
-@@ -3678,13 +49043,7 @@
+@@ -3678,13 +49619,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -46195,7 +46771,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +49059,39 @@
+@@ -3700,13 +49635,39 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -46236,7 +46812,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +49102,158 @@
+@@ -3717,40 +49678,158 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif

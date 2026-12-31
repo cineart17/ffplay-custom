@@ -1,5 +1,21 @@
 # Changelog
 
+## v112
+
+- Preferences has a Theme section, placed first, before Playback. It replaces
+  the Theme drop-down.
+- Theme holds a live preview, the Glass Look switch (moon and sun), one Colour
+  card for the accent, seek bar and volume bar, backdrop tiles, the interface
+  font row and a Reset button.
+- Custom... unfolds a compact colour picker inside the Colour card: Dots or
+  Smooth field, brightness, hex, recent colours and Follow accent.
+- The interface and subtitle fonts are single scrolling rows of "Aa" tiles,
+  moved by wheel, drag or the arrows at the ends.
+- The top bar Theme button opens Preferences at Theme. The Theme card under
+  Window is removed.
+- The glass colour picker and the "Reset colours" button are removed. The Theme
+  Reset button restores the glass colour.
+
 ## v111i
 
 - The subtitle preview is drawn with the same frosted glass as the menus, in the look opposite to the one in use.
