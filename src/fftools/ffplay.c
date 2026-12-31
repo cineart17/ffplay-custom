@@ -1913,10 +1913,9 @@ static int     cfg_fullscreen = 1;          /* 1 = open in the conventional full
 static int     cfg_crisp = 1;               /* v63: not used any more (text is drawn naturally); still read so an old settings file loads */
 static int     cfg_tint = 50;               /* v46: how strong the smoked veil under the glass is, 0 to 100 (50 = as it was) */
 static int     cfg_round = 100;             /* v46: how round the corners are, 0 to 100 (100 = as they were, 0 = square) */
-#define UI_ROUND_MIN 0.3                        /* v111f: the slider's lowest point keeps this share of the full curve */
 static double  ui_round_k(void)
 {
-    return UI_ROUND_MIN + (1.0 - UI_ROUND_MIN) * av_clipd(cfg_round, 0, 100) / 100.0;
+    return 1.0;                                 /* v111h: always fully round */
 }
 /* v111g: squircle corners. A corner follows |x|^N + |y|^N = R^N instead of a circle (N = 2), and starts earlier. */
 #define UI_SQ_N    4.0                          /* 2 = round, 4 = squircle, higher = boxier */
@@ -2121,8 +2120,7 @@ static const Setting settings_table[] = {
     { "glass_tint", ST_INT, &cfg_tint, 50, 0, 100, 0,
       "How strong the smoked veil under the glass is (0 to 100)" },
     { "roundness", ST_INT, &cfg_round, 100, 0, 100, 0,
-      "How round the corners are (0 = slightly rounded, 100 = fully rounded)",
-      "Roundness of corners", SC_APPEARANCE, 10 },
+      "v111h: not used any more (always fully round); still read so an old settings file loads" },
     { "bar_color", ST_ACCENT, NULL, UI_ACCENT_DEF, 0, 0, 0,
       "The accent color (dots, glows and everything that has no color of its own): red green blue (0 to 255 each)",
       "Accent color", SC_COLOURS, 3 },
@@ -10061,54 +10059,21 @@ static int ui_pv_room(const SDL_Rect *view)
            view->h >= 380 ? UI_PV_H + 8 : 0;
 }
 
-/* A piece of the video that is playing (or a plain dark card), with the sample words as they would look */
+/* v111h: the sample words on the opposite frost: a light one under Dark glass, a dark one under Light glass */
 static void ui_pv_draw(const SDL_Rect *r)
 {
     SDL_Rect old, cut;
     VideoState *is = cur_tab->is;
-    SDL_Vertex v[4 * 9 + 1];
-    int idx[4 * 9 * 3], nv = 0, i, k, tw = 0, th = 0, ink = ui_ink_dark;
-    int rad = (int)(14 * ui_round_k() + 0.5);
-    SDL_Texture *t = is ? is->vid_texture : NULL;
-    double u0 = 0.0, v0 = 0.0, uw = 1.0, vh = 1.0;
+    int ink = ui_ink_dark;
 
-    if (t && !SDL_QueryTexture(t, NULL, NULL, &tw, &th) && tw > 0 && th > 0) {
-        double want = (double)r->w / r->h, have = (double)tw / th;
-
-        if (want > have)
-            vh = have / want, v0 = (1.0 - vh) / 2;
-        else
-            uw = want / have, u0 = (1.0 - uw) / 2;
-    } else
-        t = NULL;
-    rad = (int)ui_sq_r(rad, r->w, r->h);        /* v111g */
-    for (k = 0; k < 4; k++) {                   /* a rounded rectangle as a fan from its middle */
-        double cx = k == 0 || k == 3 ? r->x + r->w - rad : r->x + rad, cy = k < 2 ? r->y + r->h - rad : r->y + rad;
-
-        for (i = 0; i <= 8; i++) {
-            double a = (k * 90 + i * 90 / 8.0) * M_PI / 180.0;
-
-            v[++nv].position.x = cx + rad * ui_sq_c(cos(a));
-            v[nv].position.y = cy + rad * ui_sq_c(sin(a));
-        }
-    }
-    v[0].position.x = r->x + r->w / 2.0;
-    v[0].position.y = r->y + r->h / 2.0;
-    for (i = 0; i <= nv; i++) {
-        SDL_Color lit = { 255, 255, 255, 255 }, dark = { 36, 42, 52, 255 };
-
-        v[i].color = t ? lit : dark;
-        v[i].tex_coord.x = u0 + uw * (v[i].position.x - r->x) / r->w;
-        v[i].tex_coord.y = v0 + vh * (v[i].position.y - r->y) / r->h;
-    }
-    for (i = 0; i < nv; i++) {
-        idx[i * 3] = 0;
-        idx[i * 3 + 1] = i + 1;
-        idx[i * 3 + 2] = i + 1 < nv ? i + 2 : 1;
-    }
+    ui_ink_dark = 0;                            /* the colors are drawn as they are */
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_RenderGeometry(renderer, t, v, nv + 1, idx, nv * 3);
-    ui_ink_dark = 0;                            /* the words also show with nothing playing */
+    if (cfg_light)
+        SDL_SetRenderDrawColor(renderer, 30, 33, 40, 255);
+    else
+        SDL_SetRenderDrawColor(renderer, 218, 222, 229, 255);
+    ui_rr_fill(r, 14);
+    ui_grain(r, 14);                            /* the fine grain of frosted glass */
     ui_st_pv = 1;
     cut = *r;
     SDL_RenderGetClipRect(renderer, &old);
@@ -10116,7 +10081,7 @@ static void ui_pv_draw(const SDL_Rect *r)
         cut.w = cut.h = 1;
     SDL_RenderSetClipRect(renderer, &cut);
     ui_st_paint(is, r, "Sample subtitle text");
-    SDL_RenderSetClipRect(renderer, NULL);
+    SDL_RenderSetClipRect(renderer, old.w ? &old : NULL);
     ui_st_pv = 0;
     ui_ink_dark = ink;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);

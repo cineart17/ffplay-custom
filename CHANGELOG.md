@@ -1,5 +1,10 @@
 # Changelog
 
+## v111h
+
+- Corners are always fully round; the Roundness of corners slider is removed.
+- The subtitle preview sits on a frosted background opposite to the glass in use, without the video picture.
+
 ## v111g
 
 - Squircle corners wherever something is rounded: the curve eases into the straight edge.
