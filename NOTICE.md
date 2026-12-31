@@ -29,6 +29,7 @@ options, or other external libraries, the license of the result can change. Chec
 | SDL2 | Window, drawing and audio output | zlib |
 | SDL2_ttf | Drawing text | zlib |
 | libdav1d | AV1 decoding | BSD 2-Clause |
+| Mutagen (optional) | `tools/ffplay-fetch`, reading and writing tags; a separate program, not linked into the player | GPL 2.0 or later |
 | PyGObject and GLib (optional) | `tools/ffplay-mpris`, desktop media controls | LGPL 2.1 or later |
 
 This table is a summary. The license of each project is the one that applies, so check its own repository if you need

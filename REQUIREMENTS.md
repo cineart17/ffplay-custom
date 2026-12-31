@@ -12,14 +12,16 @@ features we added. On Ubuntu or elementary OS, one command installs everything:
 
 | Tool | Package (apt) | What it is for |
 |---|---|---|
-| zenity | `zenity` | The file and folder dialogs (Open, Add to queue). Without it those buttons do nothing. |
-| python3-mutagen | `python3-mutagen` | Optional. Lets `ffplay-fetch` read tags and write details and artwork. |
+| zenity | `zenity` | The system file dialog, used only if the built-in file picker is switched off. |
+| python3-mutagen | `python3-mutagen` | Lets `ffplay-fetch` read tags and write details and artwork. Playback works without it. |
 | python3 and python3-gi | `python3 python3-gi gir1.2-glib-2.0` | The `ffplay-mpris` helper, which shows the player in the desktop's sound menu and answers media keys. Without it everything else still works. |
 | SDL2 and SDL2_ttf | `libsdl2-2.0-0 libsdl2-ttf-2.0-0` | The window, the drawing and the text. |
-| fontconfig and a font | `fontconfig fonts-dejavu-core` | The text font. The player asks fontconfig for your system's sans-serif font and falls back to DejaVu Sans. You can set your own in `~/.config/ffplay-custom/settings.conf`. |
+| fontconfig and a font | `fontconfig fonts-dejavu-core` | The text font. Fontconfig also lists your installed fonts for the Theme section. The player asks it for your system's sans-serif font and falls back to DejaVu Sans. You can set your own in `~/.config/ffplay-custom/settings.conf`. |
 | dav1d | `libdav1d7` | AV1 video, because the build is configured with `--enable-libdav1d`. |
 | udisks2 and gio | `udisks2 libglib2.0-bin` | Mounting and unmounting drives in the file picker. |
 | dbus-send and xdg-open | `dbus-bin xdg-utils` | Show in Files. |
+| CA certificates | `ca-certificates` | Secure connections for the optional online lookups. |
+| polkit | already on a desktop install | Permission to mount drives. See `ffplay-custom-allow-mounting`. |
 | lsblk | `util-linux` (already installed) | Listing drives. |
 | A sound server | PipeWire or PulseAudio (already on a desktop install) | Sound. The crossfade plays two streams at once, which these allow. |
 | A D-Bus session | already on a desktop install | Only for the media controls. |

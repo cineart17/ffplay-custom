@@ -32116,7 +32116,7 @@ static void ui_apl_draw(void)
 #define UI_PK_TILE_W 136
 #define UI_PK_TILE_H 128
 #define UI_PK_TROW  30
-#define UI_PK_MAXX  2000        /* v110zu: room for three kinds in four sections */
+#define UI_PK_MAXX  3200        /* v112g: room for four kinds in four sections */
 
 typedef struct {
     char *name;
@@ -32124,6 +32124,7 @@ typedef struct {
     int dir, sel, ord, count, sect;             /* ord: order in which a file was ticked (v52); count: items in a folder (-1 = not counted yet); sect: 0 here, 1 below, 2 above, 3 elsewhere */
     int64_t size;
     time_t mtime;
+    int media;                                  /* v112g: a folder in a search: 0 = not looked at, 1 = holds media, -1 = none */
 } UiPkEnt;
 
 typedef struct {
@@ -32192,7 +32193,7 @@ static const char *ui_pk_loc_now(void)          /* where the picker is: a folder
 
 static void ui_pk_close(VideoState *is);
 
-/* v110zu: the order of search results: (folders, only when one is being chosen,) videos, songs, subtitles */
+/* v110zu: the order of search results: videos, songs, subtitles, then folders (v112g). Folders lead when one is being chosen */
 enum { UI_PK_R_DIR, UI_PK_R_VIDEO, UI_PK_R_AUDIO, UI_PK_R_SUB, UI_PK_R_OTHER, UI_PK_NRANK };
 
 static int ui_pk_media_kind(const char *name, int isdir)
@@ -32222,7 +32223,7 @@ static int ui_pk_hit(const char *name, int isdir)       /* v110zu: may this be a
     if (ui_pk_mode == 5)                        /* a folder is being chosen for ReCap */
         return isdir || ui_pk_all || ui_pk_has_ext(name);
     if (isdir)
-        return 0;
+        return ui_pk_mode < 3;                  /* v112g: if it holds media: ui_pk_dir_media() */
     if (ui_pk_mode >= 3)                        /* a subtitle or lyrics file is being chosen */
         return ui_pk_has_ext(name);
     return rank != UI_PK_R_OTHER;
@@ -32456,12 +32457,43 @@ static void ui_pk_row_add(int kind, int idx)
 
 static const char * const ui_pk_sect_name[4] = { "In this folder", "Below this folder", "Above this folder", "Elsewhere" };
 
+/* v112g: does this folder itself hold a video or a song? Those are what "Play folder" plays, so folders inside it do not count */
+static int ui_pk_dir_media(const char *path, const char *name)
+{
+    char full[PATH_MAX + 600];
+    struct dirent *de;
+    struct stat st;
+    DIR *d;
+    int found = 0;
+
+    if (ui_tv_junk_dir(name) || !(d = opendir(path)))
+        return 0;
+    while (!found && (de = readdir(d))) {
+        if (de->d_name[0] == '.' || de->d_type == DT_DIR || !is_media_file(de->d_name))
+            continue;
+        snprintf(full, sizeof(full), "%s/%s", path, de->d_name);
+        found = stat(full, &st) == 0 && S_ISREG(st.st_mode) &&
+                ui_tv_media_ok(full, strrchr(de->d_name, '.') + 1, st.st_size);
+    }
+    closedir(d);
+    return found;
+}
+
 static int ui_pk_listed_hit(const UiPkEnt *e)   /* v110zu: does this listed entry match the search? */
 {
     const char *dot = strrchr(e->name, '.');
 
     if (!av_stristr(e->name, ui_pk_filter) || !ui_pk_hit(e->name, e->dir))
         return 0;
+    if (e->dir && ui_pk_mode < 3) {             /* v112g: looked at once, then remembered */
+        if (!e->media) {
+            char path[PATH_MAX + 300];
+
+            ui_pk_path_of(e, path, sizeof(path));
+            ((UiPkEnt *)e)->media = ui_pk_dir_media(path, e->name) ? 1 : -1;
+        }
+        return e->media > 0;
+    }
     if (!e->dir && dot && (!av_strcasecmp(dot, ".ts") || !av_strcasecmp(dot, ".m2ts"))) {      /* program code is no video */
         char path[PATH_MAX + 300];
 
@@ -32477,7 +32509,11 @@ static void ui_pk_rebuild(void)
 {
     char keep[PATH_MAX + 300];
     UiPkEnt *ce = ui_pk_touched ? ui_pk_cur_ent() : NULL;
-    int keep_sect = -1, i, s, rk, c[4] = { 0, 0, 0, 0 }, searching = ui_pk_filter[0] != 0;
+    int keep_sect = -1, i, s, k, rk, c[4] = { 0, 0, 0, 0 }, searching = ui_pk_filter[0] != 0;
+    static const int order[2][UI_PK_NRANK] = {  /* v112g: [1] = a folder is being chosen for listening activity */
+        { UI_PK_R_VIDEO, UI_PK_R_AUDIO, UI_PK_R_SUB, UI_PK_R_OTHER, UI_PK_R_DIR },
+        { UI_PK_R_DIR, UI_PK_R_VIDEO, UI_PK_R_AUDIO, UI_PK_R_SUB, UI_PK_R_OTHER },
+    };
 
     keep[0] = 0;
     if (ce) {
@@ -32502,7 +32538,8 @@ static void ui_pk_rebuild(void)
                     ui_pk_row_add(0, i);
             continue;
         }
-        for (rk = 0; rk < UI_PK_NRANK; rk++) {  /* v110zu */
+        for (k = 0; k < UI_PK_NRANK; k++) {     /* v110zu */
+            rk = order[ui_pk_mode == 5][k];
             if (s == 0)
                 for (i = 0; i < ui_pk_n; i++)
                     if (ui_pk_media_kind(ui_pk_e[i].name, ui_pk_e[i].dir) == rk && ui_pk_listed_hit(&ui_pk_e[i]))
@@ -34624,6 +34661,9 @@ static int ui_pk_scan_dir(int q, const UiPkJob *job)
         if (here && (rank != UI_PK_R_SUB || ui_pk_all || ui_pk_mode >= 3))
             continue;
         if (ui_pk_xc[sect][rank] >= ui_pk_xmax[sect] || ui_pk_nx >= UI_PK_MAXX || ui_pk_dup(job->path, de->d_name))
+            continue;
+        if (isdir && ui_pk_mode < 3 &&          /* v112g: not the open folder, and only one that holds media */
+            (!strcmp(full, ui_pk_dir) || !ui_pk_dir_media(full, de->d_name)))
             continue;
         if (stat(full, &st) == 0 &&                     /* v110zu: a .ts file of program code is no video */
             (isdir || rank == UI_PK_R_SUB || rank == UI_PK_R_OTHER ||

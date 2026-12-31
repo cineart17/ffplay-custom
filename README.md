@@ -17,7 +17,7 @@ ffplay-custom started as a simple question: *what if ffplay, the tiny player tha
 player?*
 
 It is still ffplay underneath, so it plays almost anything FFmpeg can decode. On top of that it now has browser-style tabs, a
-queue you can see and rearrange, its own file picker, a mini window you can park in a corner, and a Theme panel to make it
+queue you can see and rearrange, its own file picker, a mini window you can park in a corner, and a Theme section to make it
 yours.
 
 It is a personal project that keeps growing, so you may meet a rough edge now and then. If you do, please
@@ -42,19 +42,20 @@ playing item with a strip of small tiles below it. Removed something by mistake?
 **A ten-band equaliser.** 31 Hz to 16 kHz with a live response curve, and presets from Pop and Rock to Jazz, Classical and
 Acoustic. Hold `Ctrl` to move neighbouring bands together. **Normalize volume** keeps songs at a similar loudness.
 
-**ReCap.** `Ctrl+R` shows your week, month, year or all time: top songs and artists, charts, a listening clock, streaks,
-badges and forgotten favourites. Play your ReCap or save it as a playlist. The history stays on your computer, and you can
+**Listening activity.** `Ctrl+R` shows your week, month, year or all time: top songs and artists, charts, a listening clock,
+streaks, badges, your Favourites and forgotten favourites. Play your ReCap or save it as a playlist. The history stays on your computer, and you can
 switch it off or clear it in Preferences.
 
 **Made for music.** Cover art, a waveform of the whole track, lyrics from the file or a `.lrc` (click a timed line to jump
-there), crossfade and a sleep timer.
+there), a heart for your favourites, crossfade and a sleep timer.
+The **i** button on the artwork looks up and edits a song's details and cover.
 
 **Video and subtitles.** Text subtitles from the video or a file, with your choice of font, size, colour, position and delay.
 
 **Picture in picture.** Send a tab to its own small window that stays on top, with its own seek bar, volume and mute.
 
-**A proper file picker.** Grid or list view, sorting, folders that expand in place, search by typing, playlists, and your
-other drives.
+**A proper file picker.** Grid or list view, sorting, folders that expand in place, playlists and your other drives. Just type to
+search: videos, songs, subtitle files and then folders that hold media, in this folder, below it, above it and elsewhere.
 
 **Handy things you stop noticing.**
 - Playback speed from 0.5x to 3x, with the pitch kept natural
@@ -63,8 +64,9 @@ other drives.
 - Desktop media keys and the sound menu, through a small helper (MPRIS)
 - Standard text editing, a Recent list and a control bar you can rearrange
 
-**Yours to style.** The Theme panel has Glass or Solid looks, a live colour picker, animated backdrops, your installed fonts,
-and adjustable roundness and tint. Preferences is a searchable settings page.
+**Yours to style.** Theme, in Preferences, has Dark or Light frosted glass, colours for the accent, seek bar and volume bar
+with a colour picker, animated backdrops and your installed fonts, all beside a live preview. Preferences is one searchable
+page of cards.
 
 Every change, version by version, is in the [CHANGELOG](CHANGELOG.md).
 
@@ -216,7 +218,7 @@ Archive. Your audio is never uploaded. It needs `python3-mutagen`.
 | Drag a file onto the window | Play it, or add it to the queue (your choice in Preferences) |
 
 The tab keys work in the Tabs layout. If you prefer one plain window, switch to the **Classic** layout in
-*Preferences > General*.
+*Preferences > Window*.
 
 ## Where it keeps things
 
@@ -229,17 +231,21 @@ The tab keys work in the Tabs layout. If you prefer one plain window, switch to 
 | Resume positions, lyric and subtitle timing | `~/.config/ffplay-custom/resume.conf`, `timing.conf` |
 | Volume and picture in picture position | `~/.config/ffplay-custom/volume`, `miniplayer.conf` |
 | ReCap history, edits and thumbnails | `~/.config/ffplay-custom/recap*` |
+| Favourites | `~/.config/ffplay-custom/favorites.txt` |
 | Cover art cache | `~/.cache/ffplay-custom/` |
 | A log you can attach to a bug report | `~/.cache/ffplay-custom/log.txt` |
 
-These files are stored on your computer (see above for what `ffplay-fetch` sends when you run it). **Preferences > General > Privacy** has switches and Clear buttons for your history.
+These files are stored on your computer (see above for what `ffplay-fetch` sends when you run it). **Preferences > Privacy** has switches and Clear buttons for your history.
 
 ## Something not working?
 
-- **Open file / Open folder does nothing.** Run `./scripts/install-deps.sh` again, because `zenity` or a font may be missing.
+- **Text or the system file dialog is missing.** Run `./scripts/install-deps.sh` again, because a font or `zenity` may be
+  missing.
 - **No media keys or sound-menu entry.** The helper needs `python3-gi`. `./scripts/install-deps.sh` installs it.
 - **AV1 videos do not play.** Make sure `libdav1d7` is installed. The same script covers it.
-- **Drives don't mount, or Show in Files does nothing.** Run `./scripts/install-deps.sh` again.
+- **Drives don't mount, or Show in Files does nothing.** Run `./scripts/install-deps.sh` again. If the picker says mounting
+  is *not permitted* (Lord OS, for one), run `ffplay-custom-allow-mounting` once, as your normal user. It lets your user mount
+  drives, internal ones included, without a password. Add `--remove` to undo it.
 - **A held swipe lets go when your fingers pause.** The player can only tell your fingers are still down if it may read the
   touchpad. This optional udev rule allows that. It also lets any program you run read the touchpad, so skip it if you
   would rather not:

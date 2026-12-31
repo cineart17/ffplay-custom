@@ -1,5 +1,11 @@
 # Changelog
 
+## v112g
+
+- File picker search lists folders again, after videos, songs and subtitle
+  files in every section (open folder, below, above and elsewhere).
+- Only folders that directly hold a video or a song are listed.
+
 ## v112f
 
 - `ffplay-custom-allow-mounting` is installed by `install.sh`, the `.deb` and

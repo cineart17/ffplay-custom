@@ -28212,7 +28212,7 @@
  {
      int next = is->show_mode;
      do {
-@@ -3221,24 +30889,10968 @@
+@@ -3221,24 +30889,11008 @@
      }
  }
  
@@ -29443,7 +29443,7 @@
 +#define UI_PK_TILE_W 136
 +#define UI_PK_TILE_H 128
 +#define UI_PK_TROW  30
-+#define UI_PK_MAXX  2000        /* v110zu: room for three kinds in four sections */
++#define UI_PK_MAXX  3200        /* v112g: room for four kinds in four sections */
 +
 +typedef struct {
 +    char *name;
@@ -29451,6 +29451,7 @@
 +    int dir, sel, ord, count, sect;             /* ord: order in which a file was ticked (v52); count: items in a folder (-1 = not counted yet); sect: 0 here, 1 below, 2 above, 3 elsewhere */
 +    int64_t size;
 +    time_t mtime;
++    int media;                                  /* v112g: a folder in a search: 0 = not looked at, 1 = holds media, -1 = none */
 +} UiPkEnt;
 +
 +typedef struct {
@@ -29519,7 +29520,7 @@
 +
 +static void ui_pk_close(VideoState *is);
 +
-+/* v110zu: the order of search results: (folders, only when one is being chosen,) videos, songs, subtitles */
++/* v110zu: the order of search results: videos, songs, subtitles, then folders (v112g). Folders lead when one is being chosen */
 +enum { UI_PK_R_DIR, UI_PK_R_VIDEO, UI_PK_R_AUDIO, UI_PK_R_SUB, UI_PK_R_OTHER, UI_PK_NRANK };
 +
 +static int ui_pk_media_kind(const char *name, int isdir)
@@ -29549,7 +29550,7 @@
 +    if (ui_pk_mode == 5)                        /* a folder is being chosen for ReCap */
 +        return isdir || ui_pk_all || ui_pk_has_ext(name);
 +    if (isdir)
-+        return 0;
++        return ui_pk_mode < 3;                  /* v112g: if it holds media: ui_pk_dir_media() */
 +    if (ui_pk_mode >= 3)                        /* a subtitle or lyrics file is being chosen */
 +        return ui_pk_has_ext(name);
 +    return rank != UI_PK_R_OTHER;
@@ -29783,12 +29784,43 @@
 +
 +static const char * const ui_pk_sect_name[4] = { "In this folder", "Below this folder", "Above this folder", "Elsewhere" };
 +
++/* v112g: does this folder itself hold a video or a song? Those are what "Play folder" plays, so folders inside it do not count */
++static int ui_pk_dir_media(const char *path, const char *name)
++{
++    char full[PATH_MAX + 600];
++    struct dirent *de;
++    struct stat st;
++    DIR *d;
++    int found = 0;
++
++    if (ui_tv_junk_dir(name) || !(d = opendir(path)))
++        return 0;
++    while (!found && (de = readdir(d))) {
++        if (de->d_name[0] == '.' || de->d_type == DT_DIR || !is_media_file(de->d_name))
++            continue;
++        snprintf(full, sizeof(full), "%s/%s", path, de->d_name);
++        found = stat(full, &st) == 0 && S_ISREG(st.st_mode) &&
++                ui_tv_media_ok(full, strrchr(de->d_name, '.') + 1, st.st_size);
++    }
++    closedir(d);
++    return found;
++}
++
 +static int ui_pk_listed_hit(const UiPkEnt *e)   /* v110zu: does this listed entry match the search? */
 +{
 +    const char *dot = strrchr(e->name, '.');
 +
 +    if (!av_stristr(e->name, ui_pk_filter) || !ui_pk_hit(e->name, e->dir))
 +        return 0;
++    if (e->dir && ui_pk_mode < 3) {             /* v112g: looked at once, then remembered */
++        if (!e->media) {
++            char path[PATH_MAX + 300];
++
++            ui_pk_path_of(e, path, sizeof(path));
++            ((UiPkEnt *)e)->media = ui_pk_dir_media(path, e->name) ? 1 : -1;
++        }
++        return e->media > 0;
++    }
 +    if (!e->dir && dot && (!av_strcasecmp(dot, ".ts") || !av_strcasecmp(dot, ".m2ts"))) {      /* program code is no video */
 +        char path[PATH_MAX + 300];
 +
@@ -29804,7 +29836,11 @@
 +{
 +    char keep[PATH_MAX + 300];
 +    UiPkEnt *ce = ui_pk_touched ? ui_pk_cur_ent() : NULL;
-+    int keep_sect = -1, i, s, rk, c[4] = { 0, 0, 0, 0 }, searching = ui_pk_filter[0] != 0;
++    int keep_sect = -1, i, s, k, rk, c[4] = { 0, 0, 0, 0 }, searching = ui_pk_filter[0] != 0;
++    static const int order[2][UI_PK_NRANK] = {  /* v112g: [1] = a folder is being chosen for listening activity */
++        { UI_PK_R_VIDEO, UI_PK_R_AUDIO, UI_PK_R_SUB, UI_PK_R_OTHER, UI_PK_R_DIR },
++        { UI_PK_R_DIR, UI_PK_R_VIDEO, UI_PK_R_AUDIO, UI_PK_R_SUB, UI_PK_R_OTHER },
++    };
 +
 +    keep[0] = 0;
 +    if (ce) {
@@ -29829,7 +29865,8 @@
 +                    ui_pk_row_add(0, i);
 +            continue;
 +        }
-+        for (rk = 0; rk < UI_PK_NRANK; rk++) {  /* v110zu */
++        for (k = 0; k < UI_PK_NRANK; k++) {     /* v110zu */
++            rk = order[ui_pk_mode == 5][k];
 +            if (s == 0)
 +                for (i = 0; i < ui_pk_n; i++)
 +                    if (ui_pk_media_kind(ui_pk_e[i].name, ui_pk_e[i].dir) == rk && ui_pk_listed_hit(&ui_pk_e[i]))
@@ -31951,6 +31988,9 @@
 +        if (here && (rank != UI_PK_R_SUB || ui_pk_all || ui_pk_mode >= 3))
 +            continue;
 +        if (ui_pk_xc[sect][rank] >= ui_pk_xmax[sect] || ui_pk_nx >= UI_PK_MAXX || ui_pk_dup(job->path, de->d_name))
++            continue;
++        if (isdir && ui_pk_mode < 3 &&          /* v112g: not the open folder, and only one that holds media */
++            (!strcmp(full, ui_pk_dir) || !ui_pk_dir_media(full, de->d_name)))
 +            continue;
 +        if (stat(full, &st) == 0 &&                     /* v110zu: a .ts file of program code is no video */
 +            (isdir || rank == UI_PK_R_SUB || rank == UI_PK_R_OTHER ||
@@ -39184,7 +39224,7 @@
  {
      int64_t pos = get_master_clock(is) * AV_TIME_BASE;
      int i;
-@@ -3266,6 +41878,7209 @@
+@@ -3266,6 +41918,7209 @@
  }
  
  /* handle an event sent by the GUI */
@@ -46394,7 +46434,7 @@
  static void event_loop(VideoState *cur_stream)
  {
      SDL_Event event;
-@@ -3274,86 +49089,135 @@
+@@ -3274,86 +49129,135 @@
      for (;;) {
          double x;
          refresh_loop_wait_event(cur_stream, &event);
@@ -46580,7 +46620,7 @@
              do_seek:
                      if (seek_by_bytes) {
                          pos = -1;
-@@ -3370,40 +49234,86 @@
+@@ -3370,40 +49274,86 @@
                          pos += incr;
                          stream_seek(cur_stream, pos, incr, 1);
                      } else {
@@ -46679,7 +46719,7 @@
              if (event.type == SDL_MOUSEBUTTONDOWN) {
                  if (event.button.button != SDL_BUTTON_RIGHT)
                      break;
-@@ -3440,9 +49350,23 @@
+@@ -3440,9 +49390,23 @@
              break;
          case SDL_WINDOWEVENT:
              switch (event.window.event) {
@@ -46703,7 +46743,7 @@
                      if (cur_stream->vis_texture) {
                          SDL_DestroyTexture(cur_stream->vis_texture);
                          cur_stream->vis_texture = NULL;
-@@ -3452,9 +49376,32 @@
+@@ -3452,9 +49416,32 @@
              }
              break;
          case SDL_QUIT:
@@ -46737,7 +46777,7 @@
          default:
              break;
          }
-@@ -3524,17 +49471,70 @@
+@@ -3524,17 +49511,70 @@
      return 0;
  }
  
@@ -46815,7 +46855,7 @@
  
      return 0;
  }
-@@ -3678,13 +49678,7 @@
+@@ -3678,13 +49718,7 @@
      if (ret < 0)
          exit(ret == AVERROR_EXIT ? 0 : 1);
  
@@ -46830,7 +46870,7 @@
  
      if (display_disable) {
          video_disable = 1;
-@@ -3700,13 +49694,39 @@
+@@ -3700,13 +49734,39 @@
      }
      if (display_disable)
          flags &= ~SDL_INIT_VIDEO;
@@ -46871,7 +46911,7 @@
      SDL_EventState(SDL_USEREVENT, SDL_IGNORE);
  
      if (!display_disable) {
-@@ -3717,40 +49737,158 @@
+@@ -3717,40 +49777,158 @@
  #else
              av_log(NULL, AV_LOG_WARNING, "Your SDL version doesn't support SDL_WINDOW_ALWAYS_ON_TOP. Feature will be inactive.\n");
  #endif
