@@ -1,5 +1,9 @@
 # Changelog
 
+## v111f
+
+- Roundness: the lowest setting is now gently rounded ("Subtle") instead of sharp. 100% is unchanged.
+
 ## v111e
 
 - "Details and artwork": the covers found online are a strip that scrolls and drags smoothly, instead of arrow buttons.

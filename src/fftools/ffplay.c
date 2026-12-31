@@ -1913,9 +1913,10 @@ static int     cfg_fullscreen = 1;          /* 1 = open in the conventional full
 static int     cfg_crisp = 1;               /* v63: not used any more (text is drawn naturally); still read so an old settings file loads */
 static int     cfg_tint = 50;               /* v46: how strong the smoked veil under the glass is, 0 to 100 (50 = as it was) */
 static int     cfg_round = 100;             /* v46: how round the corners are, 0 to 100 (100 = as they were, 0 = square) */
+#define UI_ROUND_MIN 0.3                        /* v111f: the slider's lowest point keeps this share of the full curve */
 static double  ui_round_k(void)
 {
-    return av_clipd(cfg_round, 0, 100) / 100.0;
+    return UI_ROUND_MIN + (1.0 - UI_ROUND_MIN) * av_clipd(cfg_round, 0, 100) / 100.0;
 }
 static int     cfg_tv_size = 2;             /* v79: three sizes of the List view tiles: 2 = large (the smallest), 3 = larger, 4 = largest */
 static int     cfg_tv_list = 0;             /* v74: the small tiles: 0 = Grid view (rows that scroll sideways), 1 = List view (scrolls up and down) */
@@ -2103,7 +2104,7 @@ static const Setting settings_table[] = {
     { "glass_tint", ST_INT, &cfg_tint, 50, 0, 100, 0,
       "How strong the smoked veil under the glass is (0 to 100)" },
     { "roundness", ST_INT, &cfg_round, 100, 0, 100, 0,
-      "How round the corners are (0 = square, 100 = as before)",
+      "How round the corners are (0 = slightly rounded, 100 = fully rounded)",
       "Roundness of corners", SC_APPEARANCE, 10 },
     { "bar_color", ST_ACCENT, NULL, UI_ACCENT_DEF, 0, 0, 0,
       "The accent color (dots, glows and everything that has no color of its own): red green blue (0 to 255 each)",
@@ -8438,7 +8439,7 @@ static void ui_sl_text(int r, char *out, size_t size)
         if (cfg_round)
             snprintf(out, size, "%d%%", cfg_round);
         else
-            snprintf(out, size, "Square");
+            snprintf(out, size, "Subtle");
         break;
     }
 }
