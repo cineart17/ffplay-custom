@@ -1,5 +1,11 @@
 # Changelog
 
+## v111g
+
+- Squircle corners wherever something is rounded: the curve eases into the straight edge.
+- Covers menus, panels, cards, pills, sliders, tab headers, search boxes, outlines, frosted glass and grain.
+- Tiles, covers, the artwork, the drawn music-note tile and the subtitle preview use the same shape.
+
 ## v111f
 
 - Roundness: the lowest setting is now gently rounded ("Subtle") instead of sharp. 100% is unchanged.

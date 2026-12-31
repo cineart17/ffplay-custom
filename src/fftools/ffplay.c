@@ -1918,6 +1918,23 @@ static double  ui_round_k(void)
 {
     return UI_ROUND_MIN + (1.0 - UI_ROUND_MIN) * av_clipd(cfg_round, 0, 100) / 100.0;
 }
+/* v111g: squircle corners. A corner follows |x|^N + |y|^N = R^N instead of a circle (N = 2), and starts earlier. */
+#define UI_SQ_N    4.0                          /* 2 = round, 4 = squircle, higher = boxier */
+#define UI_SQ_GROW 1.7                          /* how much further along the edges the curve starts */
+static double ui_sq_r(double r, double w, double h)     /* the curve's size, never past the middle */
+{
+    return FFMAX(FFMIN(r * UI_SQ_GROW, FFMIN(w, h) / 2.0), 0.0);
+}
+static double ui_sq_c(double c)                 /* a circle's cos or sin, turned into the squircle's */
+{
+    return copysign(pow(fabs(c), 2.0 / UI_SQ_N), c);
+}
+static double ui_sq_inset(double e, double r)   /* how far in the edge is, e pixels from the top or bottom */
+{
+    if (e >= r || r <= 0.0)
+        return 0.0;
+    return r - r * pow(1.0 - pow((r - e) / r, UI_SQ_N), 1.0 / UI_SQ_N);
+}
 static int     cfg_tv_size = 2;             /* v79: three sizes of the List view tiles: 2 = large (the smallest), 3 = larger, 4 = largest */
 static int     cfg_tv_list = 0;             /* v74: the small tiles: 0 = Grid view (rows that scroll sideways), 1 = List view (scrolls up and down) */
 static int     cfg_pk_grid = 0, cfg_pk_sort = 0, cfg_pk_desc = 0, cfg_pk_thumbs = 1;      /* picker view and order; all of them are saved between runs */
@@ -3250,7 +3267,7 @@ static void ui_text(int x, int y, const char *s)
    when the shape is tiny or square, or the blend mode is not the plain "blend" one (the fade needs it). */
 static int ui_aa_round(const SDL_Rect *t, double rad, double pw)
 {
-    enum { SEG = 12 };                          /* most points on one corner */
+    enum { SEG = 22 };                          /* most points on one corner */
     SDL_Vertex v[1 + 2 * 4 * (SEG + 1)];
     int idx[4 * (SEG + 1) * 9];
     SDL_BlendMode bm;
@@ -3266,7 +3283,8 @@ static int ui_aa_round(const SDL_Rect *t, double rad, double pw)
     SDL_GetRenderDrawColor(renderer, &cr, &cg, &cb, &ca);
     if (ca == 0)
         return 1;                               /* invisible: nothing to draw */
-    rad = FFMIN(rad, FFMIN(t->w, t->h) / 2.0);
+    rad = ui_sq_r(rad, t->w, t->h);             /* v111g */
+    (void)pw;
     seg = av_clip((int)(rad * 0.9) + 2, 3, SEG);
     np = 4 * (seg + 1);                         /* points on one outline */
     cx[0] = cx[3] = t->x + rad;
@@ -3283,7 +3301,7 @@ static int ui_aa_round(const SDL_Rect *t, double rad, double pw)
     for (c = 0; c < 4; c++)
         for (i = 0; i <= seg; i++, n++) {
             double ph = i * (M_PI / 2) / seg;
-            double u = pow(cos(ph), 2.0 / pw), w = pow(sin(ph), 2.0 / pw);     /* a quarter of the curve, 1 to 0 and 0 to 1 */
+            double u = ui_sq_c(cos(ph)), w = ui_sq_c(sin(ph));     /* a quarter of the curve, 1 to 0 and 0 to 1 */
             double dx, dy;
             int k;
 
@@ -3326,7 +3344,7 @@ static void ui_pill(const SDL_Rect *t)
         return;
     for (row = 0; row < t->h; row++) {
         double e = FFMIN(row + 0.5, t->h - row - 0.5);    /* row center to the nearest top or bottom edge */
-        int inset = e < rad ? (int)(rad - sqrt(rad * rad - (rad - e) * (rad - e)) + 0.5) : 0;
+        int inset = (int)(ui_sq_inset(e, ui_sq_r(rad, t->w, t->h)) + 0.5);
         SDL_Rect line = { t->x + inset, t->y + row, t->w - 2 * inset, 1 };
 
         if (line.w > 0)
@@ -6308,7 +6326,7 @@ static int ui_rr_inset(int row, int h, int r)
         dy = row - (h - r) + 0.5;
     else
         return 0;
-    return (int)(r - r * cbrt(1.0 - pow(dy / r, 3.0)) + 0.5);
+    return (int)(ui_sq_inset(r - dy, r) + 0.5);
 }
 
 /* Fill a rounded rectangle with the current draw color */
@@ -6321,7 +6339,7 @@ static void ui_rr_fill(const SDL_Rect *t, int r)
     if (ui_aa_round(t, r, 3.0))                             /* v101w: soft edge; 0 = it did nothing, draw the old way */
         return;
     for (row = 0; row < t->h; row++) {
-        inset = ui_rr_inset(row, t->h, r);
+        inset = ui_rr_inset(row, t->h, (int)ui_sq_r(r, t->w, t->h));
         line.x = t->x + inset;
         line.y = t->y + row;
         line.w = t->w - 2 * inset;
@@ -7241,6 +7259,7 @@ static void ui_grain(const SDL_Rect *t, int r)
         SDL_UpdateTexture(tex, NULL, px, UI_GRAIN * 4);
         SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     }
+    r = (int)ui_sq_r(r, t->w, t->h);            /* v111g */
     /* three rectangles that stay inside the rounded corners */
     part[0] = (SDL_Rect){ t->x + r, t->y, t->w - 2 * r, r };
     part[1] = (SDL_Rect){ t->x, t->y + r, t->w, t->h - 2 * r };
@@ -7298,7 +7317,7 @@ static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, 
         double q = 1.0 - av_clipd(d / D, 0.0, 1.0);
         double s = ui_lg_lens * q * q;                  /* no lens (0) for the panels; v76: the floating controls bend the picture at the edge */
         double x0 = t->x + d, y0 = t->y + d, x1 = t->x + t->w - d, y1 = t->y + t->h - d;
-        double rk = FFMAX(r - d, 0.5);
+        double rk = FFMAX(ui_sq_r(r, t->w, t->h) - d, 0.5);
         double P[UI_LG_NP][4];                          /* x, y, and where it points out */
 
         for (c = 0; c < 4; c++) {
@@ -7311,8 +7330,8 @@ static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, 
 
                 q[2] = cos(a);
                 q[3] = sin(a);
-                q[0] = cx + rk * q[2];
-                q[1] = cy + rk * q[3];
+                q[0] = cx + rk * ui_sq_c(q[2]);
+                q[1] = cy + rk * ui_sq_c(q[3]);
             }
         }
         for (c = 0; c < 4; c++)                         /* the straight sides: points between the end of one corner and the start of the next */
@@ -10062,14 +10081,15 @@ static void ui_pv_draw(const SDL_Rect *r)
             uw = want / have, u0 = (1.0 - uw) / 2;
     } else
         t = NULL;
+    rad = (int)ui_sq_r(rad, r->w, r->h);        /* v111g */
     for (k = 0; k < 4; k++) {                   /* a rounded rectangle as a fan from its middle */
         double cx = k == 0 || k == 3 ? r->x + r->w - rad : r->x + rad, cy = k < 2 ? r->y + r->h - rad : r->y + rad;
 
         for (i = 0; i <= 8; i++) {
             double a = (k * 90 + i * 90 / 8.0) * M_PI / 180.0;
 
-            v[++nv].position.x = cx + rad * cos(a);
-            v[nv].position.y = cy + rad * sin(a);
+            v[++nv].position.x = cx + rad * ui_sq_c(cos(a));
+            v[nv].position.y = cy + rad * ui_sq_c(sin(a));
         }
     }
     v[0].position.x = r->x + r->w / 2.0;
@@ -11139,12 +11159,12 @@ static void ui_angle(int x, int cy, int dir, int a)
 /* v103r: a faint 1 px rounded outline, the edge of a pane of glass */
 static void ui_rr_line(const SDL_Rect *t, int r, int a)
 {                                               /* v110zh: soft on both sides */
-    enum { SEG = 16, NP = 4 * (SEG + 1) };      /* points per corner, points per outline */
+    enum { SEG = 24, NP = 4 * (SEG + 1) };      /* points per corner, points per outline */
     SDL_Vertex v[3 * NP];
     int idx[2 * NP * 6];
     int c, i, k, n = 0, ni = 0;
 
-    r = FFMIN(r, FFMIN(t->w, t->h) / 2);
+    r = (int)ui_sq_r(r, t->w, t->h);
     for (c = 0; c < 4; c++) {                   /* top left, top right, bottom right, bottom left */
         float cx = (c == 1 || c == 2) ? t->x + t->w - r : t->x + r;
         float cy = c >= 2 ? t->y + t->h - r : t->y + r;
@@ -11156,8 +11176,8 @@ static void ui_rr_line(const SDL_Rect *t, int r, int a)
                 double rr = r - 0.5 + (1 - k);
                 SDL_Vertex *p = &v[k * NP + n];
 
-                p->position.x = cx + (float)(rr * cos(ang));
-                p->position.y = cy + (float)(rr * sin(ang));
+                p->position.x = cx + (float)(rr * ui_sq_c(cos(ang)));
+                p->position.y = cy + (float)(rr * ui_sq_c(sin(ang)));
                 p->color.r = p->color.g = p->color.b = 255;
                 p->color.a = k == 1 ? a : 0;
                 p->tex_coord.x = p->tex_coord.y = 0;
@@ -19706,12 +19726,12 @@ static int ui_cov_ahead = 0;                /* v110q: 1 = this request is only r
 /* v101v: the transparent corners baked into a square picture (a circle of a 11th of its size), as the reader used to do */
 static void ui_cov_bake(uint8_t *out, int sz)
 {
-    int rr = sz / 11, x, y, k;
+    int rr = (int)ui_sq_r(sz / 11, sz, sz), x, y, k;
 
     for (y = 0; y < rr; y++)
         for (x = 0; x < rr; x++) {
             double dxx = rr - x - 0.5, dyy = rr - y - 0.5;
-            double cov = av_clipd(rr - sqrt(dxx * dxx + dyy * dyy) + 0.5, 0.0, 1.0);
+            double cov = av_clipd(rr - pow(pow(dxx, UI_SQ_N) + pow(dyy, UI_SQ_N), 1.0 / UI_SQ_N) + 0.5, 0.0, 1.0);
             int at[4] = { y * sz + x, y * sz + sz - 1 - x, (sz - 1 - y) * sz + x, (sz - 1 - y) * sz + sz - 1 - x };
 
             for (k = 0; k < 4; k++)
@@ -20504,10 +20524,11 @@ static SDL_Texture *ui_flow_icon_sz(int S)      /* v110zu: one picture per size 
             p[0] = (uint8_t)((ox * nc + C[0] * A * (1.0 - nc)) / af);
             p[1] = (uint8_t)((og * nc + C[1] * A * (1.0 - nc)) / af);
             p[2] = (uint8_t)((ob * nc + C[2] * A * (1.0 - nc)) / af);
-            if ((x < rr || x >= S - rr) && (y < rr || y >= S - rr)) {                   /* the rounded corners */
-                double kx = x < rr ? rr : S - rr, ky = y < rr ? rr : S - rr;
+            double sq = ui_sq_r(rr, S, S);
+            if ((x < sq || x >= S - sq) && (y < sq || y >= S - sq)) {                   /* the rounded corners */
+                double kx = x < sq ? sq : S - sq, ky = y < sq ? sq : S - sq;
 
-                corner = av_clipd(rr - hypot(fx - kx, fy - ky) + 0.5, 0.0, 1.0);
+                corner = av_clipd(sq - pow(pow(fabs(fx - kx), UI_SQ_N) + pow(fabs(fy - ky), UI_SQ_N), 1.0 / UI_SQ_N) + 0.5, 0.0, 1.0);
             }
             p[3] = (uint8_t)(255.0 * af * corner);
         }
@@ -20713,9 +20734,10 @@ static void ui_flow_quad_rpx(SDL_Texture *tex, const SDL_Rect *t, int al, int md
     int idx[NC * 6], k;
     double cyt = t->y + t->h / 2.0, kin = 1.0 - 0.16 * fabs(tilt);
     SDL_Color c;
-    double pe = ui_quad_sq ? 2.0 / 3.0 : 1.0;       /* v101u: the frame's corner is a^3 + b^3 = r^3, a circle is 1.0 */
+    double pe = 2.0 / UI_SQ_N;                      /* v111g: every tile, the artwork included */       /* v101u: the frame's corner is a^3 + b^3 = r^3, a circle is 1.0 */
 
-    rr = av_clip(rr, 0, FFMIN(t->w, t->h) / 2);       /* v47: the radius is in pixels here; ui_flow_quad_round applies the roundness */
+    (void)ui_quad_sq;
+    rr = (int)ui_sq_r(rr, t->w, t->h);       /* v47: the radius is in pixels here; ui_flow_quad_round applies the roundness */
     c.r = (Uint8)md;
     c.g = (Uint8)md;
     c.b = (Uint8)md;
@@ -22907,10 +22929,10 @@ static void ui_tile_ring(const SDL_Rect *t, int rr, int th)
 {
     int row;
 
-    rr = av_clip(rr, 0, FFMIN(t->w, t->h) / 2);
+    rr = (int)ui_sq_r(rr, t->w, t->h);
     for (row = 0; row < t->h; row++) {
         double e = FFMIN(row + 0.5, t->h - row - 0.5);
-        int io = e < rr ? (int)(rr - sqrt((double)rr * rr - (rr - e) * (rr - e)) + 0.5) : 0, ii = th;
+        int io = (int)(ui_sq_inset(e, rr) + 0.5), ii = th;
         SDL_Rect a;
 
         a.y = t->y + row;
@@ -22923,7 +22945,7 @@ static void ui_tile_ring(const SDL_Rect *t, int rr, int th)
             continue;
         }
         if (rr - th > 0 && e - th < rr - th)
-            ii = th + (int)((rr - th) - sqrt((double)(rr - th) * (rr - th) - ((rr - th) - (e - th)) * ((rr - th) - (e - th))) + 0.5);
+            ii = th + (int)(ui_sq_inset(e - th, rr - th) + 0.5);
         if (ii <= io)
             ii = io + 1;
         a.x = t->x + io;
