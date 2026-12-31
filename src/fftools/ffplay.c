@@ -2136,7 +2136,8 @@ static const Setting settings_table[] = {
     { "picker_style", ST_INT, &cfg_pick_style, 0, 0, 1, 0,
       "The colour picker: 0 = dot grid, 1 = classic square" },
     { "backdrop", ST_INT, &cfg_backdrop, 0, 0, 9, 0,
-      "Backdrop: 1 = snow, 2 = bokeh, 3 = stars, 4 = rain, 5 = fireflies, 6 = ripples, 8 = none" },
+      "Backdrop: 1 = snow, 2 = bokeh, 3 = stars, 4 = rain, 5 = fireflies, 6 = ripples, 8 = none",
+      "Backdrop", SC_APPEARANCE, 42 },
     { "recent_colors", ST_STR, cfg_recent, 0, 0, 0, sizeof(cfg_recent),
       "Colors used in the colour picker lately (hex, newest first)" },
     { "bar_layout", ST_STR, cfg_bar_layout, 0, 0, 0, sizeof(cfg_bar_layout),
@@ -7650,7 +7651,7 @@ static void ui_blobs(void)
 }
 
 /* ----- the Preferences panel ----- */
-#define UI_PREF_ROWS 42                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
+#define UI_PREF_ROWS 43                 /* the row numbers the code knows (7 and 8, Crossfade and Sleep timer, live in the queue menu now; v83: 11 = Interface style, 12 = the colour picker; v84: 13 = the control bar editor) */
 #define UI_ROW_BAR 13                   /* v84: the row that is the control bar editor */
 static int ui_be_height(int qw);
 #define UI_PREF_SHOWN 7                 /* v83: the rows of the page that show at the full size (the page scrolls when it has more) */
@@ -7825,7 +7826,7 @@ static const char *ui_pref_name[UI_PREF_ROWS] = {
     [24] = "Subtitle text size", [25] = "Subtitle background", [26] = "Subtitle position", [27] = "Subtitle text colour", [28] = "Load subtitle files found beside videos",
     [29] = "Subtitle background opacity", [30] = "Subtitle font", [31] = "Bold subtitles", [32] = "Subtitle outline",
     [33] = "Remember recent files", [34] = "Recent files and folders", [35] = "Resume positions", [36] = "Cached covers", [37] = "Record listening history", [38] = "Listening history",
-    [39] = "Folders that count", [40] = "Open listening activity", [41] = "One instance mode"
+    [39] = "Folders that count", [40] = "Open listening activity", [41] = "One instance mode", [42] = "Backdrop"
 };
 
 /* v97: the line under the name of a row: what it does, in a few plain words (by row number, "" = none). It shows when the panel
@@ -7864,7 +7865,8 @@ static const char *const ui_pref_hint[UI_PREF_ROWS] = {
     [38] = "Erases the listening history that listening activity uses.",
     [39] = "Videos in these folders count as music in listening activity.",
     [40] = "Shows what you played. Ctrl+R does the same.",
-    [41] = "Files from the file manager open in the Classic layout."
+    [41] = "Files from the file manager open in the Classic layout.",
+    [42] = ""
 };
 /* v103q: the pages are cards of rows. A row that starts a card has a title here (NULL = it goes on in the same card) */
 #define UI_PG_GRP 34                    /* room for the title of a card */
@@ -7969,6 +7971,16 @@ static int ui_pref_choices(int row, const char *names[10], char store[10][32], i
     *sel = -1;
     if (ui_pref_slider(row) || row == UI_ROW_PICKER || row == UI_ROW_BAR)
         return 0;                               /* v46: a slider has no list (v83: nor has the colour picker; v84: nor the bar editor) */
+    if (row == 42) {                            /* v112b: the Backdrop, as search shows it */
+        static const char *const bd[7] = { "Snow", "Bokeh", "Stars", "Rain", "Fireflies", "Ripples", "None" };
+
+        for (n = 0; n < 7; n++) {
+            snprintf(store[n], 32, "%s", bd[n]);
+            names[n] = store[n];
+        }
+        *sel = cfg_backdrop == 8 ? 6 : av_clip(cfg_backdrop, 1, 6) - 1;
+        return 7;
+    }
     row++;
     if (row >= 25 && row <= 29) {               /* v100g: the Subtitles page */
         static const char *const o[5][6] = { { "Small", "Medium", "Large", "Extra large" }, { "Off", "On" },
@@ -8298,6 +8310,7 @@ static void ui_pref_choose(int row, int idx)
         break;
     case 5: cfg_remember_volume = idx != 0; break;
     case 6: cfg_queue_end = av_clip(idx, 0, 2); break;      /* v97: When the queue ends */
+    case 43: cfg_backdrop = idx >= 6 ? 8 : av_clip(idx, 0, 5) + 1; break;      /* v112b */
     case 12: cfg_light = idx != 0; break;       /* v83: Interface style: Glass or Solid */
     case 15:                                    /* v88: Interface layout: Tabs or Classic (the other tabs wait, paused) */
         cfg_tabs = idx == 0;
@@ -8582,6 +8595,7 @@ static const char *const ui_pref_keys[UI_PREF_ROWS] = {
     [39] = "recap folders that count music video add remove",
     [40] = "recap open show statistics summary listening",
     [41] = "one single instance window classic file manager explorer open files",
+    [42] = "backdrop background snow bokeh stars rain fireflies ripples none"    /* v112b */
 };
 
 static int ui_ps_active(void)                   /* search is on: the box has the focus or something is typed */
@@ -9083,6 +9097,7 @@ typedef struct {
 } UiCpGeom;
 
 static void ui_path_icon(const char *d, double ox, double oy, double size, int c);
+static int ui_path_tint;                     /* v112b: set below */
 static int ui_th_drops_h(int cardw);
 #define UI_SEL_A 120            /* v103z11: the one "selected" fill: the accent colour, this strong */
 static int ui_th_open = 0;                  /* v112: "Custom..." is open */
@@ -9522,7 +9537,7 @@ static void ui_cp_draw(const SDL_Rect *q)
     ui_path_icon("M12 3C12 3 19 10 19 14A7 7 0 015 14C5 10 12 3 12 3z", q->x + 14, q->y + 10, 24, 245);
     ui_label(q->x + 46, q->y + 22, "Colour", 17, 245, 245, 245, 255);
 
-    for (i = 0; i < 3; i++) {                   /* what is coloured, each with a dot of its colour */
+    for (i = 0; i < 3; i++) {                   /* what is coloured, each with an icon in its colour */
         int on = i == ui_cp_target, hot = ui_pf_in(&G.tg[i], ui_prefs_mx, ui_prefs_my), lw, left;
         int rad = (int)(14 * ui_round_k() + 0.5);
 
@@ -9542,7 +9557,17 @@ static void ui_cp_draw(const SDL_Rect *q)
             cr = cfg_bar_r, cg = cfg_bar_g, cb = cfg_bar_b;
         lw = ui_text_width(name[i], 15);
         left = G.tg[i].x + FFMAX((G.tg[i].w - lw - 24) / 2, 4);
-        ui_theme_dot(left + 8, G.tg[i].y + G.tg[i].h / 2.0f, 8.0f, cr << 16 | cg << 8 | cb);
+        {                                       /* v112b: an icon each, in the colour it stands for */
+            static const char *const icon[3] = {
+                "M12 3C12 3 19 10 19 14A7 7 0 015 14C5 10 12 3 12 3z",
+                "M3 12h5M14 12h7M11 9a3 3 0 100 6 3 3 0 000-6z",
+                "M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 010 6" };
+            int lift = cfg_light ? 0 : 90;      /* a little brighter than the colour: thin lines read weaker than a dot */
+
+            ui_path_tint = (cr + (255 - cr) * lift / 255) << 16 | (cg + (255 - cg) * lift / 255) << 8 | (cb + (255 - cb) * lift / 255);
+            ui_path_icon(icon[i], left - 4, G.tg[i].y + G.tg[i].h / 2 - 11, 22, 245);
+            ui_path_tint = -1;
+        }
         ui_label(left + 24, G.tg[i].y + G.tg[i].h / 2, name[i], 15, 245, 245, 245, 255);
     }
 
@@ -9979,7 +10004,7 @@ static int ui_pref_dots(int row)
         return 1;
     if (ui_pref_slider(row))
         return 0;                   /* a slider without fixed steps stays as it is */
-    if (row != 19 && row != 26 && row != 27 && row != UI_FONT_ROW)     /* v103z3, v105d */
+    if (row != 19 && row != 26 && row != 27 && row != UI_FONT_ROW && row != 42)     /* v103z3, v105d, v112b */
         return 0;
     n = ui_pref_choices(row, names, store, &sel);
     return n >= 3 && n <= 10;
@@ -10081,13 +10106,18 @@ static void ui_pv_draw(const SDL_Rect *r)
 static void ui_disc_aa(double cx, double cy, double r, int cr, int cg, int cb, int a);
 
 /* one soft-edged line with round ends */
+static int ui_path_tint = -1;       /* v112b: 0xRRGGBB to draw a path icon in a colour, -1 = the grey c */
+
 static void ui_path_line(double x0, double y0, double x1, double y1, double hw, int c)
 {
     double len = hypot(x1 - x0, y1 - y0);
     double off[4] = { -hw - 0.5, -hw + 0.5, hw - 0.5, hw + 0.5 };
     int idx[18], i, k, m = 0;
     SDL_Vertex v[8];
+    int cr = c, cg = c, cb = c;
 
+    if (ui_path_tint >= 0)
+        cr = ui_path_tint >> 16 & 255, cg = ui_path_tint >> 8 & 255, cb = ui_path_tint & 255;
     if (len < 0.01)
         return;
     for (i = 0; i < 8; i++) {
@@ -10095,7 +10125,9 @@ static void ui_path_line(double x0, double y0, double x1, double y1, double hw, 
 
         v[i].position.x = (float)((i < 4 ? x0 : x1) - (y1 - y0) / len * o);
         v[i].position.y = (float)((i < 4 ? y0 : y1) + (x1 - x0) / len * o);
-        v[i].color.r = v[i].color.g = v[i].color.b = c;
+        v[i].color.r = cr;
+        v[i].color.g = cg;
+        v[i].color.b = cb;
         v[i].color.a = i % 4 == 1 || i % 4 == 2 ? 255 : 0;
         v[i].tex_coord.x = v[i].tex_coord.y = 0;
     }
@@ -10105,8 +10137,8 @@ static void ui_path_line(double x0, double y0, double x1, double y1, double hw, 
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     SDL_RenderGeometry(renderer, NULL, v, 8, idx, 18);
-    ui_disc_aa(x0, y0, hw, c, c, c, 255);
-    ui_disc_aa(x1, y1, hw, c, c, c, 255);
+    ui_disc_aa(x0, y0, hw, cr, cg, cb, 255);
+    ui_disc_aa(x1, y1, hw, cr, cg, cb, 255);
 }
 
 /* draws an SVG path made on a 24 by 24 grid (M L H V A C Z, both cases) */
@@ -11123,7 +11155,7 @@ static void ui_pref_jump(int row)
     view = ui_pg_view(&p);
     n = ui_pg_build(&view, it, 64, &total);
     for (k = 0; k < n; k++)
-        if (it[k].row == row || (ui_cc_on() && ui_cc[it[k].card].row2 == row))
+        if (it[k].row == (row == 42 ? UI_CC_DROPS : row) || (ui_cc_on() && ui_cc[it[k].card].row2 == row))
             ui_pg_off = ui_pg_tgt = av_clip(it[k].y + it[k].h - view.h + 12, 0, FFMAX(total - view.h, 0));
     ui_flash_row = row;
     ui_flash_t0 = av_gettime_relative();
@@ -12143,7 +12175,7 @@ static void ui_prefs_draw(void)
     SDL_GetWindowSize(cur_tab->window, &ww, &wh);
     wt = 600.0;                                 /* the page is wide enough for the name and all the choices of the longest row */
     for (i = 0; i < UI_PREF_ROWS; i++)
-        if (ui_row_label(i) && !ui_pref_slider(i) && !ui_pref_scrolls(i) && i != UI_ROW_PICKER)
+        if (ui_row_label(i) && !ui_pref_slider(i) && !ui_pref_scrolls(i) && i != UI_ROW_PICKER && i != 42)
             wt = FFMAX(wt, ui_pref_need_w(i));
     ui_prefs_w = FFMIN(wt, ww - 16);
     p = ui_prefs_rect(ww, wh);

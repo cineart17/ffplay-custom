@@ -1,5 +1,11 @@
 # Changelog
 
+## v112b
+
+- The Accent, Seek bar and Volume bar buttons of the Colour card have an icon
+  each, drawn in the colour it stands for.
+- Preferences search finds Backdrop, with its choices in the result.
+
 ## v112
 
 - Preferences has a Theme section, placed first, before Playback. It replaces
