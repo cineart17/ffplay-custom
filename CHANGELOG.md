@@ -1,5 +1,10 @@
 # Changelog
 
+## Repository (after v112g)
+
+- README and REQUIREMENTS checked against the source: keys, the order of the
+  queue views, uninstall steps, helpers and Fedora package names.
+
 ## v112g
 
 - File picker search lists folders again, after videos, songs and subtitle

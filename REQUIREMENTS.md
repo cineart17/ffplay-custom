@@ -26,10 +26,12 @@ features we added. On Ubuntu or elementary OS, one command installs everything:
 | A sound server | PipeWire or PulseAudio (already on a desktop install) | Sound. The crossfade plays two streams at once, which these allow. |
 | A D-Bus session | already on a desktop install | Only for the media controls. |
 
-Put `ffplay-mpris` somewhere on your `PATH`, for example `~/.local/bin`, and make it executable:
+`./scripts/install.sh` and the packages install both helpers for you. By hand, put them somewhere on your `PATH`, for
+example `~/.local/bin`, and make them executable:
 
 ```
 install -m 755 tools/ffplay-mpris ~/.local/bin/ffplay-mpris
+install -m 755 tools/ffplay-fetch ~/.local/bin/ffplay-fetch
 ```
 
 The optional logo for the idle screen goes in `~/.config/ffplay-custom/logo.png`.
@@ -37,7 +39,7 @@ The optional logo for the idle screen goes in `~/.config/ffplay-custom/logo.png`
 ## Fedora
 
 The `.rpm` pulls in what it needs. The names differ from apt: `zenity`, `python3-gobject`, `fontconfig`,
-`dejavu-sans-fonts`, SDL2, SDL2_ttf and `libdav1d`. `scripts/make-rpm.sh` installs the build packages inside its own
+`dejavu-sans-fonts`, SDL2, SDL2_ttf, `libdav1d`, `python3-mutagen` and `udisks2`. `scripts/make-rpm.sh` installs the build packages inside its own
 container, so all you need on your computer is `podman` (or `docker`).
 
 ## To build the player

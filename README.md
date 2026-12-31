@@ -35,9 +35,9 @@ resize one while its neighbours make room. Videos keep playing, and song tiles h
 **Tabs, like a browser.** Every tab has its own queue, idle screen and file picker. Drag tabs to reorder them, mute one with
 its little speaker, or choose to pause it when you switch away.
 
-**A queue you can see.** Press `Tab` (or swipe up with two fingers) for the tiled queue view. Search by typing, drag to
-rearrange, and right-click for *Play next*, *Add to queue* and *Add to playlist*. Swipe up again for **Stripfilm**, a large
-playing item with a strip of small tiles below it. Removed something by mistake? Undo it.
+**A queue you can see.** Swipe up with two fingers for **Stripfilm**, a large playing item with a strip of small tiles below
+it, and swipe up again for the whole queue as tiles. `Tab` goes straight to the tiles. Search by typing, drag to rearrange,
+and right-click for *Play next*, *Add to queue* and *Add to playlist*. Removed something by mistake? Undo it.
 
 **A ten-band equaliser.** 31 Hz to 16 kHz with a live response curve, and presets from Pop and Rock to Jazz, Classical and
 Acoustic. Hold `Ctrl` to move neighbouring bands together. **Normalize volume** keeps songs at a similar loudness.
@@ -162,6 +162,8 @@ git pull
 (If you installed the `.deb`, it is just `sudo apt remove ffplay-custom`.)
 
 ```bash
+ffplay-custom-allow-mounting --remove   # only if you ran it to allow mounting
+rm -f ~/.local/bin/ffplay-custom-allow-mounting ~/Desktop/ffplay-custom.desktop
 rm -f ~/.local/bin/ffplay-custom ~/.local/bin/ffplay-mpris ~/.local/bin/ffplay-fetch ~/.local/share/applications/ffplay-custom.desktop
 rm -rf ~/.config/ffplay-custom ~/ffplay-custom-build
 ```
@@ -174,7 +176,8 @@ That last line also removes your settings and playlists, so skip `~/.config/ffpl
 
 ffplay-custom works fully offline. Online lyrics are off until you ask: in the Lyrics card of the Playback panel,
 **Fetch now** looks up the current song, and **Fetch lyrics online** does it for each song that has none. The work is done by
-`ffplay-fetch`, which you can also run yourself.
+`ffplay-fetch`, which you can also run yourself. Song details and cover art work the same way, from the **i** button on the
+music screen's artwork: nothing is written to the file until you choose **Apply**.
 
 ```bash
 ffplay-fetch lyrics ~/Music/song.m4a      # or a whole folder
@@ -200,13 +203,14 @@ Archive. Your audio is never uploaded. It needs `python3-mutagen`.
 | `N` / `P` | Next / previous item |
 | `M` | Mute |
 | `F` | Full screen (`Esc` leaves it) |
-| `Tab` or two-finger swipe up | Open the tiled queue view (swipe down or `Esc` closes it) |
+| Two-finger swipe up | Open Stripfilm, then (swipe again) the tiled queue view |
+| `Tab` | Open the tiled queue view (swipe down or `Esc` closes it) |
 | `L` | Show the queue view over a video |
 | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
 | `Ctrl+Tab` (and `Shift`) | Next / previous tab |
 | `Ctrl+,` | Preferences |
 | `Ctrl+G` | Tab grid (two or more tabs) |
-| `Ctrl+R` | ReCap |
+| `Ctrl+R` | Listening activity |
 | `Ctrl+J` | Jump to a time |
 | `Ctrl+O` / `Ctrl+V` | Open media / open a copied path |
 | `F11` | Full screen |
@@ -215,6 +219,10 @@ Archive. Your audio is never uploaded. It needs `python3-mutagen`.
 | Two-finger swipe sideways | Change page, or go back, in panels, Preferences and the file picker |
 | `Menu` or `Shift+F10` | Open the right-click menu |
 | `Q` | Quit |
+| `Ctrl+F` in Preferences | Search the settings |
+| In the file picker: `Ctrl+L` / `Ctrl+H` / `F5` | Type a path / show hidden files / refresh |
+| In the file picker: `Ctrl+1` / `Ctrl+2` | List view / grid view |
+| In the file picker: `Alt` + `Left`, `Right` or `Up` | Back, forward, up a folder |
 | Drag a file onto the window | Play it, or add it to the queue (your choice in Preferences) |
 
 The tab keys work in the Tabs layout. If you prefer one plain window, switch to the **Classic** layout in
@@ -230,7 +238,7 @@ The tab keys work in the Tabs layout. If you prefer one plain window, switch to 
 | Recent files and folders | `~/.config/ffplay-custom/recent_files.txt`, `recent_places.txt` |
 | Resume positions, lyric and subtitle timing | `~/.config/ffplay-custom/resume.conf`, `timing.conf` |
 | Volume and picture in picture position | `~/.config/ffplay-custom/volume`, `miniplayer.conf` |
-| ReCap history, edits and thumbnails | `~/.config/ffplay-custom/recap*` |
+| Listening history, edits and thumbnails | `~/.config/ffplay-custom/recap*` |
 | Favourites | `~/.config/ffplay-custom/favorites.txt` |
 | Cover art cache | `~/.cache/ffplay-custom/` |
 | A log you can attach to a bug report | `~/.cache/ffplay-custom/log.txt` |
@@ -273,7 +281,7 @@ system. That is why the repo is shaped the way it is.
 | `patch_queue/` | The update scripts (`patch_queue_vN.py`) the project was built with, one per version. Kept as history. |
 | `tools/ffplay-fetch` | Optional Python helper for online lyrics, song details and cover art. |
 | `tools/ffplay-mpris` | Small Python helper that connects the player to your desktop's media controls. |
-| `scripts/` | `install-deps.sh`, `build.sh` and `install.sh` for visitors. `sync.sh`, `make-deb.sh` and `make-rpm.sh` (build the `.deb` and `.rpm` for a release) are for maintainers. |
+| `scripts/` | `install-deps.sh`, `build.sh` and `install.sh` for visitors. `allow-mounting.sh` for systems that refuse to mount drives. `sync.sh`, `make-deb.sh` and `make-rpm.sh` (build the `.deb` and `.rpm` for a release) are for maintainers. |
 | `assets/logo.png` | The logo. |
 | `CHANGELOG.md`, `REQUIREMENTS.md`, `NOTICE.md`, `LICENSE` | What changed, what you need, credits and licence. |
 
