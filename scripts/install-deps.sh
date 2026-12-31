@@ -8,11 +8,22 @@
 
 set -e
 
-RUN_PKGS="zenity fontconfig fonts-dejavu-core libsdl2-2.0-0 libsdl2-ttf-2.0-0 libdav1d7 python3 python3-gi python3-mutagen gir1.2-glib-2.0 udisks2 libglib2.0-bin xdg-utils dbus-bin"
+RUN_PKGS="ca-certificates zenity fontconfig fonts-dejavu-core libsdl2-2.0-0 libsdl2-ttf-2.0-0 libdav1d7 python3 python3-gi python3-mutagen gir1.2-glib-2.0 udisks2 libglib2.0-bin xdg-utils dbus-bin"
 BUILD_PKGS="build-essential pkg-config nasm libsdl2-dev libsdl2-ttf-dev libdav1d-dev xz-utils curl patch diffutils git unzip"
 
-if ! command -v apt-get >/dev/null 2>&1; then
-    echo "This script is for apt-based systems (Ubuntu, elementary OS, Debian)."
+# v112f: Fedora names for the same things
+if command -v apt-get >/dev/null 2>&1; then
+    PM=apt
+elif command -v dnf >/dev/null 2>&1; then
+    PM=dnf
+    RUN_PKGS="ca-certificates zenity fontconfig dejavu-sans-fonts SDL2 SDL2_ttf libdav1d python3 python3-gobject python3-mutagen udisks2 glib2 xdg-utils dbus-tools"
+    BUILD_PKGS="gcc make nasm pkgconf-pkg-config SDL2-devel SDL2_ttf-devel libdav1d-devel libX11-devel zlib-devel bzip2-devel xz-devel curl xz tar patch diffutils findutils git unzip"
+else
+    PM=
+fi
+
+if [ -z "$PM" ]; then
+    echo "This script is for apt and dnf systems (Ubuntu, elementary OS, Debian, Fedora)."
     echo "On another system, install the equivalents of: $RUN_PKGS $BUILD_PKGS"
     exit 1
 fi
@@ -23,9 +34,29 @@ else
     PKGS="$RUN_PKGS $BUILD_PKGS"
 fi
 
-echo "Installing: $PKGS"
-sudo apt-get update
-sudo apt-get install -y $PKGS
+# Keep only the packages that are not installed yet
+MISSING=""
+for p in $PKGS; do
+    if [ "$PM" = apt ]; then
+        dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || MISSING="$MISSING $p"
+    else
+        rpm -q --whatprovides "$p" >/dev/null 2>&1 || MISSING="$MISSING $p"
+    fi
+done
+
+if [ -n "$MISSING" ]; then
+    echo "Installing:$MISSING"
+    SUDO=sudo
+    [ "$(id -u)" = 0 ] && SUDO=
+    if [ "$PM" = apt ]; then
+        $SUDO apt-get update
+        $SUDO apt-get install -y $MISSING
+    else
+        $SUDO dnf install -y $MISSING
+    fi
+else
+    echo "All needed packages are already installed."
+fi
 
 echo
 echo "Checking the tools the player calls while it runs:"

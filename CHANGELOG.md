@@ -1,5 +1,27 @@
 # Changelog
 
+## v112f
+
+- `ffplay-custom-allow-mounting` is installed by `install.sh`, the `.deb` and
+  the `.rpm`.
+- `install-deps.sh`, `build.sh` and `install.sh` also work with dnf (Fedora).
+
+## v112e
+
+- `build.sh` installs any missing build and runtime packages first.
+- The `.deb` and `.rpm` require what lyrics, details, artwork and drive
+  mounting need.
+
+## v112d
+
+- File picker: a failed mount shows the reason given by udisksctl.
+- New `scripts/allow-mounting.sh` for systems that do not permit mounting from
+  the player, such as Lord OS.
+- Longer device names (unlocked encrypted drives) are listed, and the Ventoy
+  boot partition is hidden.
+- The lyrics and details tool is also found beside the player, not only on PATH.
+- `install.sh` installs any missing runtime packages.
+
 ## v112c
 
 - Fixed: the top bar and parts of the window could go missing after the subtitle preview showed in Preferences.

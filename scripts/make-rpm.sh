@@ -48,7 +48,7 @@ if [ -z "$SKIP_DNF" ]; then
         zlib-devel bzip2-devel xz-devel curl xz tar patch diffutils findutils rpm-build binutils
 fi
 WORK=${WORK:-/tmp/build}
-"$REPO/scripts/build.sh" "$WORK"
+SKIP_DEPS=1 "$REPO/scripts/build.sh" "$WORK"
 BIN="$WORK/ffmpeg-6.1.1/ffplay"
 
 STAGE=$(mktemp -d)
@@ -70,6 +70,7 @@ WRAP
 chmod 755 "$PKG/usr/bin/$NAME"
 install -m 755 "$REPO/tools/ffplay-mpris" "$PKG/usr/bin/ffplay-mpris"
 install -m 755 "$REPO/tools/ffplay-fetch" "$PKG/usr/bin/ffplay-fetch"
+install -m 755 "$REPO/scripts/allow-mounting.sh" "$PKG/usr/bin/$NAME-allow-mounting"
 install -m 644 "$REPO/assets/logo.png" "$PKG/usr/share/$NAME/logo.png"
 install -m 644 "$REPO/assets/logo.png" "$PKG/usr/share/icons/hicolor/512x512/apps/$NAME.png"
 
@@ -113,8 +114,8 @@ Requires:   python3-gobject
 Requires:   fontconfig
 Requires:   dejavu-sans-fonts
 Recommends: xdg-utils
-Recommends: python3-mutagen
-Recommends: udisks2
+Requires:   python3-mutagen
+Requires:   udisks2
 Recommends: dbus-tools
 Recommends: glib2
 Recommends: util-linux
@@ -135,6 +136,7 @@ cp -a "$PKG/." %{buildroot}/
 /usr/bin/$NAME
 /usr/bin/ffplay-mpris
 /usr/bin/ffplay-fetch
+/usr/bin/$NAME-allow-mounting
 /usr/lib/$NAME
 /usr/share/$NAME
 /usr/share/applications/$NAME.desktop

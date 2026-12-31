@@ -8,6 +8,11 @@ VER=6.1.1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${1:-$HOME/ffplay-custom-build}
 
+# v112e: install whatever is missing for building and running (apt systems only)
+if [ -z "$SKIP_DEPS" ] && { command -v apt-get >/dev/null 2>&1 || command -v dnf >/dev/null 2>&1; }; then
+    "$REPO/scripts/install-deps.sh"
+fi
+
 mkdir -p "$WORK"
 cd "$WORK"
 

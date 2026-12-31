@@ -23,11 +23,19 @@ if [ ! -f "$REPO/assets/logo.png" ]; then
     exit 1
 fi
 
+# What the player needs while it runs (lyrics, details, artwork, drives): only missing packages are installed
+if command -v apt-get >/dev/null 2>&1 || command -v dnf >/dev/null 2>&1; then
+    "$REPO/scripts/install-deps.sh" --run
+else
+    echo "Not an apt or dnf system: see REQUIREMENTS.md for the packages to install."
+fi
+
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$CONF"
 
 cp --remove-destination "$BIN" "$HOME/.local/bin/ffplay-custom"
 install -m 755 "$REPO/tools/ffplay-mpris" "$HOME/.local/bin/ffplay-mpris"
 install -m 755 "$REPO/tools/ffplay-fetch" "$HOME/.local/bin/ffplay-fetch"
+install -m 755 "$REPO/scripts/allow-mounting.sh" "$HOME/.local/bin/ffplay-custom-allow-mounting"
 echo "Installed the player and the media-controls helper in $HOME/.local/bin"
 
 # The logo is copied only when there is none yet, so a logo you changed yourself is kept

@@ -16944,19 +16944,33 @@ static pid_t ui_fx_pid = 0;
 static int ui_fx_fd = -1, ui_fx_len = 0, ui_fx_quiet = 0, ui_fx_tn = 0;
 static char ui_fx_out[8192], ui_fx_song[4096], *ui_fx_tried[64];
 
+static char ui_fx_path[PATH_MAX];          /* v112d: where ffplay-fetch was found */
+
 static int ui_fx_have(void)
 {
     static int have = -1;
     const char *p = getenv("PATH");
-    char f[PATH_MAX];
+    char self[PATH_MAX], *slash;
+    ssize_t len;
 
     if (have >= 0)
         return have;
-    for (have = 0; p && *p && !have; p += *p == ':') {
+    have = 0;
+    /* v112d: first beside the player itself, which works even when PATH lacks that folder */
+    len = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (len > 0) {
+        self[len] = 0;
+        if ((slash = strrchr(self, '/'))) {
+            *slash = 0;
+            snprintf(ui_fx_path, sizeof(ui_fx_path), "%.4000s/ffplay-fetch", self);
+            have = !access(ui_fx_path, X_OK);
+        }
+    }
+    for (; p && *p && !have; p += *p == ':') {
         int n = (int)strcspn(p, ":");
 
-        snprintf(f, sizeof(f), "%.*s/ffplay-fetch", n, p);
-        have = !access(f, X_OK);
+        snprintf(ui_fx_path, sizeof(ui_fx_path), "%.*s/ffplay-fetch", n, p);
+        have = !access(ui_fx_path, X_OK);
         p += n;
     }
     return have;
@@ -16981,7 +16995,7 @@ static void ui_fx_start(const char *song, int quiet)
         dup2(nul, 2);
         for (i = 3; i < 1024; i++)
             close(i);
-        execlp("ffplay-fetch", "ffplay-fetch", "lyrics", ui_fx_song, (char *)NULL);
+        execl(ui_fx_path, "ffplay-fetch", "lyrics", ui_fx_song, (char *)NULL);     /* v112d */
         _exit(127);
     }
     close(fds[1]);
@@ -32124,7 +32138,7 @@ typedef struct {
 } UiPkNode;
 
 typedef struct {
-    char dev[48], label[64], size[16], mnt[PATH_MAX];
+    char dev[64], label[64], size[16], mnt[PATH_MAX];    /* v112d: room for /dev/mapper/luks-... */
     int ext;                                    /* v54: 1 = a drive that is plugged in (removable), 0 = built in */
 } UiPkDev;
 
@@ -32925,7 +32939,7 @@ static void ui_md_run(const char *const argv[], const char *input)
         dup2(out[1], 1);
         for (i = 3; i < 1024; i++)
             close(i);
-        execvp("ffplay-fetch", (char *const *)argv);
+        execv(ui_fx_path, (char *const *)argv);             /* v112d */
         _exit(127);
     }
     close(in[0]);
@@ -34688,7 +34702,7 @@ static int ui_pk_devname_ok(const char *s)      /* only a plain device name goes
 {
     size_t i, n = strlen(s);
 
-    if (n < 6 || n > 47 || strncmp(s, "/dev/", 5))
+    if (n < 6 || n > 63 || strncmp(s, "/dev/", 5))      /* v112d */
         return 0;
     for (i = 5; i < n; i++)
         if (!isalnum((unsigned char)s[i]) && s[i] != '_' && s[i] != '-' && s[i] != '.' && s[i] != '/')
@@ -34786,6 +34800,8 @@ static int ui_pk_dev_thread(void *arg)
                 continue;
             if (!av_strcasecmp(pt, "c12a7328-f81f-11d2-ba4b-00a0c93ec93b") || !av_strcasecmp(pt, "de94bba4-06d1-4d40-a16a-bfd50179d6ac"))
                 continue;                       /* the EFI system partition and the Windows recovery partition */
+            if (!strcmp(label, "VTOYEFI"))
+                continue;                       /* v112d: the boot partition of a Ventoy drive */
             if (mnt[0] && ui_pk_mnt_system(mnt))
                 continue;
             bytes = atof(size);
@@ -34843,6 +34859,7 @@ static int ui_pk_mnt_op = 0;                    /* what the thread was asked to 
 static int ui_pk_mnt_thread(void *arg)
 {
     char *spec = arg, *dev = spec + 2, *mnt, cmd[700], line[512], msg[240] = "", mp[PATH_MAX] = "";
+    char first[240] = "";                   /* v112d: what udisksctl said */
     FILE *f;
     int ok = 0, tries, un = spec[0] == 'u';
 
@@ -34864,6 +34881,8 @@ static int ui_pk_mnt_thread(void *arg)
                 snprintf(msg, sizeof(msg), "%.230s", line);
         }
         pclose(f);
+        if (!tries)
+            snprintf(first, sizeof(first), "%s", msg);      /* v112d: gio's answer must not hide it */
         mp[0] = 0;
         snprintf(cmd, sizeof(cmd), "lsblk -no MOUNTPOINT '%s' 2>/dev/null", dev);
         if ((f = popen(cmd, "r"))) {
@@ -34876,10 +34895,16 @@ static int ui_pk_mnt_thread(void *arg)
     if (ok) {
         snprintf(ui_pk_mnt_path, sizeof(ui_pk_mnt_path), "%s", un ? "" : mp);
     } else {
-        const char *m = strstr(msg, "Error ");
+        /* v112d: udisksctl's error, unless udisksctl itself is missing */
+        const char *e = first[0] && !strstr(first, "not found") ? first : msg;
+        const char *m = strstr(e, "Error ");
         const char *c = m ? strchr(m, ':') : NULL;
 
-        snprintf(ui_pk_mnt_msg, sizeof(ui_pk_mnt_msg), "%.230s", c && c[1] ? c + 2 : msg[0] ? msg : un ? "it is in use" : "it could not be mounted");
+        av_log(NULL, AV_LOG_WARNING, "ffplay-custom: %s %s failed: udisksctl: %s | last: %s\n", un ? "unmounting" : "mounting", dev, first, msg);
+        if (!un && strstr(e, "NotAuthorized"))
+            snprintf(ui_pk_mnt_msg, sizeof(ui_pk_mnt_msg), "not permitted. Run ffplay-custom-allow-mounting once");
+        else
+            snprintf(ui_pk_mnt_msg, sizeof(ui_pk_mnt_msg), "%.230s", c && c[1] ? c + 2 : e[0] ? e : un ? "it is in use" : "it could not be mounted");
     }
     free(spec);
     SDL_AtomicSet(&ui_pk_mnt_state, ok ? 2 : 3);

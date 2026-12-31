@@ -69,6 +69,7 @@ chmod 755 "$PKG/usr/bin/$NAME"
 
 install -m 755 "$REPO/tools/ffplay-mpris" "$PKG/usr/bin/ffplay-mpris"
 install -m 755 "$REPO/tools/ffplay-fetch" "$PKG/usr/bin/ffplay-fetch"
+install -m 755 "$REPO/scripts/allow-mounting.sh" "$PKG/usr/bin/$NAME-allow-mounting"
 install -m 644 "$REPO/assets/logo.png" "$PKG/usr/share/$NAME/logo.png"
 install -m 644 "$REPO/assets/logo.png" "$PKG/usr/share/icons/hicolor/512x512/apps/$NAME.png"
 
@@ -122,7 +123,7 @@ if [ -z "$SHLIBS" ]; then
     echo "Is it a normal Linux build of ffplay? Try: ldd $BIN"
     exit 1
 fi
-EXTRA="zenity, python3, python3-gi, gir1.2-glib-2.0, fontconfig, fonts-dejavu-core"
+EXTRA="zenity, python3, python3-gi, gir1.2-glib-2.0, fontconfig, fonts-dejavu-core, python3-mutagen, ca-certificates, udisks2"
 SIZE=$(du -sk "$PKG" | cut -f1)
 
 cat > "$PKG/DEBIAN/control" <<CTRL
@@ -134,7 +135,7 @@ Architecture: $ARCH
 Maintainer: cineart17 <https://github.com/cineart17/ffplay-custom>
 Installed-Size: $SIZE
 Depends: $SHLIBS, $EXTRA
-Recommends: python3-mutagen, udisks2, libglib2.0-bin, xdg-utils, dbus-bin
+Recommends: libglib2.0-bin, xdg-utils, dbus-bin
 Suggests: playerctl
 Homepage: https://github.com/cineart17/ffplay-custom
 Description: Music and video player built by reworking FFmpeg's ffplay
