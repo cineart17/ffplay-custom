@@ -1,5 +1,12 @@
 # Changelog
 
+## v111d
+
+- "Details and artwork": a bigger frosted glass card that grows out of the artwork and shrinks back into it,
+  over the artwork column so the lyrics stay visible.
+- A text cursor over its boxes.
+- Apply no longer restarts the song; the new details and cover show while it plays.
+
 ## v111c
 
 - Music screen: an "i" button on the artwork opens "Details and artwork": search online, step through

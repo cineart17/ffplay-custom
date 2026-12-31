@@ -7722,7 +7722,8 @@ static int ui_pk_event(VideoState *is, SDL_Event *ev);
 static int ui_apl_open = 0;
 static void ui_apl_draw(void);
 static int ui_md_on = 0;                        /* v111c */
-static void ui_md_button(const SDL_Rect *art, int a);
+static int ui_mpris_again;                      /* v111d: 1 = tell the media controls about the song again */
+static void ui_md_button(const SDL_Rect *art, const SDL_Rect *col, int a);
 static void ui_md_draw(VideoState *is);
 static void ui_md_tick(VideoState *is);
 static int ui_md_event(VideoState *is, SDL_Event *ev);
@@ -26703,7 +26704,7 @@ static void ui_ms_draw(VideoState *is)
                     ui_vi_until = now + 120000; /* keep drawing while it grows */
             }
             if (!ui_ms_tile && g >= 1.0)        /* v111c */
-                ui_md_button(&r, 235);
+                ui_md_button(&r, &card, 235);
         }
     }
     ui_time_tip(&ui_ms_sk, ui_hov_x, ui_hov_y, dur);
@@ -30537,6 +30538,8 @@ static void ui_mpris_seek_to(VideoState *is, double secs)
     stream_seek(is, ts, 0, 0);
 }
 
+static int ui_mpris_again = 0;                  /* v111d: 1 = tell the media controls about the song again */
+
 /* Tell the helper what is playing: title, artist, album, length and the cover art (saved as a file) */
 static void ui_mpris_meta(VideoState *is, int track)
 {
@@ -30706,7 +30709,8 @@ static void ui_mpris_tick(VideoState *is)
     }
     if (is && !is->audio_st && !is->video_st)
         return;                             /* still opening: keep saying what it said */
-    if ((is ? is->stream_id : 0) != last_id) {         /* a different stream (not just the same address again) */
+    if ((is ? is->stream_id : 0) != last_id || ui_mpris_again) {  /* a different stream, or new details (v111d) */
+        ui_mpris_again = 0;
         last_id = is ? is->stream_id : 0;
         last_status[0] = 0;
         next_pos = 0;
@@ -32258,9 +32262,13 @@ static pid_t ui_md_pid;
 static SDL_Texture *ui_md_tex;
 static SDL_Rect ui_md_btn, ui_md_card, ui_md_sw, ui_md_prev, ui_md_next, ui_md_find, ui_md_no, ui_md_yes, ui_md_box[UI_MD_F];
 static unsigned ui_md_btn_f;
+static SDL_Rect ui_md_art, ui_md_col;           /* v111d: the artwork, and the column it sits in */
+static int64_t ui_md_t0;                        /* when the card started to grow or shrink */
+static int ui_md_closing, ui_md_px = 15;
+static const char *const ui_md_tag[UI_MD_F] = { "artist", "title", "album", "date", "track", "genre" };  /* the player's names */
 
 /* the small round button on the artwork */
-static void ui_md_button(const SDL_Rect *art, int a)
+static void ui_md_button(const SDL_Rect *art, const SDL_Rect *col, int a)
 {
     int s = av_clip(art->w / 9, 24, 40);
 
@@ -32268,6 +32276,8 @@ static void ui_md_button(const SDL_Rect *art, int a)
         return;
     ui_md_btn = (SDL_Rect){ art->x + art->w - s - 8, art->y + art->h - s - 8, s, s };
     ui_md_btn_f = ui_md_frame;
+    ui_md_art = *art;                           /* v111d */
+    ui_md_col = *col;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, a * 150 / 255);
     ui_rr_fill(&ui_md_btn, s / 2);
@@ -32288,7 +32298,16 @@ static void ui_md_close(void)
 {
     ui_md_stop();
     ui_md_on = 0;
+    ui_md_closing = 0;
     ui_md_msg[0] = 0;
+}
+
+/* v111d: shrink back into the artwork, then close */
+static void ui_md_fade_out(void)
+{
+    ui_md_stop();
+    ui_md_closing = 1;
+    ui_md_t0 = av_gettime_relative();
 }
 
 static void ui_md_run(const char *const argv[], const char *input)
@@ -32358,7 +32377,6 @@ static void ui_md_apply(void)
 
 static void ui_md_open(VideoState *is)
 {
-    static const char *const tag[UI_MD_F] = { "artist", "title", "album", "date", "track", "genre" };
     int k;
 
     if (q_pos < 0 || !is || !is->ic)
@@ -32366,10 +32384,10 @@ static void ui_md_open(VideoState *is)
     memset(ui_md_e, 0, sizeof(ui_md_e));
     av_strlcpy(ui_md_path, q_items[q_pos], sizeof(ui_md_path));
     for (k = 0; k < UI_MD_F; k++) {
-        AVDictionaryEntry *e = av_dict_get(is->ic->metadata, tag[k], NULL, 0);
+        AVDictionaryEntry *e = av_dict_get(is->ic->metadata, ui_md_tag[k], NULL, 0);
 
         if (!e && is->audio_st)
-            e = av_dict_get(is->audio_st->metadata, tag[k], NULL, 0);
+            e = av_dict_get(is->audio_st->metadata, ui_md_tag[k], NULL, 0);
         if (e)
             av_strlcpy(ui_md_e[0].f[k], e->value, sizeof(ui_md_e[0].f[k]));
         ui_md_cur[k] = (int)strlen(ui_md_e[0].f[k]);
@@ -32380,6 +32398,8 @@ static void ui_md_open(VideoState *is)
     ui_md_msg[0] = 0;
     ui_md_artfor[0] = 0;
     ui_md_on = 1;
+    ui_md_closing = 0;
+    ui_md_t0 = av_gettime_relative();
     SDL_StartTextInput();
     if (cfg_details_online)
         ui_md_search();
@@ -32446,24 +32466,33 @@ static void ui_md_read(void)
         av_strlcpy(ui_md_msg, "No matches. Edit artist or title and search again", sizeof(ui_md_msg));
 }
 
-/* after a save: forget the old cover, and start the song again so the new details show */
+/* after a save: the song plays on (the old file stays open until it ends), only what is shown is refreshed */
 static void ui_md_saved(VideoState *is)
 {
-    int i;
+    int i, k;
 
-    if (ui_cov_mu) {
+    if (ui_cov_mu) {                            /* forget the old cover, so it is read again */
         SDL_LockMutex(ui_cov_mu);
         for (i = 0; i < ui_cov_n; i++)
             if (ui_cov[i].state && !strcmp(ui_cov[i].path, ui_md_path))
                 ui_cov[i].path[0] = 0;
         SDL_UnlockMutex(ui_cov_mu);
     }
-    ui_md_close();
-    ui_apl_say("Details saved to the file");
-    if (is && q_pos >= 0 && !strcmp(q_items[q_pos], ui_md_path)) {
-        q_forced = q_pos;
-        ui_end_current(is);
+    if (is && is->ic && q_pos >= 0 && !strcmp(q_items[q_pos], ui_md_path)) {
+        for (k = 0; k < UI_MD_F; k++) {
+            const char *v = ui_md_e[ui_md_i].f[k];
+
+            if (!*v)                            /* the helper leaves empty boxes alone, so do we */
+                continue;
+            av_dict_set(&is->ic->metadata, ui_md_tag[k], v, 0);
+            if (is->audio_st)
+                av_dict_set(&is->audio_st->metadata, ui_md_tag[k], v, 0);
+        }
+        ui_mpris_again = 1;
+        is->force_refresh = 1;
     }
+    ui_md_fade_out();
+    ui_apl_say("Details saved to the file");
 }
 
 static void ui_md_tick(VideoState *is)
@@ -32474,7 +32503,7 @@ static void ui_md_tick(VideoState *is)
 
     if (!ui_md_on)
         return;
-    if (is && av_gettime_relative() - drawn > 33000) {
+    if (is && av_gettime_relative() - drawn > (av_gettime_relative() - ui_md_t0 < 300000 ? 14000 : 33000)) {
         drawn = av_gettime_relative();
         is->force_refresh = 1;
     }
@@ -32511,7 +32540,7 @@ static void ui_md_pill(const SDL_Rect *r, const char *s, int strong, int off)
     else
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 34);
     ui_rr_fill(r, r->h / 2);
-    ui_label(r->x + (r->w - ui_text_width(s, 15)) / 2, r->y + r->h / 2, s, 15, 255, 255, 255, off ? 90 : 240);
+    ui_label(r->x + (r->w - ui_text_width(s, ui_md_px)) / 2, r->y + r->h / 2, s, ui_md_px, 255, 255, 255, off ? 90 : 240);
 }
 
 static void ui_md_picture(const SDL_Rect *r)
@@ -32557,9 +32586,10 @@ static void ui_md_picture(const SDL_Rect *r)
 
 static void ui_md_draw(VideoState *is)
 {
-    int rw, rh, x, y, w, h, k, art;
+    int rw, rh, x, y, w, h, k, i, art, pad, row_h, fpx, lab, fy;
+    double z, t, e;
     char s[220];
-    SDL_Rect all, row, pic;
+    SDL_Rect cur, row, pic;
 
     if (!ui_md_on)
         return;
@@ -32567,86 +32597,113 @@ static void ui_md_draw(VideoState *is)
         ui_md_close();
         return;
     }
+    t = av_clipd((av_gettime_relative() - ui_md_t0) / 260000.0, 0.0, 1.0);
+    e = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);        /* fast at first, soft at the end */
+    if (ui_md_closing) {
+        if (t >= 1.0) {
+            ui_md_close();
+            return;
+        }
+        e = 1.0 - e;
+    }
     SDL_GetRendererOutputSize(renderer, &rw, &rh);
-    w = FFMIN(580, rw - 16);
-    h = FFMIN(392, rh - 8);
-    x = (rw - w) / 2;
-    y = (rh - h) / 2;
+    /* over the artwork column, so the lyrics stay clear; never too small to use */
+    w = FFMIN(av_clip(ui_md_col.w, 440, 660), rw - 16);
+    h = FFMIN(av_clip(ui_md_col.h + 90, 560, 880), rh - 52);  /* clear of the tab strip */
+    x = av_clip(ui_md_col.x + (ui_md_col.w - w) / 2, 8, FFMAX(rw - w - 8, 8));
+    y = av_clip(ui_md_col.y + (ui_md_col.h - h) / 2, 44, FFMAX(rh - h - 8, 44));
     ui_md_card = (SDL_Rect){ x, y, w, h };
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    all = (SDL_Rect){ 0, 0, rw, rh };
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 150);
-    SDL_RenderFillRect(renderer, &all);
-    SDL_SetRenderDrawColor(renderer, 26, 24, 28, 248);
-    ui_rr_fill(&ui_md_card, 18);
-    ui_label(x + 20, y + 28, "Details and artwork", 20, 255, 255, 255, 255);
+    cur.x = ui_md_art.x + (int)((x - ui_md_art.x) * e);
+    cur.y = ui_md_art.y + (int)((y - ui_md_art.y) * e);
+    cur.w = ui_md_art.w + (int)((w - ui_md_art.w) * e);
+    cur.h = ui_md_art.h + (int)((h - ui_md_art.h) * e);
 
-    ui_md_sw = row = (SDL_Rect){ x, y + 48, w, 32 };
-    ui_label(x + 20, row.y + 16, "Fetch details and artwork online", 16, 235, 235, 235, 230);
+    ui_glass(&cur, 28);                     /* the same frosted glass as the menus */
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_RenderSetClipRect(renderer, &cur);  /* what is inside is uncovered as the card grows */
+
+    z = av_clipd(FFMIN(w / 460.0, h / 600.0), 0.62, 1.4);   /* everything scales with the card */
+    pad = (int)(26 * z);
+    row_h = FFMIN((int)(42 * z), (h - (int)(250 * z)) / UI_MD_F);
+    fpx = FFMAX((int)(16 * z), 12);
+    ui_md_px = fpx;
+    ui_label(x + pad, y + (int)(34 * z), "Details and artwork", (int)(22 * z), 255, 255, 255, 255);
+
+    ui_md_sw = row = (SDL_Rect){ x + pad - 20, y + (int)(58 * z), w - 2 * pad + 40, (int)(36 * z) };
+    ui_label(x + pad, row.y + row.h / 2, "Fetch details and artwork online", fpx, 235, 235, 235, 230);
     ui_pb_switch(&row, cfg_details_online);
 
-    art = FFMAX(FFMIN(160, w / 3 - 24), 80);
-    pic = (SDL_Rect){ x + 20, y + 92, art, art };
+    /* the cover in the middle, with the arrows at its sides */
+    art = av_clip(h - (int)(250 * z) - UI_MD_F * row_h, (int)(48 * z), (int)(240 * z));
+    pic = (SDL_Rect){ x + (w - art) / 2, y + (int)(104 * z), art, art };
     ui_md_picture(&pic);
-    ui_md_prev = (SDL_Rect){ pic.x, pic.y + art + 8, 32, 28 };
-    ui_md_next = (SDL_Rect){ pic.x + art - 32, pic.y + art + 8, 32, 28 };
+    ui_md_prev = (SDL_Rect){ pic.x - (int)(56 * z), pic.y + art / 2 - (int)(17 * z), (int)(40 * z), (int)(34 * z) };
+    ui_md_next = ui_md_prev;
+    ui_md_next.x = pic.x + art + (int)(16 * z);
     ui_md_pill(&ui_md_prev, "<", 0, ui_md_n < 2);
     ui_md_pill(&ui_md_next, ">", 0, ui_md_n < 2);
     if (ui_md_i)
-        snprintf(s, sizeof(s), "%d of %d", ui_md_i, ui_md_n - 1);
+        snprintf(s, sizeof(s), "%d of %d  \xc2\xb7  %s%s", ui_md_i, ui_md_n - 1, ui_md_e[ui_md_i].src,
+                 ui_md_e[ui_md_i].match ? ", likely" : ", check it");
     else
         av_strlcpy(s, "In file", sizeof(s));
-    ui_label(pic.x + (art - ui_text_width(s, 14)) / 2, ui_md_prev.y + 14, s, 14, 220, 220, 220, 230);
-    if (ui_md_i) {
-        snprintf(s, sizeof(s), "%s%s", ui_md_e[ui_md_i].src, ui_md_e[ui_md_i].match ? ", likely" : ", check it");
-        ui_fit_text(s, 13, art);
-        ui_label(pic.x + (art - ui_text_width(s, 13)) / 2, ui_md_prev.y + 42, s, 13, 200, 200, 200, 180);
-    }
+    ui_fit_text(s, fpx - 2, w - 2 * pad);
+    ui_label(x + (w - ui_text_width(s, fpx - 2)) / 2, pic.y + art + (int)(16 * z), s, fpx - 2, 225, 225, 225, 210);
 
+    lab = (int)(74 * z);
+    fy = pic.y + art + (int)(34 * z);
     for (k = 0; k < UI_MD_F; k++) {
         char *b = ui_md_e[ui_md_i].f[k];
         int tx, st, cy, room, focus;
-        SDL_Rect box = { x + art + 110, y + 92 + k * 34, w - art - 130, 28 };
+        SDL_Rect box = { x + pad + lab, fy + k * row_h, w - 2 * pad - lab, row_h - (int)(8 * z) }, in;
 
         ui_md_box[k] = box;
         cy = box.y + box.h / 2;
         focus = k == ui_md_f;
-        ui_label(x + art + 36, cy, ui_md_name[k], 14, 200, 200, 200, 210);
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, focus ? 40 : 20);
-        ui_rr_fill(&box, 8);
-        tx = box.x + 8;
-        room = box.w - 16;
+        ui_label(x + pad, cy, ui_md_name[k], fpx - 1, 215, 215, 215, 220);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, focus ? 46 : 22);
+        ui_rr_fill(&box, box.h / 3);
+        if (!ui_md_closing)
+            ui_ib_add(&box);                /* v111d: the text cursor over the box */
+        tx = box.x + 10;
+        room = box.w - 20;
         ui_md_cur[k] = av_clip(ui_md_cur[k], 0, (int)strlen(b));
-        st = focus ? ui_ed_start(b, ui_md_cur[k], 15, room) : 0;
-        ui_tx_reg(UI_TX_M0 + k, b, 255, &ui_md_cur[k], &box, tx, st, 15, NULL);
-        SDL_RenderSetClipRect(renderer, &box);
-        ui_tx_sel(UI_TX_M0 + k, tx, cy, 15, st, room);
+        st = focus ? ui_ed_start(b, ui_md_cur[k], fpx, room) : 0;
+        ui_tx_reg(UI_TX_M0 + k, b, 255, &ui_md_cur[k], &box, tx, st, fpx, NULL);
+        if (!SDL_IntersectRect(&box, &cur, &in))
+            continue;                       /* not uncovered yet */
+        SDL_RenderSetClipRect(renderer, &in);
+        ui_tx_sel(UI_TX_M0 + k, tx, cy, fpx, st, room);
         if (b[st])
-            ui_label(tx, cy, b + st, 15, 245, 245, 245, 255);
+            ui_label(tx, cy, b + st, fpx, 245, 245, 245, 255);
         if (focus) {
-            SDL_Rect caret = { tx + ui_ed_cx(b, st, ui_md_cur[k], 15) + 1, cy - 9, 1, 18 };
+            SDL_Rect caret = { tx + ui_ed_cx(b, st, ui_md_cur[k], fpx) + 1, cy - fpx * 6 / 10, 1, fpx * 12 / 10 };
 
             SDL_SetRenderDrawColor(renderer, 255, 255, 255, 220);
             SDL_RenderFillRect(renderer, &caret);
         }
-        SDL_RenderSetClipRect(renderer, NULL);
+        SDL_RenderSetClipRect(renderer, &cur);
     }
 
     av_strlcpy(s, ui_md_msg, sizeof(s));
-    ui_fit_text(s, 14, w - 40);
-    ui_label(x + 20, y + h - 66, s, 14, 230, 230, 230, 220);
-    ui_md_find = (SDL_Rect){ x + 20, y + h - 46, 140, 32 };
-    ui_md_yes  = (SDL_Rect){ x + w - 116, y + h - 46, 96, 32 };
-    ui_md_no   = (SDL_Rect){ x + w - 222, y + h - 46, 96, 32 };
+    ui_fit_text(s, fpx - 1, w - 2 * pad);
+    ui_label(x + pad, y + h - (int)(80 * z), s, fpx - 1, 230, 230, 230, 220);
+    i = (int)(40 * z);                      /* the buttons' height */
+    ui_md_find = (SDL_Rect){ x + pad, y + h - pad - i, (int)(156 * z), i };
+    ui_md_yes  = (SDL_Rect){ x + w - pad - (int)(108 * z), y + h - pad - i, (int)(108 * z), i };
+    ui_md_no   = (SDL_Rect){ ui_md_yes.x - (int)(116 * z), ui_md_yes.y, (int)(108 * z), i };
     ui_md_pill(&ui_md_find, "Search online", 0, !!ui_md_pid);
     ui_md_pill(&ui_md_no, "Cancel", 0, ui_md_pid && ui_md_saving);
     ui_md_pill(&ui_md_yes, "Apply", 1, !!ui_md_pid);
+    SDL_RenderSetClipRect(renderer, NULL);
 }
 
 static int ui_md_event(VideoState *is, SDL_Event *ev)
 {
     int x, y, k;
 
+    if (ui_md_on && ui_md_closing)          /* v111d: on its way out: nothing more to handle */
+        return 0;
     if (!ui_md_on) {
         if (ev->type != SDL_MOUSEBUTTONDOWN || ev->button.button != SDL_BUTTON_LEFT || ui_md_frame - ui_md_btn_f > 1 ||
             ui_menu_open || ui_q_open || ui_info_open || ui_ctx_open || ui_prefs_open || ui_pk_open || ui_apl_open || ui_rc_on ||
@@ -32663,7 +32720,7 @@ static int ui_md_event(VideoState *is, SDL_Event *ev)
             if (ui_md_pid && ui_md_saving)
                 break;
             if (ui_pf_in(&ui_md_no, x, y) || !ui_pf_in(&ui_md_card, x, y)) {
-                ui_md_close();
+                ui_md_fade_out();
             } else if (ui_pf_in(&ui_md_sw, x, y)) {
                 cfg_details_online = !cfg_details_online;
                 settings_save();
@@ -32685,7 +32742,7 @@ static int ui_md_event(VideoState *is, SDL_Event *ev)
             break;
         case SDL_KEYDOWN:
             if (ev->key.keysym.sym == SDLK_ESCAPE && !(ui_md_pid && ui_md_saving))
-                ui_md_close();
+                ui_md_fade_out();
             else if (ev->key.keysym.sym == SDLK_TAB)
                 ui_md_f = (ui_md_f + (ev->key.keysym.mod & KMOD_SHIFT ? UI_MD_F - 1 : 1)) % UI_MD_F;
             else if (ev->key.keysym.sym == SDLK_RETURN || ev->key.keysym.sym == SDLK_KP_ENTER)
