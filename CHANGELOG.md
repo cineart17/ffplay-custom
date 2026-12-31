@@ -1,5 +1,10 @@
 # Changelog
 
+## v111e
+
+- "Details and artwork": the covers found online are a strip that scrolls and drags smoothly, instead of arrow buttons.
+- The switch now reads "Automatically fetch details and artwork online".
+
 ## v111d
 
 - "Details and artwork": a bigger frosted glass card that grows out of the artwork and shrinks back into it,
