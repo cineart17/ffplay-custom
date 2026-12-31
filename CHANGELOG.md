@@ -1,5 +1,9 @@
 # Changelog
 
+## v111i
+
+- The subtitle preview is drawn with the same frosted glass as the menus, in the look opposite to the one in use.
+
 ## v111h
 
 - Corners are always fully round; the Roundness of corners slider is removed.

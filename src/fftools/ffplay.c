@@ -10059,21 +10059,17 @@ static int ui_pv_room(const SDL_Rect *view)
            view->h >= 380 ? UI_PV_H + 8 : 0;
 }
 
-/* v111h: the sample words on the opposite frost: a light one under Dark glass, a dark one under Light glass */
+/* v111i: the sample words on the menus' own frosted glass, in the look opposite to the one in use */
 static void ui_pv_draw(const SDL_Rect *r)
 {
     SDL_Rect old, cut;
     VideoState *is = cur_tab->is;
-    int ink = ui_ink_dark;
+    int ink = ui_ink_dark, look = cfg_light;
 
-    ui_ink_dark = 0;                            /* the colors are drawn as they are */
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    if (cfg_light)
-        SDL_SetRenderDrawColor(renderer, 30, 33, 40, 255);
-    else
-        SDL_SetRenderDrawColor(renderer, 218, 222, 229, 255);
-    ui_rr_fill(r, 14);
-    ui_grain(r, 14);                            /* the fine grain of frosted glass */
+    cfg_light = !look;                          /* only while the preview's glass is drawn */
+    ui_glass(r, 16);
+    cfg_light = look;
+    ui_ink_dark = 0;                            /* the sample words keep their own colors */
     ui_st_pv = 1;
     cut = *r;
     SDL_RenderGetClipRect(renderer, &old);
