@@ -90,6 +90,7 @@ chmod 644 "$PKG/usr/share/applications/$NAME.desktop"
 # Licence and source pointers (the LGPL asks for these next to a binary)
 install -m 644 "$REPO/LICENSE" "$PKG/usr/share/doc/$NAME/LICENSE"
 install -m 644 "$REPO/NOTICE.md" "$PKG/usr/share/doc/$NAME/NOTICE.md"
+install -m 644 "$REPO/assets/LICENSE.logo" "$PKG/usr/share/doc/$NAME/LICENSE.logo"
 install -m 644 "$REPO/README.md" "$PKG/usr/share/doc/$NAME/README.md"
 install -m 644 "$REPO/patches/ffplay-custom.patch" "$PKG/usr/share/doc/$NAME/ffplay-custom.patch"
 cat > "$PKG/usr/share/doc/$NAME/copyright" <<COPY

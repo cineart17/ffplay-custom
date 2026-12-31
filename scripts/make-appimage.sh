@@ -57,6 +57,7 @@ install -m 755 "$REPO/scripts/allow-mounting.sh" "$APP/usr/bin/$NAME-allow-mount
 install -m 644 "$REPO/assets/logo.png" "$APP/usr/share/$NAME/logo.png"
 cp "$REPO/assets/logo.png" "$STAGE/$NAME.png"
 install -m 644 "$REPO/LICENSE" "$REPO/NOTICE.md" "$REPO/patches/ffplay-custom.patch" "$APP/usr/share/doc/$NAME/"
+install -m 644 "$REPO/assets/LICENSE.logo" "$APP/usr/share/doc/$NAME/"
 
 cat > "$STAGE/$NAME.desktop" <<'DESK'
 [Desktop Entry]

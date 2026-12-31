@@ -102,6 +102,24 @@ sudo dnf install ./ffplay-custom-*.rpm
 
 It installs as `ffplay-custom` only and leaves Fedora's own FFmpeg alone. To remove it: `sudo dnf remove ffplay-custom`.
 
+### AppImage (experimental, x86_64)
+
+One file that runs without installing. If the [Releases page](../../releases/latest) has an `.AppImage`, download it,
+then in the folder you saved it in:
+
+```bash
+chmod +x ffplay-custom-*.AppImage
+./ffplay-custom-*.AppImage ~/Music
+```
+
+If it will not start because of FUSE, add `--appimage-extract-and-run` right after the file name.
+
+It bundles SDL2, SDL2_ttf, dav1d and some other libraries, but still uses your system's `python3` (with `gi` and
+`mutagen`), `zenity`, `fontconfig` and `udisks2`. To allow mounting drives from the file picker, run it once with
+`--allow-mounting`. To remove it, delete the file; your settings stay in `~/.config/ffplay-custom/`.
+
+To make one yourself, build the player (below), then run `./scripts/make-appimage.sh`. It lands in `dist/`.
+
 ### Or build it yourself
 
 Use this on other systems, or if you want the very latest changes. It is tested on **Ubuntu 24.04**, and it should work on
@@ -311,7 +329,8 @@ git push
 
 ffplay-custom is a modified version of FFmpeg's `ffplay.c`, so it is licensed under the **GNU Lesser General Public License,
 version 2.1 or later**, like FFmpeg itself. The full text is in [LICENSE](LICENSE). [NOTICE.md](NOTICE.md) lists what was
-modified, the build configuration and the licences of the libraries it uses.
+modified, the build configuration and the licences of the libraries it uses. The logo comes from the
+elementary icon theme and is under GPL 3.0 or later.
 
 If you share a compiled build of ffplay-custom (a GitHub release, for example), the LGPL asks you to also make the matching
 source available. This repository does that, as long as the release is built from the same commit.

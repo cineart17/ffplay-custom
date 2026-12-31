@@ -2,6 +2,9 @@
 
 ## Repository (after v112g)
 
+- Online cover art is fetched at up to 1200 px (was 600 px from Apple, 500 px from the Cover Art Archive).
+- NOTICE.md credits the elementary icon used as the logo; the packages carry its GPL 3 text.
+- README: how to run and build the AppImage.
 - README and REQUIREMENTS checked against the source: keys, the order of the
   queue views, uninstall steps, helpers and Fedora package names.
 

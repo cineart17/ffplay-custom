@@ -164,7 +164,7 @@ def from_itunes(artist, title):
     return [{"source": "itunes", "artist": r.get("artistName", ""), "title": r.get("trackName", ""),
              "album": r.get("collectionName", ""), "date": (r.get("releaseDate") or "")[:10],
              "tracknumber": str(r.get("trackNumber") or ""), "genre": r.get("primaryGenreName", ""),
-             "art_url": (r.get("artworkUrl100") or "").replace("100x100bb", "600x600bb")}
+             "art_url": (r.get("artworkUrl100") or "").replace("100x100bb", "1200x1200bb")}
             for r in data.get("results", [])]
 
 
@@ -183,7 +183,7 @@ def from_musicbrainz(artist, title):
             "title": rec.get("title", ""), "album": rel.get("title", ""),
             "date": rel.get("date") or rec.get("first-release-date", ""),
             "tracknumber": str(track[0].get("number", "")), "genre": "",
-            "art_url": f"https://coverartarchive.org/release/{rel['id']}/front-500" if rel.get("id") else ""})
+            "art_url": f"https://coverartarchive.org/release/{rel['id']}/front-1200" if rel.get("id") else ""})
     return out
 
 

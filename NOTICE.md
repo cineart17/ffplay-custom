@@ -12,6 +12,13 @@ ffplay-custom is a modified version of `fftools/ffplay.c` from **FFmpeg 6.1.1** 
 
 The license header at the top of `ffplay.c` must stay in the file.
 
+## Artwork
+
+`assets/logo.png` is the `applications-multimedia` icon of the elementary icon theme
+(https://github.com/elementary/icons), rendered as a PNG. It is by elementary and its contributors and is licensed
+under the GNU General Public License, version 3 or later (see `assets/LICENSE.logo`). This applies to the logo
+only, not to the player's code.
+
 ## Build configuration
 
 ```

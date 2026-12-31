@@ -88,6 +88,7 @@ MimeType=audio/mpeg;audio/mp4;audio/x-m4a;audio/ogg;audio/opus;audio/x-opus+ogg;
 DESK
 
 install -m 644 "$REPO/LICENSE" "$PKG/usr/share/licenses/$NAME/LICENSE"
+install -m 644 "$REPO/assets/LICENSE.logo" "$PKG/usr/share/licenses/$NAME/LICENSE.logo"
 install -m 644 "$REPO/NOTICE.md" "$REPO/README.md" "$REPO/patches/ffplay-custom.patch" "$PKG/usr/share/doc/$NAME/"
 
 BAD=$(find "$PKG" \( -name 'ffplay' -o -name 'ffmpeg' -o -name 'ffprobe' -o -name 'libav*' -o -name 'libsw*' -o -name 'libpostproc*' \) | head -5)
@@ -106,7 +107,7 @@ Name:       $NAME
 Version:    ${TAG#v}
 Release:    1%{?dist}
 Summary:    Music and video player built by reworking FFmpeg's ffplay
-License:    LGPL-2.1-or-later
+License:    LGPL-2.1-or-later AND GPL-3.0-or-later
 URL:        https://github.com/cineart17/ffplay-custom
 Requires:   zenity
 Requires:   python3
@@ -132,6 +133,7 @@ cp -a "$PKG/." %{buildroot}/
 
 %files
 %license /usr/share/licenses/$NAME/LICENSE
+%license /usr/share/licenses/$NAME/LICENSE.logo
 %doc /usr/share/doc/$NAME
 /usr/bin/$NAME
 /usr/bin/ffplay-mpris
