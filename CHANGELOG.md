@@ -1,5 +1,12 @@
 # Changelog
 
+## v114
+
+- Lyrics card: the first result is selected and previewed as soon as it arrives. The countdown keeps running until a
+  choice is tapped.
+- Smooth tick and x on the lyrics card.
+- Artwork card: found covers are previewed at a smaller size, and a High-res switch fetches the big one.
+
 ## v113
 
 - Lyrics card: fetched lyrics are listed under the lyrics. Tap one to try it against the song, then the tick saves it.

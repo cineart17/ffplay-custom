@@ -227,6 +227,36 @@ def image_type(data):
     return ""
 
 
+def image_size(data):
+    """(width, height) of a PNG or JPEG, (0, 0) if unknown."""
+    if image_type(data) == "image/png":
+        return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    i = 2
+    while i + 9 < len(data) and data[i] == 0xFF:
+        mark = data[i + 1]
+        if mark == 0xFF:  # padding
+            i += 1
+            continue
+        if 0xC0 <= mark <= 0xCF and mark not in (0xC4, 0xC8, 0xCC):
+            return int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
+        i += 2 + int.from_bytes(data[i + 2:i + 4], "big")
+    return 0, 0
+
+
+def hires(small):
+    """The big version of a found cover; its address was noted beside the small one."""
+    url = Path(str(small) + ".url").read_text()
+    data = get(url)
+    if not image_type(data):
+        raise RuntimeError("not a picture")
+    w, h = image_size(data)
+    if max(w, h) <= max(image_size(small.read_bytes())):
+        return {"bigger": 0}
+    big = small.with_name(f"{small.stem}-hi.{image_type(data)[6:]}")
+    big.write_bytes(data)
+    return {"bigger": 1, "art_file": str(big), "width": w, "height": h}
+
+
 def search(path, artist, title):
     tags, a, t, _ = read_song(path)
     artist, title = clean_artist(artist) or a, clean_title(title) or t
@@ -246,10 +276,12 @@ def search(path, artist, title):
     for i, c in enumerate(found[:8]):
         c["art_file"] = ""
         try:
-            data = get(c["art_url"]) if c["art_url"] else b""
+            small = c["art_url"].replace("1200x1200bb", "600x600bb").replace("/front-1200", "/front-500")
+            data = get(small) if small else b""
             if image_type(data):
                 p = CACHE / f"art{i}.{image_type(data)[6:]}"
                 p.write_bytes(data)
+                Path(str(p) + ".url").write_text(c["art_url"])
                 c["art_file"] = str(p)
         except Exception:
             pass  # many releases simply have no cover
@@ -347,7 +379,7 @@ def read_plain(text):
 
 def main():
     ap = argparse.ArgumentParser(description="Online lyrics, details and art for ffplay-custom")
-    ap.add_argument("command", choices=("lyrics", "lyrics-list", "search", "apply"))
+    ap.add_argument("command", choices=("lyrics", "lyrics-list", "search", "hires", "apply"))
     ap.add_argument("path")
     ap.add_argument("--artist", default="")
     ap.add_argument("--title", default="")
@@ -361,6 +393,8 @@ def main():
             out = lyrics_list(path, args.artist, args.title)
         elif args.command == "lyrics":
             out = lyrics(path, args.artist, args.title)
+        elif args.command == "hires":
+            out = hires(path)
         elif args.command == "search":
             out = search(path, args.artist, args.title)
         else:
@@ -372,6 +406,9 @@ def main():
         print("status\t" + out.get("status", "error"))
         for synced, seconds, name in out.get("choices", []):
             print(f"c\t{synced}\t{seconds}\t{name}")
+    elif args.plain and args.command == "hires":
+        for name, value in out.items():
+            print(f"{name}\t{int(value) if name == 'ok' else one_line(value)}")
     elif args.plain:
         print_plain(out)
     else:

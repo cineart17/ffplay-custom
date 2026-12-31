@@ -5594,6 +5594,7 @@ enum { UI_IC_OPEN, UI_IC_FOLDER, UI_IC_FILE, UI_IC_QUEUE, UI_IC_INFO, UI_IC_GEAR
        UI_IC_WHEN, UI_IC_PERSON, UI_IC_MEDAL,   /* v110n */
        UI_IC_REW10, UI_IC_FWD10,                /* v110ze */
        UI_IC_HEART, UI_IC_HEART_ON,             /* v110zw: favourite: outline and solid */
+       UI_IC_CHECK,                             /* v114 */
        UI_IC_N };
 #define UI_IC_MAXS 80
 typedef struct { float a, b, c, d, e, f; int arc; } UiStroke;       /* a line (a,b to c,d) or an arc (centre a,b, radius c, angles e to f) */
@@ -5982,6 +5983,10 @@ static void ui_icon_build(int id)
     case UI_IC_SEARCH:
         ic_arc(10.5f, 10.5f, 6.5f, 0, 360);
         ic_seg(15.5f, 15.5f, 20, 20);
+        break;
+    case UI_IC_CHECK:                           /* v114 */
+        ic_seg(5, 12.5f, 10, 17.5f);
+        ic_seg(10, 17.5f, 19, 7);
         break;
     case UI_IC_X:
         ic_seg(7, 7, 17, 17);
@@ -7746,6 +7751,7 @@ static int ui_md_on = 0;                        /* v111c */
 #define UI_LC_SECS 8                            /* then the best match is saved */
 static int ui_lc_on = 0;                        /* 0 none, 1 looking, 2 choices, 3 a message */
 static int ui_lc_n, ui_lc_sel = -1;
+static int ui_lc_picked;                        /* v114: a choice was tapped (the first one is only shown) */
 static struct { char file[1024]; int synced, secs; SDL_Rect r; } ui_lc_c[UI_LC_N];
 static char ui_lc_song[4096], ui_lc_msg[160];
 static int64_t ui_lc_until, ui_lc_anchor_t;
@@ -32924,7 +32930,8 @@ end:
 #define UI_MD_N 9
 static const char *const ui_md_key[UI_MD_F] = { "artist", "title", "album", "date", "tracknumber", "genre" };
 static const char *const ui_md_name[UI_MD_F] = { "Artist", "Title", "Album", "Date", "Track", "Genre" };
-static struct { char f[UI_MD_F][256]; char art[1024]; char src[16]; int match; } ui_md_e[UI_MD_N];  /* 0 = the file as it is */
+static struct { char f[UI_MD_F][256]; char art[1024]; char src[16]; int match;
+                char hi[1024]; int hi_got, hi_on, hi_w, hi_h; } ui_md_e[UI_MD_N];  /* v114: hi_got 1 fetched, -1 nothing bigger */  /* 0 = the file as it is */
 static char ui_md_path[4096], ui_md_msg[200], ui_md_out[32768];
 static int ui_md_n, ui_md_i, ui_md_cur[UI_MD_F], ui_md_f, ui_md_len, ui_md_fd = -1, ui_md_saving;
 static pid_t ui_md_pid;
@@ -32936,6 +32943,8 @@ static int ui_md_grab, ui_md_grab_x, ui_md_moved, ui_md_dir;        /* dir: whic
 static int64_t ui_md_wheel_t, ui_md_frame_t;
 static SDL_Rect ui_md_btn, ui_md_card, ui_md_sw, ui_md_find, ui_md_no, ui_md_yes, ui_md_box[UI_MD_F];
 static unsigned ui_md_btn_f;
+static SDL_Rect ui_md_hib;                      /* v114: the High-res button */
+static int ui_md_hiing, ui_md_hi_i;             /* v114: the helper is getting a bigger picture, for this match */
 static SDL_Rect ui_md_art, ui_md_col;           /* v111d: the artwork, and the column it sits in */
 static int64_t ui_md_t0;                        /* when the card started to grow or shrink */
 static int ui_md_closing, ui_md_px = 15;
@@ -32966,6 +32975,7 @@ static void ui_md_stop(void)
     waitpid(ui_md_pid, NULL, 0);
     close(ui_md_fd);
     ui_md_pid = 0;
+    ui_md_hiing = 0;
 }
 
 static void ui_md_close(void)
@@ -33055,10 +33065,65 @@ static void ui_md_apply(void)
         return;
     for (k = 0; k < UI_MD_F; k++)
         n += snprintf(in + n, sizeof(in) - n, "%s\t%s\n", ui_md_key[k], ui_md_e[ui_md_i].f[k]);
-    snprintf(in + n, sizeof(in) - n, "art_file\t%s\n", ui_md_e[ui_md_i].art);
+    snprintf(in + n, sizeof(in) - n, "art_file\t%s\n", ui_md_e[ui_md_i].hi_on ? ui_md_e[ui_md_i].hi : ui_md_e[ui_md_i].art);
     ui_md_saving = 1;
     av_strlcpy(ui_md_msg, "Saving...", sizeof(ui_md_msg));
     ui_md_run(argv, in);
+}
+
+/* v114: on or off; the first time on, the bigger picture is fetched */
+static void ui_md_hires(void)
+{
+    const char *argv[] = { "ffplay-fetch", "hires", ui_md_e[ui_md_i].art, "--plain", NULL };
+
+    if (ui_md_pid || !ui_md_i || !*ui_md_e[ui_md_i].art || ui_md_e[ui_md_i].hi_got < 0)
+        return;
+    if (ui_md_e[ui_md_i].hi_got) {
+        ui_md_e[ui_md_i].hi_on = !ui_md_e[ui_md_i].hi_on;
+        return;
+    }
+    ui_md_saving = 0;
+    ui_md_hiing = 1;
+    ui_md_hi_i = ui_md_i;
+    ui_md_msg[0] = 0;
+    ui_md_run(argv, NULL);
+    if (!ui_md_pid)
+        ui_md_hiing = 0;
+}
+
+static void ui_md_hires_read(void)
+{
+    char *line, *next, *v;
+    int ok = 0, bigger = 0, i = ui_md_hi_i;
+
+    ui_md_hiing = 0;
+    for (line = ui_md_out; line && *line; line = next) {
+        next = strchr(line, '\n');
+        if (next)
+            *next++ = 0;
+        v = strchr(line, '\t');
+        if (!v)
+            continue;
+        *v++ = 0;
+        if (!strcmp(line, "ok"))
+            ok = atoi(v);
+        else if (!strcmp(line, "bigger"))
+            bigger = atoi(v);
+        else if (!strcmp(line, "art_file"))
+            av_strlcpy(ui_md_e[i].hi, v, sizeof(ui_md_e[i].hi));
+        else if (!strcmp(line, "width"))
+            ui_md_e[i].hi_w = atoi(v);
+        else if (!strcmp(line, "height"))
+            ui_md_e[i].hi_h = atoi(v);
+    }
+    if (!ok) {
+        av_strlcpy(ui_md_msg, "Couldn't get the bigger picture", sizeof(ui_md_msg));
+    } else if (bigger && *ui_md_e[i].hi) {
+        ui_md_e[i].hi_got = ui_md_e[i].hi_on = 1;
+    } else {
+        ui_md_e[i].hi_got = -1;
+        av_strlcpy(ui_md_msg, "There is nothing bigger", sizeof(ui_md_msg));
+    }
 }
 
 static void ui_md_open(VideoState *is)
@@ -33215,7 +33280,9 @@ static void ui_md_tick(VideoState *is)
     waitpid(ui_md_pid, NULL, 0);
     ui_md_pid = 0;
     ui_md_out[ui_md_len] = 0;
-    if (!ui_md_saving)
+    if (ui_md_hiing)
+        ui_md_hires_read();
+    else if (!ui_md_saving)
         ui_md_read();
     else if (strstr(ui_md_out, "ok\t1"))
         ui_md_saved(is);
@@ -33415,8 +33482,22 @@ static void ui_md_draw(VideoState *is)
                  ui_md_e[ui_md_i].match ? ", likely" : ", check it");
     else
         av_strlcpy(s, "In file", sizeof(s));
-    ui_fit_text(s, fpx - 2, w - 2 * pad);
-    ui_label(x + (w - ui_text_width(s, fpx - 2)) / 2, pic.y + art + (int)(16 * z), s, fpx - 2, 225, 225, 225, 210);
+    /* v114: High-res, at the right of the caption */
+    ui_md_hib = (SDL_Rect){ 0, 0, 0, 0 };
+    k = 0;                                      /* the room the button takes */
+    if (ui_md_i && *ui_md_e[ui_md_i].art) {
+        int got = ui_md_e[ui_md_i].hi_got, busy = ui_md_hiing && ui_md_hi_i == ui_md_i;
+        const char *lbl = busy ? "Getting..." : got < 0 ? "No bigger" : "High-res";
+
+        k = ui_text_width("Getting...", fpx) + 24;
+        ui_md_hib = (SDL_Rect){ x + w - pad - k, pic.y + art + (int)(16 * z) - fpx * 9 / 10, k, fpx * 18 / 10 };
+        ui_md_pill(&ui_md_hib, lbl, ui_md_e[ui_md_i].hi_on, got < 0);
+        k += 8;
+        if (ui_md_e[ui_md_i].hi_on)
+            av_strlcatf(s, sizeof(s), "  \xc2\xb7  %d x %d", ui_md_e[ui_md_i].hi_w, ui_md_e[ui_md_i].hi_h);
+    }
+    ui_fit_text(s, fpx - 2, w - 2 * pad - k);
+    ui_label(x + pad + (w - 2 * pad - k - ui_text_width(s, fpx - 2)) / 2, pic.y + art + (int)(16 * z), s, fpx - 2, 225, 225, 225, 210);
 
     lab = (int)(74 * z);
     fy = pic.y + art + (int)(34 * z);
@@ -33494,6 +33575,8 @@ static int ui_md_event(VideoState *is, SDL_Event *ev)
                 settings_save();
                 if (cfg_details_online)
                     ui_md_search();
+            } else if (ui_pf_in(&ui_md_hib, x, y)) {             /* v114 */
+                ui_md_hires();
             } else if (ui_md_n > 1 && ui_pf_in(&ui_md_strip, x, y)) {     /* v111e: take hold of the strip */
                 ui_md_grab = 1;
                 ui_md_moved = 0;
@@ -48767,6 +48850,7 @@ static void ui_lc_open(const char *song)
     ui_lc_on = 1;
     ui_lc_n = ui_lc_sx = 0;
     ui_lc_sel = -1;
+    ui_lc_picked = 0;
     ui_lc_grow = 0.0;
     ui_lc_until = 0;
 }
@@ -48791,7 +48875,8 @@ static void ui_lc_result(char *out)
     if (ui_lc_n) {
         ui_lc_on = 2;
         ui_lc_until = av_gettime_relative() + UI_LC_SECS * 1000000LL;
-        ui_wake();
+        ui_lc_sel = 0;                          /* v114: show the best match straight away */
+        ui_lc_reload();
     } else if (ui_fx_quiet && !strcmp(status, "already has lyrics")) {
         ui_lc_on = 0;
     } else {
@@ -48840,16 +48925,6 @@ static void ui_lc_geom(void)
     }
 }
 
-static void ui_lc_stroke(double x0, double y0, double x1, double y1, int a)
-{
-    double dx = x1 - x0, dy = y1 - y0, len = hypot(dx, dy), nx = -dy / len * 1.2, ny = dx / len * 1.2;
-    SDL_Vertex v[4] = { { { x0 + nx, y0 + ny }, { 255, 255, 255, a } }, { { x1 + nx, y1 + ny }, { 255, 255, 255, a } },
-                        { { x1 - nx, y1 - ny }, { 255, 255, 255, a } }, { { x0 - nx, y0 - ny }, { 255, 255, 255, a } } };
-    static const int idx[6] = { 0, 1, 2, 0, 2, 3 };
-
-    SDL_RenderGeometry(renderer, NULL, v, 4, idx, 6);
-}
-
 static void ui_lc_draw(void)
 {
     int mx, my, i, ar, ag, ab, ink_keep = ui_ink_dark;
@@ -48890,22 +48965,19 @@ static void ui_lc_draw(void)
     }
 
     /* the x grows into a tick once a choice is picked */
-    ui_lc_grow += ((ui_lc_sel >= 0 ? 1.0 : 0.0) - ui_lc_grow) * 0.25;
+    ui_lc_grow += ((ui_lc_picked && ui_lc_sel >= 0 ? 1.0 : 0.0) - ui_lc_grow) * 0.25;
     g = ui_lc_grow;
     i = SDL_PointInRect(&(SDL_Point){ mx, my }, &ui_lc_btn);
     SDL_SetRenderDrawColor(renderer, (int)(255 + (ar - 255) * g), (int)(255 + (ag - 255) * g), (int)(255 + (ab - 255) * g),
                            (int)((i ? 70 : 28) + ((i ? 255 : 225) - (i ? 70 : 28)) * g));
     ui_pill(&ui_lc_btn);
-    if (g < 0.5) {
-        ui_icon(UI_IC_X, ui_lc_btn.x + 8, ui_lc_btn.y + 15, 14, 245, 245, 245, (int)(255 * (1.0 - 2 * g)));
-    } else {
-        double cx = ui_lc_btn.x + 15, cy = ui_lc_btn.y + 15, k = 0.6 + 0.4 * g;
+    /* v114: smooth icons, one fading into the other */
+    if (g < 0.5)
+        ui_icon(UI_IC_X, ui_lc_btn.x + 6, ui_lc_btn.y + 15, 18, 245, 245, 245, (int)(255 * (1.0 - 2 * g)));
+    else
+        ui_icon(UI_IC_CHECK, ui_lc_btn.x + 6, ui_lc_btn.y + 15, 18, 245, 245, 245, (int)(255 * (2 * g - 1.0)));
 
-        ui_lc_stroke(cx - 7 * k, cy, cx - 2 * k, cy + 5 * k, 255);
-        ui_lc_stroke(cx - 2 * k, cy + 5 * k, cx + 7 * k, cy - 5 * k, 255);
-    }
-
-    if (ui_lc_on == 2 && ui_lc_sel < 0) {       /* the time left */
+    if (ui_lc_on == 2 && !ui_lc_picked) {       /* the time left */
         double left = av_clipd((ui_lc_until - av_gettime_relative()) / (UI_LC_SECS * 1000000.0), 0.0, 1.0);
         SDL_Rect ln = { ui_lc_card.x + 22, ui_lc_card.y + ui_lc_card.h - 5, (int)((ui_lc_card.w - 44) * left), 2 };
 
@@ -48934,7 +49006,7 @@ static void ui_lc_tick(VideoState *is)
             ui_lc_on = 0;
         } else if (ui_lc_on == 2 && ui_lc_covered()) {
             ui_lc_until += dt;                  /* under a menu or a panel: it waits */
-        } else if (ui_lc_on == 2 && ui_lc_sel < 0 && now >= ui_lc_until) {
+        } else if (ui_lc_on == 2 && !ui_lc_picked && now >= ui_lc_until) {
             ui_lc_save(0);
         } else if (ui_lc_on == 3 && now >= ui_lc_until) {
             ui_lc_on = 0;
@@ -48966,7 +49038,7 @@ static int ui_lc_event(VideoState *is, SDL_Event *ev)
         if (!SDL_PointInRect(&m, &ui_lc_card))
             return 0;
         if (SDL_PointInRect(&m, &ui_lc_btn)) {
-            if (ui_lc_on == 2 && ui_lc_sel >= 0) {
+            if (ui_lc_on == 2 && ui_lc_picked && ui_lc_sel >= 0) {
                 ui_lc_save(ui_lc_sel);
             } else {                            /* x: nothing is saved */
                 ui_lc_on = 0;
@@ -48976,6 +49048,7 @@ static int ui_lc_event(VideoState *is, SDL_Event *ev)
             for (i = 0; i < ui_lc_n; i++)
                 if (SDL_PointInRect(&m, &ui_lc_c[i].r)) {
                     ui_lc_sel = i;
+                    ui_lc_picked = 1;
                     ui_lc_reload();
                 }
         }
