@@ -1,5 +1,12 @@
 # Changelog
 
+## v113
+
+- Lyrics card: fetched lyrics are listed under the lyrics. Tap one to try it against the song, then the tick saves it.
+- If none is picked, the best match is saved after 8 seconds (the countdown waits under the pointer), or when the song
+  is skipped. The x saves nothing.
+- "Looking for lyrics" and "No lyrics found" now show in the same card.
+
 ## Repository (after v112g)
 
 - Online cover art is fetched at up to 1200 px (was 600 px from Apple, 500 px from the Cover Art Archive).

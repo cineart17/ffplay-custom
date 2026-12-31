@@ -9,7 +9,7 @@
 
 Every command prints one JSON object unless --plain is given. Only artist, title, album and length are sent online.
 """
-import argparse, base64, json, os, re, shutil, sys, tempfile, time, unicodedata
+import argparse, base64, hashlib, json, os, re, shutil, sys, tempfile, time, unicodedata
 import urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
@@ -140,6 +140,38 @@ def lyrics_one(path, want_artist="", want_title=""):
     with open(out, "x", encoding="utf-8") as f:  # "x": never overwrite
         f.write(text.rstrip() + "\n")
     return {"file": str(path), "status": "saved", "lyrics_file": str(out)}
+
+
+def lyrics_list(path, want_artist="", want_title=""):
+    """The player's card: every good match, best first, as temporary files. Nothing is written beside the song."""
+    if has_lyrics(path):
+        return {"status": "already has lyrics"}
+    tags, artist, title, seconds = read_song(path)
+    artist, title = clean_artist(want_artist) or artist, clean_title(want_title) or title
+    if not artist:
+        return {"status": "no artist, not guessing"}
+    found = get_json("https://lrclib.net/api/search", track_name=strip_feat(title), artist_name=artist)
+    good = [r for r in found
+            if is_match(artist, title, r.get("artistName"), r.get("trackName"))
+            and (not seconds or abs((r.get("duration") or 0) - seconds) <= 3)
+            and (r.get("syncedLyrics") or r.get("plainLyrics"))]
+    good.sort(key=lambda r: (not r.get("syncedLyrics"), abs((r.get("duration") or 0) - seconds)))
+    folder = CACHE.parent / "lyrics" / hashlib.sha1(os.fsencode(path)).hexdigest()[:16]
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    choices, seen = [], set()
+    for r in good:
+        synced = bool(r.get("syncedLyrics"))
+        text = (r.get("syncedLyrics") or r.get("plainLyrics")).rstrip() + "\n"
+        if text in seen:
+            continue
+        seen.add(text)
+        out = folder / f"{len(choices)}{'.lrc' if synced else '.txt'}"
+        out.write_text(text, encoding="utf-8")
+        choices.append((int(synced), int(r.get("duration") or 0), str(out)))
+        if len(choices) == 8:
+            break
+    return {"status": "choices" if choices else "no match", "choices": choices}
 
 
 def lyrics(target, artist="", title=""):
@@ -315,7 +347,7 @@ def read_plain(text):
 
 def main():
     ap = argparse.ArgumentParser(description="Online lyrics, details and art for ffplay-custom")
-    ap.add_argument("command", choices=("lyrics", "search", "apply"))
+    ap.add_argument("command", choices=("lyrics", "lyrics-list", "search", "apply"))
     ap.add_argument("path")
     ap.add_argument("--artist", default="")
     ap.add_argument("--title", default="")
@@ -325,7 +357,9 @@ def main():
     try:
         if not path.exists():
             raise RuntimeError("no such file")
-        if args.command == "lyrics":
+        if args.command == "lyrics-list":
+            out = lyrics_list(path, args.artist, args.title)
+        elif args.command == "lyrics":
             out = lyrics(path, args.artist, args.title)
         elif args.command == "search":
             out = search(path, args.artist, args.title)
@@ -334,7 +368,11 @@ def main():
         out["ok"] = True
     except Exception as e:
         out = {"ok": False, "error": str(e)}
-    if args.plain:
+    if args.plain and args.command == "lyrics-list":
+        print("status\t" + out.get("status", "error"))
+        for synced, seconds, name in out.get("choices", []):
+            print(f"c\t{synced}\t{seconds}\t{name}")
+    elif args.plain:
         print_plain(out)
     else:
         print(json.dumps(out, ensure_ascii=False))

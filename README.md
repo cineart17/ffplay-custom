@@ -203,7 +203,8 @@ ffplay-fetch search ~/Music/song.m4a      # list matches and covers, change noth
 ```
 
 Lyrics are saved beside the song as `.lrc` (timed) or `.txt`, which the player picks up the next time it opens the song.
-Existing lyrics are never replaced. `ffplay-fetch apply` writes your chosen details and cover into the file.
+In the player, the matches show in a card under the lyrics: tap one to try it and press the tick, or leave it and
+the best match is saved. Existing lyrics are never replaced. `ffplay-fetch apply` writes your chosen details and cover into the file.
 
 **What is sent:** the artist, title, album and length of the song, to [LRCLIB](https://lrclib.net) for lyrics and to
 [MusicBrainz](https://musicbrainz.org) and Apple's iTunes Search for details. Covers come from Apple and the Cover Art
