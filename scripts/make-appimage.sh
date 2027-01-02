@@ -4,8 +4,8 @@
 #   ./scripts/make-appimage.sh [work folder] [version]
 #
 # Same arguments as make-deb.sh. The AppImage lands in dist/. It bundles SDL2, SDL2_ttf, dav1d and the other
-# libraries linuxdeploy considers safe to bundle. It uses the system's python3 (with gi and mutagen), zenity,
-# fontconfig and udisks2.
+# libraries linuxdeploy considers safe to bundle, and Mutagen (song tags and cover art). It uses the system's
+# python3 (with gi), zenity, fontconfig and udisks2.
 set -e
 
 VER=6.1.1
@@ -29,6 +29,15 @@ NEED=${NEED/sha256sum/coreutils}
 if [ -n "$NEED" ]; then
     echo "Installing:$NEED"
     if command -v apt-get >/dev/null 2>&1; then sudo apt-get install -y $NEED; else sudo dnf install -y $NEED; fi
+fi
+
+# Mutagen goes into the AppImage, taken from this system
+find_mutagen() { /usr/bin/python3 -c 'import mutagen, os; print(os.path.dirname(mutagen.__file__))' 2>/dev/null; }
+MUTAGEN=$(find_mutagen || true)
+if [ -z "$MUTAGEN" ]; then
+    echo "Installing: python3-mutagen"
+    if command -v apt-get >/dev/null 2>&1; then sudo apt-get install -y python3-mutagen; else sudo dnf install -y python3-mutagen; fi
+    MUTAGEN=$(find_mutagen) || { echo "Mutagen could not be found."; exit 1; }
 fi
 
 TAG=${2:-$(grep -m1 -oE '^## v[0-9]+[a-z]?' "$REPO/CHANGELOG.md" | sed 's/^## //')}
@@ -59,6 +68,17 @@ cp "$REPO/assets/logo.png" "$STAGE/$NAME.png"
 install -m 644 "$REPO/LICENSE" "$REPO/NOTICE.md" "$REPO/patches/ffplay-custom.patch" "$APP/usr/share/doc/$NAME/"
 install -m 644 "$REPO/assets/LICENSE.logo" "$APP/usr/share/doc/$NAME/"
 
+# Mutagen, its licence, and a note saying it is here
+PYLIB="$APP/usr/share/$NAME/python"
+mkdir -p "$PYLIB"
+cp -r "$MUTAGEN" "$PYLIB/mutagen"
+find "$PYLIB" -name __pycache__ -type d -prune -exec rm -rf {} +
+for f in /usr/share/doc/python3-mutagen/copyright /usr/share/common-licenses/GPL-2 /usr/share/licenses/python3-mutagen/COPYING; do
+    [ -f "$f" ] && cp "$f" "$APP/usr/share/doc/$NAME/mutagen-$(basename "$f")"
+done
+ls "$APP/usr/share/doc/$NAME"/mutagen-* >/dev/null 2>&1 || { echo "No licence text found for Mutagen."; exit 1; }
+printf '\nThis AppImage also includes Mutagen (GPL 2.0 or later), with its source, in usr/share/%s/python.\n' "$NAME" >> "$APP/usr/share/doc/$NAME/NOTICE.md"
+
 cat > "$STAGE/$NAME.desktop" <<'DESK'
 [Desktop Entry]
 Type=Application
@@ -82,6 +102,11 @@ esac
 
 if [ -n "$HOME" ] && [ ! -f "$HOME/.config/ffplay-custom/logo.png" ]; then
     mkdir -p "$HOME/.config/ffplay-custom" 2>/dev/null && cp "$HERE/usr/share/ffplay-custom/logo.png" "$HOME/.config/ffplay-custom/" 2>/dev/null
+fi
+
+# The system's Mutagen is used if there is one; otherwise the bundled copy
+if command -v python3 >/dev/null 2>&1 && ! python3 -c 'import mutagen' >/dev/null 2>&1; then
+    export PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$HERE/usr/share/ffplay-custom/python"
 fi
 
 command -v python3 >/dev/null 2>&1 || echo "ffplay-custom: python3 not found; media keys and online details are off." >&2
