@@ -1,0 +1,43 @@
+name: AppImage (Bookworm)
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the player (installs what it needs)
+        run: bash scripts/build.sh /tmp/work
+      - name: Pack the AppImage
+        run: |
+          apt-get install -y file ca-certificates curl python3-mutagen
+          bash scripts/make-appimage.sh /tmp/work "$(grep -m1 -oE '^## v[0-9]+[a-z0-9]*' CHANGELOG.md | sed 's/^## //')"
+      - name: Check the newest glibc it asks for (must be 2.36 or older)
+        run: |
+          app=$(ls "$PWD"/dist/*.AppImage)
+          cd /tmp && "$app" --appimage-extract >/dev/null
+          need=$(grep -rhaoE 'GLIBC_2\.[0-9]+' squashfs-root/usr | sed 's/GLIBC_//' | sort -Vu | tail -1)
+          echo "Newest glibc needed: $need"
+          [ "$(printf '%s\n2.36\n' "$need" | sort -V | tail -1)" = 2.36 ]
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffplay-custom-appimage
+          path: dist/*.AppImage
+          if-no-files-found: error
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        image: ['debian:bookworm', 'ubuntu:24.04']
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffplay-custom-appimage
+      - name: Start it
+        run: |
+          apt-get update
+          apt-get install -y libasound2 libx11-6 libx11-xcb1 libxcb1 libfreetype6 libharfbuzz0b libfontconfig1 libdrm2 libgbm1 libwayland-client0 libexpat1
+          chmod +x ffplay-custom-*.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ./ffplay-custom-*.AppImage -version
