@@ -41,6 +41,7 @@ jobs:
       - name: Start it
         run: |
           apt-get update
-          apt-get install -y libasound2 libx11-6 libx11-xcb1 libxcb1 libfreetype6 libharfbuzz0b libfontconfig1 libdrm2 libgbm1 libwayland-client0 libexpat1
+          alsa=libasound2; apt-cache show libasound2t64 >/dev/null 2>&1 && alsa=libasound2t64
+          apt-get install -y "$alsa" libx11-6 libx11-xcb1 libxcb1 libfreetype6 libharfbuzz0b libfontconfig1 libdrm2 libgbm1 libwayland-client0 libexpat1
           chmod +x ffplay-custom-*.AppImage
           APPIMAGE_EXTRACT_AND_RUN=1 ./ffplay-custom-*.AppImage -version
