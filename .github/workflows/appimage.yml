@@ -6,11 +6,14 @@ jobs:
     container: debian:bookworm
     steps:
       - uses: actions/checkout@v7
-      - name: Build the player (installs what it needs)
-        run: bash scripts/build.sh /tmp/work
+      - name: Install the tools (Bookworm's own names)
+        run: |
+          apt-get update
+          apt-get install -y build-essential pkg-config nasm libsdl2-dev libsdl2-ttf-dev libdav1d-dev xz-utils curl patch file ca-certificates python3 python3-mutagen
+      - name: Build the player
+        run: SKIP_DEPS=1 bash scripts/build.sh /tmp/work
       - name: Pack the AppImage
         run: |
-          apt-get install -y file ca-certificates curl python3-mutagen
           bash scripts/make-appimage.sh /tmp/work "$(grep -m1 -oE '^## v[0-9]+[a-z0-9]*' CHANGELOG.md | sed 's/^## //')"
       - name: Check the newest glibc it asks for (must be 2.36 or older)
         run: |
