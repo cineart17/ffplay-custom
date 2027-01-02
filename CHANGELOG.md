@@ -1,5 +1,8 @@
 # Changelog
 
+## v114a
+- Fixed: the window manager's menu (right-click on the top bar or the miniplayer header) could not be used or closed.
+
 ## v114
 
 - Lyrics card: the first result is selected and previewed as soon as it arrives. The countdown keeps running until a

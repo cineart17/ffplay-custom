@@ -48063,6 +48063,7 @@ static void ui_wm_menu_win(SDL_Window *win)     /* v95: the menu of a given wind
     static int (*x_flush)(void *);
     union { UiXClientMsg m; long pad[24]; } ev;
     int gx, gy;
+    static int (*x_ungrab)(void *, unsigned long);      /* v114a: XUngrabPointer */
 
     SDL_VERSION(&info.version);
     if (!win || !SDL_GetWindowWMInfo(win, &info))
@@ -48095,6 +48096,12 @@ static void ui_wm_menu_win(SDL_Window *win)     /* v95: the menu of a given wind
     ev.m.l[0] = 0;                              /* the pointer device */
     ev.m.l[1] = gx;
     ev.m.l[2] = gy;
+    /* v114a: the press that brought us here still holds the mouse, and the menu needs it to be
+       clicked, closed by a click outside or by Esc. So let go first, as GTK apps do. */
+    if (!x_ungrab)
+        *(void **)&x_ungrab = dlsym(xlib, "XUngrabPointer");
+    if (x_ungrab)
+        x_ungrab(info.info.x11.display, 0);             /* 0 = CurrentTime */
     x_send(info.info.x11.display, x_root(info.info.x11.display), 0, (1L << 20) | (1L << 19), &ev);   /* SubstructureRedirect | SubstructureNotify */
     x_flush(info.info.x11.display);
 }
