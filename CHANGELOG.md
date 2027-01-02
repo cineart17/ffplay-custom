@@ -1,5 +1,8 @@
 # Changelog
 
+## v114c
+- Details card: a pencil button replaces the "i", and "From file" sets artwork from your own JPEG or PNG.
+
 ## v114b
 - "Fetch now" can replace lyrics a song already has: pick a new one, or keep "Current". Old files are kept as .bak.
 

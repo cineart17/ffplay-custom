@@ -1804,7 +1804,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,2416 +2929,47441 @@
+@@ -1341,2416 +2929,47496 @@
      return 0;
  }
  
@@ -33685,7 +33685,7 @@
 +
 +/* ----- v111c: the "Details and artwork" card. Nothing is written until Apply. ----- */
 +#define UI_MD_F 6
-+#define UI_MD_N 9
++#define UI_MD_N 10
 +static const char *const ui_md_key[UI_MD_F] = { "artist", "title", "album", "date", "tracknumber", "genre" };
 +static const char *const ui_md_name[UI_MD_F] = { "Artist", "Title", "Album", "Date", "Track", "Genre" };
 +static struct { char f[UI_MD_F][256]; char art[1024]; char src[16]; int match;
@@ -33702,6 +33702,8 @@
 +static SDL_Rect ui_md_btn, ui_md_card, ui_md_sw, ui_md_find, ui_md_no, ui_md_yes, ui_md_box[UI_MD_F];
 +static unsigned ui_md_btn_f;
 +static SDL_Rect ui_md_hib;                      /* v114: the High-res button */
++static SDL_Rect ui_md_from;                     /* v114c: the "From file" button */
++static int ui_md_picking;                       /* v114c: the file dialog is open */
 +static int ui_md_hiing, ui_md_hi_i;             /* v114: the helper is getting a bigger picture, for this match */
 +static SDL_Rect ui_md_art, ui_md_col;           /* v111d: the artwork, and the column it sits in */
 +static int64_t ui_md_t0;                        /* when the card started to grow or shrink */
@@ -33722,7 +33724,7 @@
 +    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 +    SDL_SetRenderDrawColor(renderer, 0, 0, 0, a * 150 / 255);
 +    ui_rr_fill(&ui_md_btn, s / 2);
-+    ui_label(ui_md_btn.x + (s - ui_text_width("i", s / 2 + 2)) / 2, ui_md_btn.y + s / 2, "i", s / 2 + 2, 245, 245, 245, a);
++    ui_icon(UI_IC_PENCIL, ui_md_btn.x + (s - s / 2) / 2, ui_md_btn.y + s / 2, s / 2, 245, 245, 245, a);     /* v114c */
 +}
 +
 +static void ui_md_stop(void)
@@ -33734,6 +33736,7 @@
 +    close(ui_md_fd);
 +    ui_md_pid = 0;
 +    ui_md_hiing = 0;
++    ui_md_picking = 0;
 +}
 +
 +static void ui_md_close(void)
@@ -34008,6 +34011,48 @@
 +    ui_apl_say("Details saved to the file");
 +}
 +
++/* v114c: ask for a picture on this computer */
++static void ui_md_pick(void)
++{
++    const char *argv[] = { "ffplay-fetch", "pick", ui_md_path, "--plain", NULL };
++
++    if (ui_md_pid)
++        return;
++    ui_md_saving = 0;
++    ui_md_msg[0] = 0;
++    ui_md_run(argv, NULL);
++    ui_md_picking = ui_md_pid != 0;
++}
++
++/* v114c: the dialog's answer is a path, or nothing if it was cancelled. Nothing is written until Apply. */
++static void ui_md_pick_read(void)
++{
++    int i, j;
++
++    ui_md_picking = 0;
++    ui_md_out[strcspn(ui_md_out, "\n")] = 0;
++    if (ui_md_out[0] != '/') {
++        if (ui_md_out[0])                       /* the helper's own answer: the dialog did not start */
++            av_strlcpy(ui_md_msg, "Couldn't open the file dialog (is zenity installed?)", sizeof(ui_md_msg));
++        return;
++    }
++    for (j = 1; j < ui_md_n && strcmp(ui_md_e[j].src, "file"); j++)
++        ;                                       /* a file picked before is replaced */
++    j = FFMIN(j, UI_MD_N - 1);
++    i = ui_md_i;
++    if (i != j)
++        ui_md_e[j] = ui_md_e[i];                /* keep the words that are in the boxes */
++    av_strlcpy(ui_md_e[j].art, ui_md_out, sizeof(ui_md_e[j].art));
++    av_strlcpy(ui_md_e[j].src, "file", sizeof(ui_md_e[j].src));
++    ui_md_e[j].hi_got = ui_md_e[j].hi_on = ui_md_e[j].match = 0;
++    ui_md_n = FFMAX(ui_md_n, j + 1);
++    ui_md_forget_covers();
++    ui_md_i = j;
++    for (i = 0; i < UI_MD_F; i++)
++        ui_md_cur[i] = (int)strlen(ui_md_e[j].f[i]);
++    ui_md_pos = ui_md_to = j;
++}
++
 +static void ui_md_tick(VideoState *is)
 +{
 +    static int64_t drawn;
@@ -34038,7 +34083,9 @@
 +    waitpid(ui_md_pid, NULL, 0);
 +    ui_md_pid = 0;
 +    ui_md_out[ui_md_len] = 0;
-+    if (ui_md_hiing)
++    if (ui_md_picking)
++        ui_md_pick_read();
++    else if (ui_md_hiing)
 +        ui_md_hires_read();
 +    else if (!ui_md_saving)
 +        ui_md_read();
@@ -34235,7 +34282,9 @@
 +    art = av_clip(h - (int)(250 * z) - UI_MD_F * row_h, (int)(48 * z), (int)(240 * z));
 +    pic = (SDL_Rect){ x + pad, y + (int)(104 * z), w - 2 * pad, art };
 +    ui_md_covers(&pic, &cur);
-+    if (ui_md_i)
++    if (ui_md_i && !strcmp(ui_md_e[ui_md_i].src, "file"))
++        av_strlcpy(s, "Your picture", sizeof(s));
++    else if (ui_md_i)
 +        snprintf(s, sizeof(s), "%d of %d  \xc2\xb7  %s%s", ui_md_i, ui_md_n - 1, ui_md_e[ui_md_i].src,
 +                 ui_md_e[ui_md_i].match ? ", likely" : ", check it");
 +    else
@@ -34243,7 +34292,7 @@
 +    /* v114: High-res, at the right of the caption */
 +    ui_md_hib = (SDL_Rect){ 0, 0, 0, 0 };
 +    k = 0;                                      /* the room the button takes */
-+    if (ui_md_i && *ui_md_e[ui_md_i].art) {
++    if (ui_md_i && *ui_md_e[ui_md_i].art && strcmp(ui_md_e[ui_md_i].src, "file")) {
 +        int got = ui_md_e[ui_md_i].hi_got, busy = ui_md_hiing && ui_md_hi_i == ui_md_i;
 +        const char *lbl = busy ? "Getting..." : got < 0 ? "No bigger" : "High-res";
 +
@@ -34254,8 +34303,12 @@
 +        if (ui_md_e[ui_md_i].hi_on)
 +            av_strlcatf(s, sizeof(s), "  \xc2\xb7  %d x %d", ui_md_e[ui_md_i].hi_w, ui_md_e[ui_md_i].hi_h);
 +    }
-+    ui_fit_text(s, fpx - 2, w - 2 * pad - k);
-+    ui_label(x + pad + (w - 2 * pad - k - ui_text_width(s, fpx - 2)) / 2, pic.y + art + (int)(16 * z), s, fpx - 2, 225, 225, 225, 210);
++    i = ui_text_width("From file", fpx) + 24;
++    ui_md_from = (SDL_Rect){ x + pad, pic.y + art + (int)(16 * z) - fpx * 9 / 10, i, fpx * 18 / 10 };
++    ui_md_pill(&ui_md_from, "From file", 0, !!ui_md_pid);
++    k = FFMAX(k, i + 8);                        /* the same room on both sides */
++    ui_fit_text(s, fpx - 2, w - 2 * pad - 2 * k);
++    ui_label(x + pad + (w - 2 * pad - ui_text_width(s, fpx - 2)) / 2, pic.y + art + (int)(16 * z), s, fpx - 2, 225, 225, 225, 210);
 +
 +    lab = (int)(74 * z);
 +    fy = pic.y + art + (int)(34 * z);
@@ -34333,6 +34386,8 @@
 +                settings_save();
 +                if (cfg_details_online)
 +                    ui_md_search();
++            } else if (ui_pf_in(&ui_md_from, x, y)) {            /* v114c */
++                ui_md_pick();
 +            } else if (ui_pf_in(&ui_md_hib, x, y)) {             /* v114 */
 +                ui_md_hires();
 +            } else if (ui_md_n > 1 && ui_pf_in(&ui_md_strip, x, y)) {     /* v111e: take hold of the strip */
