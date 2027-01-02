@@ -1804,7 +1804,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,2416 +2929,47699 @@
+@@ -1341,2416 +2929,47720 @@
      return 0;
  }
  
@@ -17766,6 +17766,10 @@
 +    return have;
 +}
 +
++static int ui_fx_panel;                         /* v114e: "Fetch now" was pressed in the panel */
++static int64_t ui_fx_close_at;                  /* v114e: when the panel makes way for the card */
++static const char *ui_fx_note = "";             /* v114e: what the button says until then */
++
 +static void ui_fx_start(const char *song, int quiet)
 +{
 +    int fds[2], i;
@@ -17834,6 +17838,16 @@
 +    char drop[256];
 +    ssize_t n;
 +
++    if (ui_fx_close_at && av_gettime_relative() >= ui_fx_close_at) {     /* v114e */
++        ui_fx_close_at = 0;
++        if (ui_info_open && ui_info_mode == 1) {        /* still on the Playback panel */
++            ui_menu_open = 0;
++            ui_info_open = 0;
++            if (ui_lc_on == 3)                          /* a message gets its full time once it is seen */
++                ui_lc_until = av_gettime_relative() + UI_LC_SECS * 1000000LL;
++            ui_wake();
++        }
++    }
 +    if (!ui_fx_pid)
 +        return;
 +    for (;;) {
@@ -17852,6 +17866,11 @@
 +    ui_fx_pid = 0;
 +    ui_fx_out[ui_fx_len] = 0;
 +    ui_lc_result(ui_fx_out);                    /* v113 */
++    if (ui_fx_panel) {                          /* v114e */
++        ui_fx_panel = 0;
++        ui_fx_note = ui_lc_on == 2 ? "Fetched" : strstr(ui_lc_msg, "Couldn't") ? "Couldn't fetch" : "Nothing found";
++        ui_fx_close_at = av_gettime_relative() + 900000;
++    }
 +}
 +
 +#define UI_PB_ROW   40          /* one slider, one track row, one option */
@@ -18741,7 +18760,7 @@
 +    int cy = r->y + r->h / 2;
 +
 +    ui_pb_icon(r, UI_IC_LYRICS, hot);
-+    ui_label(r->x + 20 + UI_Q_ICW, cy, type == UI_PB_LYNET ? "Fetch lyrics online" : ui_fx_pid ? "Fetching..." : "Fetch now",
++    ui_label(r->x + 20 + UI_Q_ICW, cy, type == UI_PB_LYNET ? "Fetch lyrics online" : ui_fx_pid ? "Fetching..." : ui_fx_close_at ? ui_fx_note : "Fetch now",
 +             18, 240, 240, 240, hot ? 255 : 220);
 +    if (type == UI_PB_LYNET)
 +        ui_pb_switch(r, cfg_ly_online);
@@ -19495,8 +19514,10 @@
 +            }
 +            break;
 +        case UI_PB_LYNOW:
-+            if (q_pos >= 0 && ui_ly_path[0])
++            if (q_pos >= 0 && ui_ly_path[0]) {
 +                ui_fx_start(ui_ly_path, 0);
++                ui_fx_panel = ui_fx_pid != 0;   /* v114e */
++            }
 +            break;
 +        case UI_PB_STPICK:
 +            if (is)

@@ -1,5 +1,8 @@
 # Changelog
 
+## v114e
+- "Fetch now" in the Playback panel shows the result, then closes the panel to reveal the lyrics card.
+
 ## v114d
 - Lyrics card: a pencil grows it, to search again with your own artist and title, or to paste your own lyrics.
 
