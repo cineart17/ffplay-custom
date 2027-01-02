@@ -17085,7 +17085,7 @@ static void ui_fx_tick(void)
 
     if (ui_fx_close_at && av_gettime_relative() >= ui_fx_close_at) {     /* v114e */
         ui_fx_close_at = 0;
-        if (ui_info_open && ui_info_mode == 1) {        /* still on the Playback panel */
+        if (ui_info_open && ui_info_mode == 2) {        /* v114f: still on the Lyrics card */
             ui_menu_open = 0;
             ui_info_open = 0;
             if (ui_lc_on == 3)                          /* a message gets its full time once it is seen */

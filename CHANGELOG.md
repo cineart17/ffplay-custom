@@ -1,5 +1,8 @@
 # Changelog
 
+## v114f
+- Fixed: the Lyrics card now closes after "Fetch now", revealing the result.
+
 ## v114e
 - "Fetch now" in the Playback panel shows the result, then closes the panel to reveal the lyrics card.
 
