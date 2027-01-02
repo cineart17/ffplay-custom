@@ -1804,7 +1804,7 @@
  
      is->width  = w;
      is->height = h;
-@@ -1341,2416 +2929,47720 @@
+@@ -1341,2416 +2929,47742 @@
      return 0;
  }
  
@@ -17769,6 +17769,25 @@
 +static int ui_fx_panel;                         /* v114e: "Fetch now" was pressed in the panel */
 +static int64_t ui_fx_close_at;                  /* v114e: when the panel makes way for the card */
 +static const char *ui_fx_note = "";             /* v114e: what the button says until then */
++
++/* v114g: both helpers are Python scripts */
++static int ui_py_have(void)
++{
++    static int have = -1;
++    const char *p = getenv("PATH");
++    char path[4096];
++
++    if (have >= 0)
++        return have;
++    for (have = 0; p && *p && !have; p += *p == ':') {
++        int n = (int)strcspn(p, ":");
++
++        snprintf(path, sizeof(path), "%.*s/python3", n, p);
++        have = !access(path, X_OK);
++        p += n;
++    }
++    return have;
++}
 +
 +static void ui_fx_start(const char *song, int quiet)
 +{
@@ -34011,7 +34030,8 @@
 +    ui_md_pos = ui_md_to = 0;
 +    if (!ok) {
 +        if (!ui_md_msg[0])
-+            av_strlcpy(ui_md_msg, "The search failed", sizeof(ui_md_msg));
++            av_strlcpy(ui_md_msg, ui_py_have() ? "The search failed" : "Python 3 is missing",      /* v114g */
++                       sizeof(ui_md_msg));
 +        return;
 +    }
 +    ui_md_n = FFMIN(n, UI_MD_N);
@@ -34133,7 +34153,8 @@
 +        ui_md_saved(is);
 +    else
 +        snprintf(ui_md_msg, sizeof(ui_md_msg), "Not saved: %.150s",
-+                 !strncmp(ui_md_out, "error\t", 6) ? ui_md_out + 6 : "the helper failed");
++                 !strncmp(ui_md_out, "error\t", 6) ? ui_md_out + 6 :
++                 ui_py_have() ? "the helper failed" : "Python 3 is missing");          /* v114g */
 +}
 +
 +static void ui_md_pill(const SDL_Rect *r, const char *s, int strong, int off)
@@ -49788,7 +49809,8 @@
 +    } else if (ui_fx_quiet && !strcmp(status, "already has lyrics")) {
 +        ui_lc_on = 0;
 +    } else {
-+        ui_lc_say(!strcmp(status, "already has lyrics") ? "This song already has lyrics" :
++        ui_lc_say(!ui_py_have() ? "Couldn't fetch: Python 3 is missing" :       /* v114g */
++                  !strcmp(status, "already has lyrics") ? "This song already has lyrics" :
 +                  !strncmp(status, "no artist", 9) ? "No artist tag, so no lyrics fetched" :
 +                  !strcmp(status, "no match") ? "No lyrics found" : "Couldn't fetch lyrics");
 +        ui_lc_canedit = 1;                      /* v114d */

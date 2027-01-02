@@ -1,5 +1,8 @@
 # Changelog
 
+## v114g
+- The lyrics and details cards say when Python 3 is missing.
+
 ## v114f
 - Fixed: the Lyrics card now closes after "Fetch now", revealing the result.
 

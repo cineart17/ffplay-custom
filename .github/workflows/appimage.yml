@@ -45,3 +45,18 @@ jobs:
           apt-get install -y "$alsa" libx11-6 libx11-xcb1 libxcb1 libfreetype6 libharfbuzz0b libfontconfig1 libdrm2 libgbm1 libwayland-client0 libexpat1
           chmod +x ffplay-custom-*.AppImage
           APPIMAGE_EXTRACT_AND_RUN=1 ./ffplay-custom-*.AppImage -version
+  release:
+    needs: [build, test]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffplay-custom-appimage
+      - name: Attach the AppImage to this tag's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" ffplay-custom-*.AppImage --clobber
