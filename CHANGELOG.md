@@ -1,5 +1,9 @@
 # Changelog
 
+## v114h
+- A settings value with junk after it, such as "12abc", is now ignored instead of being read as 12.
+- The unused Solid look is removed from the code.
+
 ## v114g
 - The lyrics and details cards say when Python 3 is missing.
 

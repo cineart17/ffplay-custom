@@ -1948,9 +1948,8 @@ static int     cfg_bar_r = 0xE8, cfg_bar_g = 0x48, cfg_bar_b = 0x8C;   /* the ac
 static int     cfg_seekc = -1;              /* the filled part of the seek bar */
 static int     cfg_volc = -1;               /* the filled part of the volume bar */
 static int     cfg_glassc = -1;             /* the tint under the glass of menus and panels (how strong it is: cfg_tint) */
-/* v83: Glass or Solid, the colour picker, the page of the Preferences */
+/* v83: the colour picker, the page of the Preferences */
 static int     cfg_light = 0;               /* v110y: the frosted glass: 0 = Dark, 1 = Light */
-static int     cfg_solid = 0;               /* 0 = Glass (the blurred picture under a smoked veil), 1 = Solid (a plain fill, no blur) */
 static int     ui_cp_target = 0;            /* the colour the picker edits: 0 accent, 1 seek bar, 2 volume bar, 3 glass */
 static char    cfg_recent[128] = "";
 static int     cfg_pick_style = 0;          /* v103c: 0 = dot grid, 1 = the classic square */
@@ -2292,12 +2291,18 @@ static void setting_text(const Setting *s, char *out, size_t n)
     }
 }
 
+/* v114h: a value counts only if nothing follows it except a # note, so "12abc" is not read as 12 */
+static int setting_ends(const char *rest)
+{
+    return !*rest || *rest == '#';
+}
+
 /* Set one setting from the text after the = (a value that makes no sense leaves the setting as it was) */
 static void setting_parse(const Setting *s, const char *val)
 {
     char tmp[512], *p;
     double d;
-    int n, r, g, b;
+    int n, r, g, b, len = 0;                    /* len: how far the value was read */
 
     snprintf(tmp, sizeof(tmp), "%s", val);
     for (p = tmp; *p; p++)                      /* colors may be written with commas too */
@@ -2309,15 +2314,15 @@ static void setting_parse(const Setting *s, const char *val)
 
     switch (s->type) {
     case ST_SECS:
-        if (sscanf(tmp, "%lf", &d) == 1)
+        if (sscanf(tmp, "%lf %n", &d, &len) == 1 && setting_ends(tmp + len))
             *(int64_t *)s->ptr = (int64_t)(av_clipd(d * 1000.0, s->lo, s->hi) * 1000.0);
         break;
     case ST_BOOL:
-        if (sscanf(tmp, "%d", &n) == 1)
+        if (sscanf(tmp, "%d %n", &n, &len) == 1 && setting_ends(tmp + len))
             *(int *)s->ptr = (n != 0);
         break;
     case ST_ACCENT:
-        if (sscanf(tmp, "%d %d %d", &r, &g, &b) == 3) {
+        if (sscanf(tmp, "%d %d %d %n", &r, &g, &b, &len) == 3 && setting_ends(tmp + len)) {
             cfg_bar_r = av_clip(r, 0, 255);
             cfg_bar_g = av_clip(g, 0, 255);
             cfg_bar_b = av_clip(b, 0, 255);
@@ -2326,14 +2331,14 @@ static void setting_parse(const Setting *s, const char *val)
     case ST_RGB:
         if (strstr(tmp, "follow"))
             *(int *)s->ptr = -1;
-        else if (sscanf(tmp, "%d %d %d", &r, &g, &b) == 3)
+        else if (sscanf(tmp, "%d %d %d %n", &r, &g, &b, &len) == 3 && setting_ends(tmp + len))
             *(int *)s->ptr = (av_clip(r, 0, 255) << 16) | (av_clip(g, 0, 255) << 8) | av_clip(b, 0, 255);
         break;
     case ST_STR:
         snprintf((char *)s->ptr, s->size, "%s", tmp);
         break;
     default:
-        if (sscanf(tmp, "%d", &n) == 1)
+        if (sscanf(tmp, "%d %n", &n, &len) == 1 && setting_ends(tmp + len))
             *(int *)s->ptr = av_clip(n, s->lo, s->hi);
         break;
     }
@@ -7434,52 +7439,11 @@ static void ui_liquid(const SDL_Rect *t, int r, int tr, int tg, int tb, int ta, 
         ui_rr_line(t, r, 34);                   /* v110y: a very faint edge */
 }
 
-/* v83: Solid mode. The fill is the glass color over the dark base of the glass, as strong as the tint says (0 to 100: from a quarter
-   to four fifths of the color). The text on it is light or dark by how bright the fill is. */
-static void ui_solid_fill(int *r, int *g, int *b)
-{
-    int gr, gg, gb, m = 25 + 55 * av_clip(cfg_tint, 0, 100) / 100;
-
-    ui_col_pick(cfg_glassc, &gr, &gg, &gb);
-    *r = 20 + (gr - 20) * m / 100;
-    *g = 22 + (gg - 22) * m / 100;
-    *b = 28 + (gb - 28) * m / 100;
-}
-
-static int ui_solid_light(int r, int g, int b)
-{
-    return (299 * r + 587 * g + 114 * b) / 1000 > 150;
-}
-
-/* The ink for what is drawn on a panel that was drawn just before: dark on a light Solid fill, otherwise the usual light text */
-static int ui_solid_ink(void)
-{
-    int fr, fg, fb;
-
-    if (!cfg_solid)
-        return 0;                               /* v110z: white text on both looks */
-    ui_solid_fill(&fr, &fg, &fb);
-    return ui_solid_light(fr, fg, fb);
-}
-
 /* Light liquid glass: menus, panels and cards (dark text on them) */
 static void ui_glass(const SDL_Rect *t, int r)
 {
     int ink = ui_ink_dark;
 
-    if (cfg_solid) {                            /* v83: Solid: a plain fill, no blur, no veil */
-        int fr, fg, fb;
-
-        ui_ink_dark = 0;
-        r = (int)(FFMIN(r, FFMIN(t->w, t->h) / 2) * ui_round_k() + 0.5);
-        ui_solid_fill(&fr, &fg, &fb);
-        ui_shadow(t, r);
-        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer, fr, fg, fb, (int)(255 * ui_panel_fade));
-        ui_rr_fill(t, r);
-        ui_ink_dark = ui_solid_light(fr, fg, fb);   /* what is drawn on it: dark text on a light fill (until the frame is presented) */
-        return;
-    }
     ui_ink_dark = 0;                            /* the glass itself is drawn as it is */
     {
         int gr, gg, gb;                         /* v82: the tint has its own color */
@@ -7506,16 +7470,7 @@ static void ui_glass_bar(const SDL_Rect *t)
     int ink = ui_ink_dark;
 
     ui_ink_dark = 0;
-    if (cfg_solid) {                            /* v83: Solid: a plain dark fill in a shade of the panel color (white text stays readable) */
-        int fr, fg, fb;
-
-        ui_solid_fill(&fr, &fg, &fb);
-        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer, fr * 40 / 100, fg * 40 / 100, fb * 40 / 100, 240);
-        SDL_RenderFillRect(renderer, t);
-    } else {
-        ui_liquid(t, 0, 8, 10, 14, 75 + cfg_tint, 0);
-    }
+    ui_liquid(t, 0, 8, 10, 14, 75 + cfg_tint, 0);
     ui_ink_dark = ink;
 }
 
@@ -7606,9 +7561,9 @@ static void ui_glass_scene(const SDL_Rect *t, int r)
     SDL_Texture *fb;
     int ink = ui_ink_dark, gr, gg, gb;
 
-    fb = cfg_solid ? NULL : ui_float_blur(t->y + t->h + 24);
+    fb = ui_float_blur(t->y + t->h + 24);
     if (!fb) {
-        ui_glass(t, r);                         /* Solid, or the frame is not drawn into a texture: as before */
+        ui_glass(t, r);                         /* the frame is not drawn into a texture: as before */
         return;
     }
     ui_ink_dark = 0;
@@ -8942,16 +8897,6 @@ static void ui_pr_grab(const SDL_Rect *p)
 
 static void ui_pr_glass(const SDL_Rect *t)
 {
-    if (cfg_solid) {                            /* Solid: a plain fill, so rows do not show through the text */
-        int r, g, b;
-
-        ui_solid_fill(&r, &g, &b);
-        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer, r, g, b, 250);
-        ui_pill(t);
-        ui_rr_line(t, (int)(t->h / 2 * ui_round_k() + 0.5), 60);
-        return;
-    }
     {                                           /* v110zg: the same frost as the panels */
         int ink = ui_ink_dark;
         int rad = FFMIN(t->h / 2, 22);
@@ -12214,9 +12159,7 @@ static void ui_prefs_draw(void)
     ui_prefs_w = FFMIN(wt, ww - 16);
     p = ui_prefs_rect(ww, wh);
     view = ui_pg_view(&p);
-    if (cfg_solid) {
-        ui_glass(&p, 28);
-    } else {                                    /* v103r: a thinner veil, so the colours behind come through */
+    {                                    /* v103r: a thinner veil, so the colours behind come through */
         int gr, gg, gb, ink = ui_ink_dark;
 
         ui_col_pick(cfg_glassc, &gr, &gg, &gb);
@@ -12681,8 +12624,7 @@ static void ui_prefs_draw(void)
     }
     {                                           /* v103z12 */
         ui_pr_fb = NULL;
-        if (!cfg_solid)
-            ui_pr_grab(&p);
+        ui_pr_grab(&p);
         {                                       /* v103r: the header: back, the page name, a line under it */
             int bs = FFMIN(40, UI_TITLE_H - 10), tx, room, tpx = ui_pr_tpx;
             SDL_Rect back = { p.x + 18, p.y + (UI_TITLE_H - bs) / 2, bs, bs };
@@ -13668,9 +13610,7 @@ static void ui_fn_draw(void)
     q = ui_fn_rect(&p, wh);
     l = ui_fn_list(&q);
     rows = ui_fn_rows();
-    if (cfg_solid) {
-        ui_glass(&q, 28);
-    } else {
+    {
         int gr, gg, gb, ink = ui_ink_dark;
 
         ui_col_pick(cfg_glassc, &gr, &gg, &gb);
@@ -14316,8 +14256,8 @@ static void ui_glass_frame(VideoState *is)
     if (ui_scene_tex) {
         SDL_SetRenderTarget(renderer, NULL);
         SDL_RenderCopy(renderer, ui_scene_tex, NULL, NULL);
-        if (!cfg_solid && (is || ui_prefs_open || ui_q_open || ui_info_open || ui_pk_open || ui_rc_on || ui_glass_wanted()))
-            ui_glass_blur();    /* the idle screen has no glass, so it skips the blur (v83: Solid has nothing to blur, the bars included) */
+        if ((is || ui_prefs_open || ui_q_open || ui_info_open || ui_pk_open || ui_rc_on || ui_glass_wanted()))
+            ui_glass_blur();    /* the idle screen has no glass, so it skips the blur */
     }
     ui_tile_menus_draw(is);                     /* v107b */
     ui_menu_stream = is;
@@ -19350,7 +19290,7 @@ static void ui_menu_draw(void)
             ui_logo_draw(lx, wh / 2, ls);
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    ui_ink_dark = ui_idle && !panel ? 0 : ui_solid_ink();   /* white text on the card (v83: dark on a light Solid card) */
+    ui_ink_dark = 0;                            /* white text on the card */
     if (ui_q_open)
         ui_q_draw(ww, wh);
     else if (ui_info_open)
@@ -28616,7 +28556,7 @@ static void video_display(VideoState *is)
 
     {                                           /* the glass of the bars and the soft blur need the picture as a texture */
         int ww, wh, scene = (UI_ON(is) && is->ic && !cursor_hidden) || ui_wblur > 0.01 || ui_tv_on(is) ||      /* v76: the floating glass needs the picture as a texture */
-                             (!cfg_solid && (ui_rp_on(is) || ui_bd_on(is) || ui_glass_wanted()));
+                             (ui_rp_on(is) || ui_bd_on(is) || ui_glass_wanted());
 
         SDL_GetWindowSize(cur_tab->window, &ww, &wh);
         if (scene) {
@@ -45806,7 +45746,7 @@ static void ui_tcm_draw(int w)
         ui_glass_scene(&r, 16);
         ui_panel_fade = ui_lg_fade = 1.0;
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        ui_ink_dark = cfg_solid ? ui_solid_ink() : dk;
+        ui_ink_dark = dk;
     }
     for (i = 0; i < n; i++) {
         int on = i == ui_tcm_hover, ry = r.y + ui_tcm_ry(id, i), cy = ry + UI_TCM_ROW / 2, ic, nud = ui_nudge(&nud_v[i], on, dt), x0 = r.x + 20 + nud;       /* v102c: the same nudge as the other lists */
