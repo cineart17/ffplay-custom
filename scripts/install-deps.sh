@@ -14,6 +14,27 @@ BUILD_PKGS="build-essential pkg-config nasm libsdl2-dev libsdl2-ttf-dev libdav1d
 # v112f: Fedora names for the same things
 if command -v apt-get >/dev/null 2>&1; then
     PM=apt
+    # Some apt names differ between releases, so take the one this system has:
+    # dav1d is libdav1d5 (Ubuntu 22.04), libdav1d6 (Debian 12) or libdav1d7 (newer),
+    # and on Ubuntu 22.04 "dbus-bin" is only an alias for "dbus"
+    pick() {
+        for p in "$@"; do
+            dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" && { echo "$p"; return; }
+        done
+        for p in "$@"; do
+            # A real package only: an alias such as dbus-bin on 22.04 would never show as installed
+            apt-cache show "$p" 2>/dev/null | grep -q '^Package:' && { echo "$p"; return; }
+        done
+        echo "$1"
+    }
+    # A fresh system has no package lists yet, so there is nothing to choose from
+    if ! apt-cache show libdav1d-dev >/dev/null 2>&1; then
+        SUDO=sudo
+        [ "$(id -u)" = 0 ] && SUDO=
+        $SUDO apt-get update
+    fi
+    RUN_PKGS="${RUN_PKGS/libdav1d7/$(pick libdav1d7 libdav1d6 libdav1d5)}"
+    RUN_PKGS="${RUN_PKGS/dbus-bin/$(pick dbus-bin dbus)}"
 elif command -v dnf >/dev/null 2>&1; then
     PM=dnf
     RUN_PKGS="ca-certificates zenity fontconfig dejavu-sans-fonts SDL2 SDL2_ttf libdav1d python3 python3-gobject python3-mutagen udisks2 glib2 xdg-utils dbus-tools"

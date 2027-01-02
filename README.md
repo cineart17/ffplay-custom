@@ -272,7 +272,7 @@ These files are stored on your computer (see above for what `ffplay-fetch` sends
 - **Text or the system file dialog is missing.** Run `./scripts/install-deps.sh` again, because a font or `zenity` may be
   missing.
 - **No media keys or sound-menu entry.** The helper needs `python3-gi`. `./scripts/install-deps.sh` installs it.
-- **AV1 videos do not play.** Make sure `libdav1d7` is installed. The same script covers it.
+- **AV1 videos do not play.** Make sure the dav1d library (`libdav1d5`, `6` or `7`, depending on your system) is installed. The same script covers it.
 - **Drives don't mount, or Show in Files does nothing.** Run `./scripts/install-deps.sh` again. If the picker says mounting
   is *not permitted* (Lord OS, for one), run `ffplay-custom-allow-mounting` once, as your normal user. It lets your user mount
   drives, internal ones included, without a password. Add `--remove` to undo it.
