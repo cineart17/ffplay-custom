@@ -1,5 +1,8 @@
 # Changelog
 
+## v114b
+- "Fetch now" can replace lyrics a song already has: pick a new one, or keep "Current". Old files are kept as .bak.
+
 ## v114a
 - Fixed: the window manager's menu (right-click on the top bar or the miniplayer header) could not be used or closed.
 

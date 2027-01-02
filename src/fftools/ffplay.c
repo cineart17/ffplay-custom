@@ -7747,10 +7747,11 @@ static void ui_apl_draw(void);
 static int ui_md_on = 0;                        /* v111c */
 
 /* v113: the lyrics card */
-#define UI_LC_N 8
+#define UI_LC_N 9
 #define UI_LC_SECS 8                            /* then the best match is saved */
 static int ui_lc_on = 0;                        /* 0 none, 1 looking, 2 choices, 3 a message */
 static int ui_lc_n, ui_lc_sel = -1;
+static int ui_lc_have;                          /* v114b: the song has lyrics; choice 0 is "Current" */
 static int ui_lc_picked;                        /* v114: a choice was tapped (the first one is only shown) */
 static struct { char file[1024]; int synced, secs; SDL_Rect r; } ui_lc_c[UI_LC_N];
 static char ui_lc_song[4096], ui_lc_msg[160];
@@ -17024,7 +17025,7 @@ static void ui_fx_start(const char *song, int quiet)
         dup2(nul, 2);
         for (i = 3; i < 1024; i++)
             close(i);
-        execl(ui_fx_path, "ffplay-fetch", "lyrics-list", ui_fx_song, "--plain", (char *)NULL);     /* v112d, v113 */
+        execl(ui_fx_path, "ffplay-fetch", "lyrics-list", ui_fx_song, "--plain", quiet ? (char *)NULL : "--replace", (char *)NULL);     /* v112d, v113 */
         _exit(127);
     }
     close(fds[1]);
@@ -26768,6 +26769,8 @@ static void ui_ly_load(VideoState *is, const char *path)
     n = dot && !strchr(dot, '/') ? (int)(dot - path) : (int)strlen(path);
     if (ui_lc_on == 2 && ui_lc_sel >= 0 && !strcmp(ui_lc_song, path))       /* v113: the preview */
         f = fopen(ui_lc_c[ui_lc_sel].file, "rb");
+    if (f)
+        ui_ly_delay = 0;                        /* v114b */
     if (!f && ui_ly_over[0] && !strcmp(ui_ly_over_for, path))
         f = fopen(ui_ly_over, "rb");
     for (i = 0; i < 2 && !f; i++) {
@@ -48832,17 +48835,45 @@ static void ui_lc_save(int i)
     char out[4200];
     size_t n = 0;
     FILE *in, *f = NULL;
-    int ok = 0;
+    int ok = 0, k;
+    int base = dot && !strchr(dot, '/') ? (int)(dot - ui_lc_song) : (int)strlen(ui_lc_song);
+    const char *ext[4] = { ".lrc", ".LRC", ".txt", ".TXT" };
+    char tmp[4210], old[4200], bak[4210];
 
-    snprintf(out, sizeof(out), "%.*s%s", dot && !strchr(dot, '/') ? (int)(dot - ui_lc_song) : (int)strlen(ui_lc_song),
-             ui_lc_song, ui_lc_c[i].synced ? ".lrc" : ".txt");
+    if (!ui_lc_c[i].file[0]) {                  /* v114b: "Current": nothing is written */
+        ui_lc_say("Kept your lyrics");
+        ui_lc_reload();
+        return;
+    }
+    /* v114b: a replacement is always .lrc, so that it wins over words kept in the song's tags */
+    snprintf(out, sizeof(out), "%.*s%s", base, ui_lc_song, ui_lc_c[i].synced || ui_lc_have ? ".lrc" : ".txt");
     if ((in = fopen(ui_lc_c[i].file, "rb"))) {
         n = fread(buf, 1, sizeof(buf), in);
         fclose(in);
     }
-    if (n && (f = fopen(out, "wbx"))) {
+    snprintf(tmp, sizeof(tmp), "%s%s", out, ui_lc_have ? ".new" : "");
+    if (n && (f = fopen(tmp, ui_lc_have ? "wb" : "wbx"))) {
         ok = fwrite(buf, 1, n, f) == n;
         ok = !fclose(f) && ok;
+    }
+    if (ok && ui_lc_have) {                     /* v114b: the old files are set aside as .bak */
+        for (k = 0; k < 4; k++) {
+            snprintf(old, sizeof(old), "%.*s%s", base, ui_lc_song, ext[k]);
+            snprintf(bak, sizeof(bak), "%s.bak", old);
+            if (access(old, F_OK))
+                continue;
+            if (access(bak, F_OK))
+                rename(old, bak);
+            else
+                remove(old);                    /* the first original is already in the .bak */
+        }
+        ok = !rename(tmp, out);
+    }
+    if (ok) {                                   /* v114b: drop a hand-picked file and the old timing */
+        if (!strcmp(ui_ly_over_for, ui_lc_song))
+            ui_ly_over[0] = 0;
+        if (ui_lc_have)
+            ui_tm_set(UI_TM_LYR, ui_lc_song, 0);
     }
     ui_lc_say(ok ? "Lyrics saved" : "Couldn't save the lyrics");
     ui_lc_reload();
@@ -48858,6 +48889,7 @@ static void ui_lc_open(const char *song)
     ui_lc_n = ui_lc_sx = 0;
     ui_lc_sel = -1;
     ui_lc_picked = 0;
+    ui_lc_have = 0;
     ui_lc_grow = 0.0;
     ui_lc_until = 0;
 }
@@ -48873,16 +48905,23 @@ static void ui_lc_result(char *out)
 
         if (!strncmp(line, "status\t", 7)) {
             av_strlcpy(status, line + 7, sizeof(status));
+        } else if (!strcmp(line, "have\t1") && !ui_lc_n) {     /* v114b: "Current" goes first */
+            ui_lc_have = 1;
+            ui_lc_c[0].file[0] = 0;
+            ui_lc_c[0].synced = ui_lc_c[0].secs = 0;
+            ui_lc_n = 1;
         } else if (ui_lc_n < UI_LC_N && sscanf(line, "c\t%d\t%d\t%n", &synced, &secs, &at) == 2 && at) {
             ui_lc_c[ui_lc_n].synced = synced;
             ui_lc_c[ui_lc_n].secs = secs;
             av_strlcpy(ui_lc_c[ui_lc_n++].file, line + at, sizeof(ui_lc_c[0].file));
         }
     }
-    if (ui_lc_n) {
+    if (ui_lc_have && ui_lc_n == 1) {           /* v114b: only "Current" */
+        ui_lc_say("No other lyrics found");
+    } else if (ui_lc_n) {
         ui_lc_on = 2;
         ui_lc_until = av_gettime_relative() + UI_LC_SECS * 1000000LL;
-        ui_lc_sel = 0;                          /* v114: show the best match straight away */
+        ui_lc_sel = ui_lc_have;                 /* v114: show the best match straight away */
         ui_lc_reload();
     } else if (ui_fx_quiet && !strcmp(status, "already has lyrics")) {
         ui_lc_on = 0;
@@ -48895,8 +48934,12 @@ static void ui_lc_result(char *out)
 
 static void ui_lc_label(int i, char *s, size_t size)
 {
+    if (!ui_lc_c[i].file[0]) {                  /* v114b */
+        av_strlcpy(s, "Current", size);
+        return;
+    }
     av_strlcpy(s, ui_lc_c[i].synced ? "Synced" : "Plain", size);
-    av_strlcatf(s, size, " %d", i + 1);
+    av_strlcatf(s, size, " %d", i + 1 - ui_lc_have);
     if (ui_lc_c[i].secs > 0)
         av_strlcatf(s, size, "  \xc2\xb7  %d:%02d", ui_lc_c[i].secs / 60, ui_lc_c[i].secs % 60);
 }

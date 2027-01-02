@@ -142,9 +142,10 @@ def lyrics_one(path, want_artist="", want_title=""):
     return {"file": str(path), "status": "saved", "lyrics_file": str(out)}
 
 
-def lyrics_list(path, want_artist="", want_title=""):
+def lyrics_list(path, want_artist="", want_title="", replace=False):
     """The player's card: every good match, best first, as temporary files. Nothing is written beside the song."""
-    if has_lyrics(path):
+    have = has_lyrics(path)
+    if have and not replace:
         return {"status": "already has lyrics"}
     tags, artist, title, seconds = read_song(path)
     artist, title = clean_artist(want_artist) or artist, clean_title(want_title) or title
@@ -171,7 +172,7 @@ def lyrics_list(path, want_artist="", want_title=""):
         choices.append((int(synced), int(r.get("duration") or 0), str(out)))
         if len(choices) == 8:
             break
-    return {"status": "choices" if choices else "no match", "choices": choices}
+    return {"status": "choices" if choices else "no match", "have": have, "choices": choices}
 
 
 def lyrics(target, artist="", title=""):
@@ -384,13 +385,14 @@ def main():
     ap.add_argument("--artist", default="")
     ap.add_argument("--title", default="")
     ap.add_argument("--plain", action="store_true")
+    ap.add_argument("--replace", action="store_true")
     args = ap.parse_args()
     path = Path(args.path).expanduser()
     try:
         if not path.exists():
             raise RuntimeError("no such file")
         if args.command == "lyrics-list":
-            out = lyrics_list(path, args.artist, args.title)
+            out = lyrics_list(path, args.artist, args.title, args.replace)
         elif args.command == "lyrics":
             out = lyrics(path, args.artist, args.title)
         elif args.command == "hires":
@@ -404,6 +406,8 @@ def main():
         out = {"ok": False, "error": str(e)}
     if args.plain and args.command == "lyrics-list":
         print("status\t" + out.get("status", "error"))
+        if out.get("have"):
+            print("have\t1")
         for synced, seconds, name in out.get("choices", []):
             print(f"c\t{synced}\t{seconds}\t{name}")
     elif args.plain and args.command == "hires":
