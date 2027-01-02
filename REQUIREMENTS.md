@@ -12,7 +12,7 @@ features we added. On Ubuntu or elementary OS, one command installs everything:
 
 | Tool | Package (apt) | What it is for |
 |---|---|---|
-| zenity | `zenity` | The system file dialog, used only if the built-in file picker is switched off. |
+| zenity | `zenity` | The system file dialog, used for artwork **From file** and when the built-in file picker is switched off. |
 | python3-mutagen | `python3-mutagen` | Lets `ffplay-fetch` read tags and write details and artwork. Playback works without it. |
 | python3 and python3-gi | `python3 python3-gi gir1.2-glib-2.0` | The `ffplay-mpris` helper, which shows the player in the desktop's sound menu and answers media keys. Without it everything else still works. |
 | SDL2 and SDL2_ttf | `libsdl2-2.0-0 libsdl2-ttf-2.0-0` | The window, the drawing and the text. |
@@ -35,6 +35,11 @@ install -m 755 tools/ffplay-fetch ~/.local/bin/ffplay-fetch
 ```
 
 The optional logo for the idle screen goes in `~/.config/ffplay-custom/logo.png`.
+
+## AppImage
+
+Needs glibc 2.35 or newer. SDL2, SDL2_ttf, dav1d and Mutagen are inside. From your system it uses `python3` (`python3-gi` for
+media keys), `zenity`, `fontconfig` with a font, `udisks2`, `gio`, `dbus-send`, `xdg-open` and CA certificates.
 
 ## Fedora
 

@@ -48,7 +48,7 @@ switch it off or clear it in Preferences.
 
 **Made for music.** Cover art, a waveform of the whole track, lyrics from the file or a `.lrc` (click a timed line to jump
 there), a heart for your favourites, crossfade and a sleep timer.
-The **i** button on the artwork looks up and edits a song's details and cover.
+The pencil button on the artwork looks up and edits a song's details and cover.
 
 **Video and subtitles.** Text subtitles from the video or a file, with your choice of font, size, colour, position and delay.
 
@@ -104,7 +104,7 @@ It installs as `ffplay-custom` only and leaves Fedora's own FFmpeg alone. To rem
 
 ### AppImage (experimental, x86_64)
 
-One file that runs without installing. If the [Releases page](../../releases/latest) has an `.AppImage`, download it,
+One file that runs without installing, on systems with glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later). If the [Releases page](../../releases/latest) has an `.AppImage`, download it,
 then in the folder you saved it in:
 
 ```bash
@@ -114,11 +114,12 @@ chmod +x ffplay-custom-*.AppImage
 
 If it will not start because of FUSE, add `--appimage-extract-and-run` right after the file name.
 
-It bundles SDL2, SDL2_ttf, dav1d and some other libraries, but still uses your system's `python3` (with `gi` and
-`mutagen`), `zenity`, `fontconfig` and `udisks2`. To allow mounting drives from the file picker, run it once with
+It bundles SDL2, SDL2_ttf, dav1d, Mutagen and some other libraries, but still uses your system's `python3` (with `gi` for
+media keys), `zenity`, `fontconfig` and `udisks2`. To allow mounting drives from the file picker, run it once with
 `--allow-mounting`. To remove it, delete the file; your settings stay in `~/.config/ffplay-custom/`.
 
-To make one yourself, build the player (below), then run `./scripts/make-appimage.sh`. It lands in `dist/`.
+To make one yourself, build the player (below), then run `./scripts/make-appimage.sh`. It lands in `dist/`. An AppImage needs a system at least as new as the one it
+was built on, so the released one is built on Debian 12 by `.github/workflows/appimage.yml`.
 
 ### Or build it yourself
 
@@ -194,8 +195,8 @@ That last line also removes your settings and playlists, so skip `~/.config/ffpl
 
 ffplay-custom works fully offline. Online lyrics are off until you ask: in the Lyrics card of the Playback panel,
 **Fetch now** looks up the current song, and **Fetch lyrics online** does it for each song that has none. The work is done by
-`ffplay-fetch`, which you can also run yourself. Song details and cover art work the same way, from the **i** button on the
-music screen's artwork: nothing is written to the file until you choose **Apply**.
+`ffplay-fetch`, which you can also run yourself. Song details and cover art work the same way, from the pencil button on the
+music screen's artwork, where **From file** uses a picture of your own: nothing is written to the file until you choose **Apply**.
 
 ```bash
 ffplay-fetch lyrics ~/Music/song.m4a      # or a whole folder
@@ -204,7 +205,9 @@ ffplay-fetch search ~/Music/song.m4a      # list matches and covers, change noth
 
 Lyrics are saved beside the song as `.lrc` (timed) or `.txt`, which the player picks up the next time it opens the song.
 In the player, the matches show in a card under the lyrics: tap one to try it and press the tick, or leave it and
-the best match is saved. Existing lyrics are never replaced. `ffplay-fetch apply` writes your chosen details and cover into the file.
+the best match is saved. **Fetch now** also works on a song that has lyrics: yours are replaced only if you pick another and press
+the tick, and the old file is kept as `.bak`. The pencil on the card lets you correct the artist and title, or paste your own
+lyrics. `ffplay-fetch apply` writes your chosen details and cover into the file.
 
 **What is sent:** the artist, title, album and length of the song, to [LRCLIB](https://lrclib.net) for lyrics and to
 [MusicBrainz](https://musicbrainz.org) and Apple's iTunes Search for details. Covers come from Apple and the Cover Art
@@ -300,7 +303,7 @@ system. That is why the repo is shaped the way it is.
 | `patch_queue/` | The update scripts (`patch_queue_vN.py`) the project was built with, one per version. Kept as history. |
 | `tools/ffplay-fetch` | Optional Python helper for online lyrics, song details and cover art. |
 | `tools/ffplay-mpris` | Small Python helper that connects the player to your desktop's media controls. |
-| `scripts/` | `install-deps.sh`, `build.sh` and `install.sh` for visitors. `allow-mounting.sh` for systems that refuse to mount drives. `sync.sh`, `make-deb.sh` and `make-rpm.sh` (build the `.deb` and `.rpm` for a release) are for maintainers. |
+| `scripts/` | `install-deps.sh`, `build.sh` and `install.sh` for visitors. `allow-mounting.sh` for systems that refuse to mount drives. `sync.sh`, `make-deb.sh`, `make-rpm.sh` and `make-appimage.sh` (build the packages for a release) are for maintainers. |
 | `assets/logo.png` | The logo. |
 | `CHANGELOG.md`, `REQUIREMENTS.md`, `NOTICE.md`, `LICENSE` | What changed, what you need, credits and licence. |
 
