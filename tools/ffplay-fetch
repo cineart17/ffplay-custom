@@ -150,7 +150,7 @@ def lyrics_list(path, want_artist="", want_title="", replace=False):
     tags, artist, title, seconds = read_song(path)
     artist, title = clean_artist(want_artist) or artist, clean_title(want_title) or title
     if not artist:
-        return {"status": "no artist, not guessing"}
+        return {"status": "no artist, not guessing", "have": have}
     found = get_json("https://lrclib.net/api/search", track_name=strip_feat(title), artist_name=artist)
     good = [r for r in found
             if is_match(artist, title, r.get("artistName"), r.get("trackName"))

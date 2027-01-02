@@ -1,5 +1,8 @@
 # Changelog
 
+## v114d
+- Lyrics card: a pencil grows it, to search again with your own artist and title, or to paste your own lyrics.
+
 ## v114c
 - Details card: a pencil button replaces the "i", and "From file" sets artwork from your own JPEG or PNG.
 
